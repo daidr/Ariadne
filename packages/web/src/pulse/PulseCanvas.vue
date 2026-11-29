@@ -29,7 +29,7 @@ import {
   type SchedulerRowInfo,
 } from '@dou-ui/gantt/scheduler'
 import { CornerDownRightIcon, FolderIcon } from '@dou-ui/icons'
-import { DouTooltip, type Tone } from 'dou-ui'
+import { DouTooltip, useElementSize, type Tone } from 'dou-ui'
 import {
   computed,
   defineComponent,
@@ -69,6 +69,7 @@ import {
 const TIME_HEADER_HEIGHT_PX = 56
 const LANE_HEIGHT_PX = 38
 const RAIL_HEIGHT_PX = 30
+const SCHEDULER_NARROW_WIDTH_PX = 520
 const COMPLETED_GROUP_STABLE_KEY = '__completed__'
 const HOUR_MS = 60 * 60_000
 
@@ -160,10 +161,18 @@ const emit = defineEmits<{
   hoveringChange: [hovering: boolean]
 }>()
 
+const canvasRef = useTemplateRef<HTMLElement>('canvasRef')
 const schedulerRef = useTemplateRef<SchedulerExpose>('schedulerRef')
+const { width: canvasWidth } = useElementSize(canvasRef)
 const schedulerTotalHeight = ref(0)
+const schedulerTableWidth = ref(labelWidth.value)
 const emptyLayerTopPx = computed(
   () => TIME_HEADER_HEIGHT_PX + RAIL_HEIGHT_PX + schedulerTotalHeight.value,
+)
+const emptyLayerLeftPx = computed(() =>
+  canvasWidth.value > 0 && canvasWidth.value < SCHEDULER_NARROW_WIDTH_PX
+    ? 0
+    : schedulerTableWidth.value,
 )
 
 function syncDocumentDragLock(active: boolean) {
@@ -191,6 +200,13 @@ const SchedulerBridge = defineComponent({
       () => scheduler.totalHeight.value,
       (height) => {
         schedulerTotalHeight.value = height
+      },
+      { immediate: true },
+    )
+    watch(
+      () => scheduler.tableWidth.value,
+      (width) => {
+        schedulerTableWidth.value = width
       },
       { immediate: true },
     )
@@ -740,6 +756,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div
+    ref="canvasRef"
     class="pulse-canvas"
     data-pulse-canvas
     @dragstart.prevent
@@ -1029,7 +1046,11 @@ onBeforeUnmount(() => {
       </template>
     </DouScheduler>
 
-    <div v-if="$slots.empty" class="pulse-empty-layer" :style="{ top: `${emptyLayerTopPx}px` }">
+    <div
+      v-if="$slots.empty"
+      class="pulse-empty-layer"
+      :style="{ top: `${emptyLayerTopPx}px`, left: `${emptyLayerLeftPx}px` }"
+    >
       <slot name="empty" />
     </div>
   </div>
@@ -1481,7 +1502,6 @@ onBeforeUnmount(() => {
   position: absolute;
   right: 0;
   bottom: 0;
-  left: 0;
   z-index: 6;
   display: flex;
   align-items: flex-start;

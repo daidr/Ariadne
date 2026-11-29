@@ -877,11 +877,7 @@ onUnmounted(() => {
 }
 
 .pulse-inline-empty {
-  position: relative;
-  z-index: 3;
   display: flex;
   justify-content: center;
-  padding: 36px 24px;
-  background: color-mix(in srgb, var(--dou-color-bg-canvas) 82%, transparent);
 }
 </style>

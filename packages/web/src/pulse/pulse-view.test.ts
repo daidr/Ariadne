@@ -1529,18 +1529,22 @@ describe('PulseView', () => {
     await nextTick()
 
     expect(wrapper.find('[data-pulse-inline-empty]').exists()).toBe(true)
-    const readEmptyTop = () => {
+    const readEmptyBox = () => {
       const style = wrapper.get('.pulse-empty-layer').attributes('style') ?? ''
-      return Number.parseFloat(style.match(/top:\s*([\d.]+)px/)?.[1] ?? '0')
+      return {
+        top: Number.parseFloat(style.match(/top:\s*([\d.]+)px/)?.[1] ?? '0'),
+        left: Number.parseFloat(style.match(/left:\s*([\d.]+)px/)?.[1] ?? '0'),
+      }
     }
     // Header (56) + rail (30) + coordinator (38) + completed header (38) = 162px.
-    const collapsedTop = readEmptyTop()
-    expect(collapsedTop).toBeGreaterThanOrEqual(162)
+    const collapsed = readEmptyBox()
+    expect(collapsed.top).toBeGreaterThanOrEqual(162)
+    expect(collapsed.left).toBe(248)
 
     // Expanding the completed group shifts the empty layer down below the expanded completed lane.
     await wrapper.get('[data-pulse-completed-toggle]').trigger('click')
     await nextTick()
-    expect(readEmptyTop()).toBeGreaterThan(collapsedTop)
+    expect(readEmptyBox().top).toBeGreaterThan(collapsed.top)
   })
 
   test('does not loop getPulse when zoomed past 30-day retention in follow mode or panned out of range', async () => {
