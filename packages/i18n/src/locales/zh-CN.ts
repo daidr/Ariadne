@@ -708,6 +708,8 @@ export const zhCN = {
   'artifact.prototype.interacting': '交互中 · Esc 退出',
   'artifact.prototype.interactingShort': '交互中',
   'artifact.prototype.exitInteract': '退出交互',
+  'artifact.prototype.fullscreen': '全屏交互',
+  'artifact.prototype.exitFullscreen': '退出全屏',
   'artifact.prototype.tweaks': '参数',
   'artifact.prototype.tweaksTitle': '参数调节',
   'artifact.prototype.tweaksReset': '恢复默认',

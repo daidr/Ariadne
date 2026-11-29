@@ -1,35 +1,33 @@
 <script setup lang="ts">
 import type { ArtifactCommentElement } from '@ariadne/core'
-import { useFlowEditor, type NodeViewProps } from '@dou-ui/flow'
-import { CloseIcon, MousePointerClickIcon, SlidersIcon } from '@dou-ui/icons'
+import { useFlowEditor, type FlowNode, type NodeViewProps } from '@dou-ui/flow'
+import { CloseIcon, MaximizeIcon, MousePointerClickIcon, SlidersIcon } from '@dou-ui/icons'
 import { DouButton, DouPopover, DouTag, DouText } from 'dou-ui'
 import { computed, inject, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { t } from '../i18n'
 import {
+  PROTOTYPE_FULLSCREEN_HOST_KEY,
   PROTOTYPE_TWEAKS_BRIDGE_KEY,
   registerEmbeddedPrototypeController,
   registerPrototypeInspector,
-  resolveEmbeddedPrototypeLayout,
 } from './prototype-bridge'
 import {
-  PROTOTYPE_DEFAULT_VIEWPORT_HEIGHT,
-  PROTOTYPE_DEFAULT_VIEWPORT_WIDTH,
   PROTOTYPE_HEADER_HEIGHT,
   buildSandboxedPrototypeDoc,
-  countModifiedTweaks,
-  diffTweakValues,
   effectiveTweakValues,
-  extractTweaksFromHtml,
-  hasTweakValuesDiff,
-  isValidPrototypeSrc,
-  normalizePrototypeTweaks,
   resolvePrototypeHeaderLayout,
   sanitizeCommentElement,
   type PrototypeNodeData,
-  type PrototypeTweakSpec,
   type PrototypeTweakValues,
 } from './prototype-tweaks'
 import PrototypeTweaksPanel from './PrototypeTweaksPanel.vue'
+import { usePrototypeState } from './use-prototype-state'
+
+function eventOriginTarget(event: Event): Node | null {
+  const pathTarget = typeof event.composedPath === 'function' ? event.composedPath()[0] : null
+  const candidate = pathTarget ?? event.target
+  return candidate instanceof Node ? candidate : null
+}
 
 const props = defineProps<NodeViewProps<PrototypeNodeData>>()
 
@@ -42,12 +40,8 @@ function tryUseFlowEditor() {
 }
 
 const flowEditor = tryUseFlowEditor()
-const embeddedLayout = computed(() =>
-  resolveEmbeddedPrototypeLayout(props.node, flowEditor?.doc.value),
-)
-const isEmbedded = computed(() => embeddedLayout.value.embedded)
-const isFlush = computed(() => embeddedLayout.value.flush)
-const isFlushBottom = computed(() => embeddedLayout.value.flushBottom)
+const tweaksBridge = inject(PROTOTYPE_TWEAKS_BRIDGE_KEY, null)
+const fullscreenHost = inject(PROTOTYPE_FULLSCREEN_HOST_KEY, null)
 
 const rootEl = useTemplateRef<HTMLElement>('rootEl')
 const iframeEl = useTemplateRef<HTMLIFrameElement>('iframeEl')
@@ -55,138 +49,53 @@ const iframeEl = useTemplateRef<HTMLIFrameElement>('iframeEl')
 const frameId = `proto-${props.node.id}-${Math.random().toString(36).slice(2, 8)}`
 const interacting = ref(false)
 const tweaksOpen = ref(false)
+const fullscreen = computed(() => fullscreenHost?.activeNodeId.value === props.node.id)
 
-// ---- load raw HTML from inline data.html or project file data.src ----
+function postTweaks(values: PrototypeTweakValues) {
+  const win = iframeEl.value?.contentWindow
+  if (!win || !Object.keys(values).length) return
+  win.postMessage({ type: 'ariadne:tweaks', frameId, values: { ...values } }, '*')
+}
 
-const fetchedHtml = ref<string | null>(null)
-const loading = ref(false)
-const loadError = ref(false)
-
-watch(
-  () => [props.data.html, props.data.src] as const,
-  async ([inlineHtml, src], _, onCleanup) => {
-    if (inlineHtml) {
-      fetchedHtml.value = null
-      loading.value = false
-      loadError.value = false
-      return
-    }
-    if (!isValidPrototypeSrc(src)) {
-      fetchedHtml.value = null
-      loading.value = false
-      loadError.value = true
-      return
-    }
-    const controller = new AbortController()
-    onCleanup(() => controller.abort())
-    loading.value = true
-    loadError.value = false
-    try {
-      const response = await fetch(src, { credentials: 'same-origin', signal: controller.signal })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      fetchedHtml.value = await response.text()
-    } catch {
-      if (!controller.signal.aborted) {
-        fetchedHtml.value = null
-        loadError.value = true
-      }
-    } finally {
-      if (!controller.signal.aborted) loading.value = false
-    }
-  },
-  { immediate: true },
+const currentNode = computed<FlowNode<PrototypeNodeData>>(() =>
+  props.node.data === props.data ? props.node : { ...props.node, data: props.data },
 )
+const currentDoc = computed(() => flowEditor?.doc.value ?? null)
+const isReadonly = computed(() => props.readonly)
 
-const rawHtml = computed(() => props.data.html ?? fetchedHtml.value ?? '')
-
-// ---- declarative tweaks ----
-
-const tweakSpecs = computed<PrototypeTweakSpec[]>(() => {
-  if (Array.isArray(props.data.tweaks) && props.data.tweaks.length > 0) {
-    return normalizePrototypeTweaks(props.data.tweaks)
-  }
-  return extractTweaksFromHtml(rawHtml.value)
+const {
+  embeddedLayout,
+  loading,
+  loadError,
+  rawHtml,
+  tweakSpecs,
+  liveValues,
+  modifiedCount,
+  sendingTweaks,
+  showSend,
+  canSendTweaks,
+  tweaksSent,
+  viewportWidth,
+  viewportHeight,
+  displayTitle,
+  sizeLabel,
+  titleTooltip,
+  onTweakChange,
+  onTweakReset,
+  onTweakSend,
+} = usePrototypeState({
+  node: currentNode,
+  doc: currentDoc,
+  readonly: isReadonly,
+  tweaksBridge,
+  fallbackPreview: fullscreenHost?.fallbackPreview ?? null,
+  htmlCache: fullscreenHost?.htmlCache,
+  onLiveValuesSync: postTweaks,
 })
 
-const tweaksBridge = inject(PROTOTYPE_TWEAKS_BRIDGE_KEY, null)
-const sendingTweaks = computed(() => tweaksBridge?.sendingNodeId.value === props.node.id)
-const liveValues = ref<PrototypeTweakValues>({})
-const savedValues = computed<PrototypeTweakValues>(() =>
-  effectiveTweakValues(tweakSpecs.value, props.data.tweakValues),
-)
-
-function serializeTweakValues(
-  specs: readonly PrototypeTweakSpec[],
-  values: PrototypeTweakValues,
-): string {
-  return JSON.stringify(specs.map((spec) => [spec.key, values[spec.key] ?? spec.default]))
-}
-
-function persistPreview(values: PrototypeTweakValues) {
-  if (props.readonly || !tweaksBridge) return
-  const specs = tweakSpecs.value
-  tweaksBridge.setPreview(props.node.id, {
-    specsKey: JSON.stringify(specs),
-    savedKey: serializeTweakValues(specs, savedValues.value),
-    liveValues: { ...values },
-  })
-}
-
-let lastNodeId: string | null = null
-let lastSpecsKey: string | null = null
-let lastSavedKey: string | null = null
-let lastPreviewRevision = -1
-
-watch(
-  [() => props.node.id, tweakSpecs, savedValues, () => tweaksBridge?.previewRevision.value ?? 0],
-  ([nodeId, specs, saved, previewRev]) => {
-    const nextSpecsKey = JSON.stringify(specs)
-    const nextSavedKey = serializeTweakValues(specs, saved)
-    if (
-      nodeId === lastNodeId &&
-      nextSpecsKey === lastSpecsKey &&
-      nextSavedKey === lastSavedKey &&
-      previewRev === lastPreviewRevision
-    ) {
-      return
-    }
-    lastNodeId = nodeId
-    lastSpecsKey = nextSpecsKey
-    lastSavedKey = nextSavedKey
-    lastPreviewRevision = previewRev
-
-    if (!props.readonly && tweaksBridge) {
-      const cached = tweaksBridge.getPreview(nodeId)
-      if (cached && cached.specsKey === nextSpecsKey && cached.savedKey === nextSavedKey) {
-        const restored = effectiveTweakValues(specs, cached.liveValues)
-        liveValues.value = restored
-        postTweaks(restored)
-        return
-      }
-      if (cached && (specs.length > 0 || !loading.value)) {
-        tweaksBridge.clearPreview(nodeId)
-      }
-    }
-
-    liveValues.value = saved
-    postTweaks(saved)
-  },
-  { immediate: true },
-)
-
-const modifiedCount = computed(() => countModifiedTweaks(tweakSpecs.value, liveValues.value))
-const hasUnsentChanges = computed(() =>
-  hasTweakValuesDiff(tweakSpecs.value, liveValues.value, savedValues.value),
-)
-const canSendTweaks = computed(
-  () =>
-    !props.readonly &&
-    !!tweaksBridge &&
-    hasUnsentChanges.value &&
-    !sendingTweaks.value &&
-    !tweaksBridge.sending.value,
-)
-const tweaksSent = computed(() => modifiedCount.value > 0 && !hasUnsentChanges.value)
+const isEmbedded = computed(() => embeddedLayout.value.embedded)
+const isFlush = computed(() => embeddedLayout.value.flush)
+const isFlushBottom = computed(() => embeddedLayout.value.flushBottom)
 
 // Rebuild srcdoc only when the source HTML changes; live tweaks update via postMessage without reload.
 const sandboxedDoc = ref('')
@@ -204,70 +113,11 @@ watch(
   { immediate: true },
 )
 
-function postTweaks(values: PrototypeTweakValues) {
-  const win = iframeEl.value?.contentWindow
-  if (!win || !Object.keys(values).length) return
-  win.postMessage({ type: 'ariadne:tweaks', frameId, values: { ...values } }, '*')
-}
-
 function onIframeLoad() {
   postTweaks(liveValues.value)
 }
 
-function onTweakChange(next: PrototypeTweakValues) {
-  liveValues.value = next
-  persistPreview(next)
-  postTweaks(next)
-}
-
-function onTweakReset() {
-  const defaults = effectiveTweakValues(tweakSpecs.value)
-  liveValues.value = defaults
-  persistPreview(defaults)
-  postTweaks(defaults)
-}
-
-async function onTweakSend() {
-  if (
-    !tweaksBridge ||
-    props.readonly ||
-    !hasUnsentChanges.value ||
-    sendingTweaks.value ||
-    tweaksBridge.sending.value
-  ) {
-    return
-  }
-  const specs = tweakSpecs.value
-  const nextDiff = diffTweakValues(specs, liveValues.value)
-  const prevDiff = props.data.tweakValues ? { ...props.data.tweakValues } : undefined
-  const nextSavedKey = serializeTweakValues(specs, effectiveTweakValues(specs, nextDiff))
-  const prevSavedKey = serializeTweakValues(specs, effectiveTweakValues(specs, prevDiff))
-
-  // Keep the local preview cached at room level so rollback or node remount restores it cleanly.
-  persistPreview(liveValues.value)
-
-  await tweaksBridge.submitTweaks({
-    nodeId: props.node.id,
-    nextDiff,
-    prevDiff,
-    nextSavedKey,
-    prevSavedKey,
-  })
-}
-
 // ---- logical viewport scaling ----
-
-const viewportWidth = computed(() =>
-  typeof props.data.viewportWidth === 'number' && props.data.viewportWidth > 0
-    ? props.data.viewportWidth
-    : PROTOTYPE_DEFAULT_VIEWPORT_WIDTH,
-)
-
-const viewportHeight = computed(() =>
-  typeof props.data.viewportHeight === 'number' && props.data.viewportHeight > 0
-    ? props.data.viewportHeight
-    : PROTOTYPE_DEFAULT_VIEWPORT_HEIGHT,
-)
 
 const headerHeight = computed(() => (isEmbedded.value ? 0 : PROTOTYPE_HEADER_HEIGHT))
 const borderInsetX = computed(() => (isEmbedded.value && isFlush.value ? 0 : 2))
@@ -300,6 +150,17 @@ const viewportFrameStyle = computed(() => {
 
 // ---- browse / interact mode ----
 
+let pendingFullscreenTweaksOpen = false
+
+function isMyFullscreenTrigger(target: EventTarget | null): boolean {
+  const el =
+    target instanceof Element ? target : target instanceof Node ? target.parentElement : null
+  return (
+    el?.closest('[data-proto-fullscreen-for]')?.getAttribute('data-proto-fullscreen-for') ===
+    props.node.id
+  )
+}
+
 function enterInteract() {
   interacting.value = true
 }
@@ -308,8 +169,22 @@ function exitInteract() {
   interacting.value = false
 }
 
+function enterFullscreen() {
+  const openTweaks = tweaksOpen.value || pendingFullscreenTweaksOpen
+  pendingFullscreenTweaksOpen = false
+  tweaksOpen.value = false
+  interacting.value = false
+  fullscreenHost?.open(props.node.id, { initialTweaksOpen: openTweaks })
+}
+
+function exitFullscreen() {
+  if (fullscreen.value) fullscreenHost?.close()
+}
+
 function onWindowKeydown(event: KeyboardEvent) {
+  if (fullscreen.value) return
   if (event.key === 'Escape' && interacting.value) {
+    if (tweaksOpen.value) return
     event.preventDefault()
     event.stopPropagation()
     exitInteract()
@@ -317,8 +192,16 @@ function onWindowKeydown(event: KeyboardEvent) {
 }
 
 function onWindowPointerDown(event: PointerEvent) {
-  if (!interacting.value) return
-  const target = event.target as Node | null
+  const target = eventOriginTarget(event)
+  // Capture tweaksOpen in window capture phase before DouPopover's document-capture layer
+  // listener closes the popover on outside pointerdown.
+  if (isMyFullscreenTrigger(target)) {
+    pendingFullscreenTweaksOpen = tweaksOpen.value
+  } else {
+    pendingFullscreenTweaksOpen = false
+  }
+
+  if (!interacting.value || fullscreen.value) return
   if (!target || !rootEl.value) return
   if (rootEl.value.contains(target)) return
   if (target instanceof Element) {
@@ -327,6 +210,17 @@ function onWindowPointerDown(event: PointerEvent) {
     if (host?.getAttribute('data-proto-controls-for') === props.node.id) return
   }
   exitInteract()
+}
+
+function onWindowPointerUp(event: PointerEvent) {
+  if (!pendingFullscreenTweaksOpen) return
+  if (!isMyFullscreenTrigger(eventOriginTarget(event))) {
+    pendingFullscreenTweaksOpen = false
+  }
+}
+
+function onWindowPointerCancel() {
+  pendingFullscreenTweaksOpen = false
 }
 
 // ---- postMessage bridge (Esc from iframe + semantic comment inspection) ----
@@ -383,6 +277,8 @@ onMounted(() => {
   window.addEventListener('message', onWindowMessage)
   window.addEventListener('keydown', onWindowKeydown, true)
   window.addEventListener('pointerdown', onWindowPointerDown, true)
+  window.addEventListener('pointerup', onWindowPointerUp, true)
+  window.addEventListener('pointercancel', onWindowPointerCancel, true)
   unregisterInspector = registerPrototypeInspector(props.node.id, inspectPoint)
   if (rootEl.value && typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver((entries) => {
@@ -394,20 +290,19 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  interacting.value = false
+  pendingFullscreenTweaksOpen = false
   window.removeEventListener('message', onWindowMessage)
   window.removeEventListener('keydown', onWindowKeydown, true)
   window.removeEventListener('pointerdown', onWindowPointerDown, true)
+  window.removeEventListener('pointerup', onWindowPointerUp, true)
+  window.removeEventListener('pointercancel', onWindowPointerCancel, true)
   unregisterInspector?.()
   resizeObserver?.disconnect()
   resizeObserver = null
   for (const resolve of pendingInspects.values()) resolve(null)
   pendingInspects.clear()
 })
-
-const displayTitle = computed(() => props.data.title || t('artifact.prototype.defaultTitle'))
-const sizeLabel = computed(() => `${viewportWidth.value}×${viewportHeight.value}`)
-const titleTooltip = computed(() => `${displayTitle.value} (${sizeLabel.value})`)
-const showSend = computed(() => !!tweaksBridge)
 
 watch(
   () => props.node.id,
@@ -422,6 +317,7 @@ watch(
       liveValues,
       modifiedCount,
       interacting,
+      fullscreen,
       tweaksOpen,
       showSend,
       canSend: canSendTweaks,
@@ -429,6 +325,8 @@ watch(
       sent: tweaksSent,
       enterInteract,
       exitInteract,
+      enterFullscreen,
+      exitFullscreen,
       onTweakChange,
       onTweakReset,
       onTweakSend,
@@ -539,6 +437,17 @@ const headerLayout = computed(() =>
           <DouButton
             size="xs"
             variant="ghost"
+            class="proto-action-btn proto-fullscreen-btn"
+            :data-proto-fullscreen-for="node.id"
+            :aria-label="t('artifact.prototype.fullscreen')"
+            :title="t('artifact.prototype.fullscreen')"
+            @click.stop="enterFullscreen"
+          >
+            <MaximizeIcon />
+          </DouButton>
+          <DouButton
+            size="xs"
+            variant="ghost"
             class="proto-action-btn"
             :aria-label="t('artifact.prototype.exitInteract')"
             :title="t('artifact.prototype.exitInteract')"
@@ -547,20 +456,32 @@ const headerLayout = computed(() =>
             <CloseIcon />
           </DouButton>
         </template>
-        <DouButton
-          v-else
-          size="xs"
-          variant="ghost"
-          class="proto-action-btn"
-          :aria-label="t('artifact.prototype.interact')"
-          :title="t('artifact.prototype.doubleClickHint')"
-          @click.stop="enterInteract"
-        >
-          <template #leading><MousePointerClickIcon /></template>
-          <template v-if="!headerLayout.compactInteract">
-            {{ t('artifact.prototype.interact') }}
-          </template>
-        </DouButton>
+        <template v-else>
+          <DouButton
+            size="xs"
+            variant="ghost"
+            class="proto-action-btn"
+            :aria-label="t('artifact.prototype.interact')"
+            :title="t('artifact.prototype.doubleClickHint')"
+            @click.stop="enterInteract"
+          >
+            <template #leading><MousePointerClickIcon /></template>
+            <template v-if="!headerLayout.compactInteract">
+              {{ t('artifact.prototype.interact') }}
+            </template>
+          </DouButton>
+          <DouButton
+            size="xs"
+            variant="ghost"
+            class="proto-action-btn proto-fullscreen-btn"
+            :data-proto-fullscreen-for="node.id"
+            :aria-label="t('artifact.prototype.fullscreen')"
+            :title="t('artifact.prototype.fullscreen')"
+            @click.stop="enterFullscreen"
+          >
+            <MaximizeIcon />
+          </DouButton>
+        </template>
       </div>
     </div>
 

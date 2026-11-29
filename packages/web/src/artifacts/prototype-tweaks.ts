@@ -64,11 +64,73 @@ export function resolvePrototypeHeaderLayout(
 ): PrototypeHeaderLayout {
   const width = Number.isFinite(cardWidth) && cardWidth > 0 ? cardWidth : 480
   const { hasTweaks, interacting } = options
-  const showSize = width >= (interacting ? 460 : hasTweaks ? 380 : 320)
-  const compactModeTag = interacting && width < 420
-  const compactTweaks = hasTweaks && (width < 270 || (interacting && width < 360))
-  const compactInteract = !interacting && width < (hasTweaks ? 270 : 220)
+  const showSize = width >= (interacting ? 480 : hasTweaks ? 400 : 340)
+  const compactModeTag = interacting && width < 440
+  const compactTweaks = hasTweaks && (width < 280 || (interacting && width < 380))
+  const compactInteract = !interacting && width < (hasTweaks ? 280 : 240)
   return { showSize, compactTweaks, compactInteract, compactModeTag }
+}
+
+export interface PrototypeFullscreenLayout {
+  /** 'fill' fills the fullscreen stage edge-to-edge; 'framed' centers portrait viewports cleanly. */
+  mode: 'fill' | 'framed'
+  /** Scale factor applied in 'framed' mode (<= 1, never upscales past 1:1). */
+  scale: number
+  /** Outer rendered width in pixels. */
+  renderedWidth: number
+  /** Outer rendered height in pixels. */
+  renderedHeight: number
+}
+
+export const PROTOTYPE_FULLSCREEN_FRAME_PADDING = 32
+export const PROTOTYPE_FULLSCREEN_FRAME_EXTRA_WIDTH = 64
+
+/**
+ * Resolves how a prototype should size inside the fullscreen stage:
+ * - Portrait prototypes on wide screens render centered inside a crisp device-proportioned frame
+ *   (scaled down only when taller/wider than the available stage, never stretched across a monitor).
+ * - Landscape prototypes (and portrait prototypes on narrow mobile screens) fill the stage 1:1
+ *   edge-to-edge for native crisp typography, clicking, and scrolling.
+ */
+export function resolvePrototypeFullscreenLayout(
+  stageWidth: number,
+  stageHeight: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): PrototypeFullscreenLayout {
+  const sw =
+    Number.isFinite(stageWidth) && stageWidth > 0 ? stageWidth : PROTOTYPE_DEFAULT_VIEWPORT_WIDTH
+  const sh =
+    Number.isFinite(stageHeight) && stageHeight > 0
+      ? stageHeight
+      : PROTOTYPE_DEFAULT_VIEWPORT_HEIGHT
+  const vw =
+    Number.isFinite(viewportWidth) && viewportWidth > 0
+      ? viewportWidth
+      : PROTOTYPE_DEFAULT_VIEWPORT_WIDTH
+  const vh =
+    Number.isFinite(viewportHeight) && viewportHeight > 0
+      ? viewportHeight
+      : PROTOTYPE_DEFAULT_VIEWPORT_HEIGHT
+
+  if (vw < vh && sw > vw + PROTOTYPE_FULLSCREEN_FRAME_EXTRA_WIDTH) {
+    const availW = Math.max(sw - PROTOTYPE_FULLSCREEN_FRAME_PADDING, 1)
+    const availH = Math.max(sh - PROTOTYPE_FULLSCREEN_FRAME_PADDING, 1)
+    const scale = Math.min(1, availW / vw, availH / vh)
+    return {
+      mode: 'framed',
+      scale,
+      renderedWidth: Math.max(1, Math.round(vw * scale)),
+      renderedHeight: Math.max(1, Math.round(vh * scale)),
+    }
+  }
+
+  return {
+    mode: 'fill',
+    scale: 1,
+    renderedWidth: Math.round(sw),
+    renderedHeight: Math.round(sh),
+  }
 }
 
 export type EnumTweakControl = 'segmented' | 'tags' | 'select'

@@ -1120,9 +1120,10 @@ provide(PROTOTYPE_TWEAKS_BRIDGE_KEY, {
       savedKey: entry.savedKey,
       liveValues: { ...entry.liveValues },
     })
+    previewRevision.value++
   },
   clearPreview: (nodeId) => {
-    prototypeTweaksPreview.delete(nodeId)
+    if (prototypeTweaksPreview.delete(nodeId)) previewRevision.value++
   },
 })
 

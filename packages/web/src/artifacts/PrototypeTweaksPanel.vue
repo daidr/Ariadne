@@ -31,6 +31,8 @@ const props = defineProps<{
   canSend?: boolean
   sending?: boolean
   sent?: boolean
+  layout?: 'popover' | 'panel'
+  hideHeader?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -65,11 +67,25 @@ function formatRangeValue(spec: PrototypeTweakSpec, val: PrototypeTweakValue | u
 function enumControl(spec: PrototypeTweakSpec): EnumTweakControl {
   return resolveEnumTweakControl(spec.options)
 }
+
+function onRootPointerdown(event: PointerEvent) {
+  if (props.layout !== 'panel') event.stopPropagation()
+}
+
+function onRootWheel(event: WheelEvent) {
+  if (props.layout !== 'panel') event.stopPropagation()
+}
 </script>
 
 <template>
-  <div class="tweaks-panel" data-dou-nodrag @pointerdown.stop @wheel.stop>
-    <div class="tweaks-header">
+  <div
+    class="tweaks-panel"
+    :class="{ 'is-panel': layout === 'panel' }"
+    :data-dou-nodrag="layout === 'panel' ? undefined : ''"
+    @pointerdown="onRootPointerdown"
+    @wheel="onRootWheel"
+  >
+    <div v-if="!hideHeader" class="tweaks-header">
       <DouText weight="medium" size="sm" truncate class="tweaks-title">
         {{ t('artifact.prototype.tweaksTitle') }}
       </DouText>
@@ -143,6 +159,7 @@ function enumControl(spec: PrototypeTweakSpec): EnumTweakControl {
               </div>
               <DouSlider
                 size="sm"
+                data-dou-no-swipe
                 :model-value="Number(values[spec.key] ?? spec.default)"
                 :min="spec.min ?? 0"
                 :max="spec.max ?? 100"
@@ -241,6 +258,12 @@ function enumControl(spec: PrototypeTweakSpec): EnumTweakControl {
   max-width: 100%;
 }
 
+.tweaks-panel.is-panel {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
 .tweaks-header {
   display: flex;
   flex-shrink: 0;
@@ -265,6 +288,12 @@ function enumControl(spec: PrototypeTweakSpec): EnumTweakControl {
   max-height: 360px;
   overflow-y: auto;
   padding-right: 2px;
+}
+
+.tweaks-panel.is-panel .tweaks-body {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
 }
 
 .tweaks-section {

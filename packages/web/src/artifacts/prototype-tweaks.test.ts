@@ -26,6 +26,7 @@ import {
   hasTweakValuesDiff,
   isValidPrototypeSrc,
   resolveEnumTweakControl,
+  resolvePrototypeFullscreenLayout,
   resolvePrototypeHeaderLayout,
   sanitizeCommentElement,
 } from './prototype-tweaks'
@@ -331,12 +332,59 @@ describe('prototype tweaks & sandbox builder', () => {
       compactModeTag: false,
     })
 
-    // Cards without tweaks can show inline size earlier (>= 320px).
-    expect(resolvePrototypeHeaderLayout(330, { hasTweaks: false, interacting: false })).toEqual({
+    // Cards without tweaks can show inline size earlier (>= 340px with fullscreen button).
+    expect(resolvePrototypeHeaderLayout(340, { hasTweaks: false, interacting: false })).toEqual({
       showSize: true,
       compactTweaks: false,
       compactInteract: false,
       compactModeTag: false,
+    })
+  })
+
+  test('resolves fullscreen stage layout for desktop landscape and mobile portrait prototypes', () => {
+    // Desktop landscape fills desktop and mobile stages edge-to-edge at 1:1.
+    expect(resolvePrototypeFullscreenLayout(1440, 856, 1280, 800)).toEqual({
+      mode: 'fill',
+      scale: 1,
+      renderedWidth: 1440,
+      renderedHeight: 856,
+    })
+    expect(resolvePrototypeFullscreenLayout(390, 780, 1280, 800)).toEqual({
+      mode: 'fill',
+      scale: 1,
+      renderedWidth: 390,
+      renderedHeight: 780,
+    })
+
+    // Portrait mobile prototype on tall desktop monitor renders crisp 1:1 inside centered frame.
+    expect(resolvePrototypeFullscreenLayout(1440, 900, 390, 844)).toEqual({
+      mode: 'framed',
+      scale: 1,
+      renderedWidth: 390,
+      renderedHeight: 844,
+    })
+
+    // Portrait prototype on shorter desktop viewport scales down proportionally without clipping.
+    const scaled = resolvePrototypeFullscreenLayout(1280, 680, 390, 844)
+    expect(scaled.mode).toBe('framed')
+    expect(scaled.scale).toBeCloseTo((680 - 32) / 844, 5)
+    expect(scaled.renderedHeight).toBe(648)
+    expect(scaled.renderedWidth).toBe(Math.round(390 * scaled.scale))
+
+    // Portrait prototype on a narrow mobile viewport fills edge-to-edge rather than double-framing.
+    expect(resolvePrototypeFullscreenLayout(390, 800, 390, 844)).toEqual({
+      mode: 'fill',
+      scale: 1,
+      renderedWidth: 390,
+      renderedHeight: 800,
+    })
+
+    // Invalid inputs fall back safely to defaults.
+    expect(resolvePrototypeFullscreenLayout(0, -10, 0, Number.NaN)).toEqual({
+      mode: 'fill',
+      scale: 1,
+      renderedWidth: 1280,
+      renderedHeight: 800,
     })
   })
 

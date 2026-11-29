@@ -737,6 +737,8 @@ export const en: Record<MessageKey, string> = {
   'artifact.prototype.interacting': 'Interacting · Esc to exit',
   'artifact.prototype.interactingShort': 'Active',
   'artifact.prototype.exitInteract': 'Exit interaction',
+  'artifact.prototype.fullscreen': 'Full screen',
+  'artifact.prototype.exitFullscreen': 'Exit full screen',
   'artifact.prototype.tweaks': 'Tweaks',
   'artifact.prototype.tweaksTitle': 'Parameters',
   'artifact.prototype.tweaksReset': 'Reset defaults',

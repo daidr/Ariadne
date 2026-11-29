@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { useFlowEditor, type NodeViewProps } from '@dou-ui/flow'
-import { CheckCircleIcon, CloseIcon, MousePointerClickIcon, SlidersIcon } from '@dou-ui/icons'
+import {
+  CheckCircleIcon,
+  CloseIcon,
+  MaximizeIcon,
+  MousePointerClickIcon,
+  SlidersIcon,
+} from '@dou-ui/icons'
 import { DouButton, DouPopover, DouTag, DouText } from 'dou-ui'
 import { computed } from 'vue'
 import { t } from '../i18n'
@@ -71,6 +77,7 @@ const embeddedControls = computed(() => {
     liveValues: ctrl.liveValues.value,
     modifiedCount: ctrl.modifiedCount.value,
     interacting: ctrl.interacting.value,
+    fullscreen: ctrl.fullscreen.value,
     tweaksOpen: ctrl.tweaksOpen.value,
     showSend: ctrl.showSend.value,
     canSend: ctrl.canSend.value,
@@ -81,6 +88,8 @@ const embeddedControls = computed(() => {
     },
     enterInteract: ctrl.enterInteract,
     exitInteract: ctrl.exitInteract,
+    enterFullscreen: ctrl.enterFullscreen,
+    exitFullscreen: ctrl.exitFullscreen,
     onTweakChange: ctrl.onTweakChange,
     onTweakReset: ctrl.onTweakReset,
     onTweakSend: ctrl.onTweakSend,
@@ -270,6 +279,17 @@ function pick() {
             <DouButton
               size="xs"
               variant="ghost"
+              class="option-proto-btn option-proto-fullscreen-btn"
+              :data-proto-fullscreen-for="embeddedControls.nodeId"
+              :aria-label="t('artifact.prototype.fullscreen')"
+              :title="t('artifact.prototype.fullscreen')"
+              @click.stop="embeddedControls.enterFullscreen"
+            >
+              <MaximizeIcon />
+            </DouButton>
+            <DouButton
+              size="xs"
+              variant="ghost"
               class="option-proto-btn"
               :aria-label="t('artifact.prototype.exitInteract')"
               :title="t('artifact.prototype.exitInteract')"
@@ -278,20 +298,32 @@ function pick() {
               <CloseIcon />
             </DouButton>
           </template>
-          <DouButton
-            v-else
-            size="xs"
-            variant="ghost"
-            class="option-proto-btn"
-            :aria-label="t('artifact.prototype.interact')"
-            :title="t('artifact.prototype.doubleClickHint')"
-            @click.stop="embeddedControls.enterInteract"
-          >
-            <template #leading><MousePointerClickIcon /></template>
-            <template v-if="!embeddedHeaderLayout.compactInteract">
-              {{ t('artifact.prototype.interact') }}
-            </template>
-          </DouButton>
+          <template v-else>
+            <DouButton
+              size="xs"
+              variant="ghost"
+              class="option-proto-btn"
+              :aria-label="t('artifact.prototype.interact')"
+              :title="t('artifact.prototype.doubleClickHint')"
+              @click.stop="embeddedControls.enterInteract"
+            >
+              <template #leading><MousePointerClickIcon /></template>
+              <template v-if="!embeddedHeaderLayout.compactInteract">
+                {{ t('artifact.prototype.interact') }}
+              </template>
+            </DouButton>
+            <DouButton
+              size="xs"
+              variant="ghost"
+              class="option-proto-btn option-proto-fullscreen-btn"
+              :data-proto-fullscreen-for="embeddedControls.nodeId"
+              :aria-label="t('artifact.prototype.fullscreen')"
+              :title="t('artifact.prototype.fullscreen')"
+              @click.stop="embeddedControls.enterFullscreen"
+            >
+              <MaximizeIcon />
+            </DouButton>
+          </template>
           <span class="option-action-sep" aria-hidden="true" />
         </div>
 
