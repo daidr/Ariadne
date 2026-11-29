@@ -112,12 +112,13 @@ func (x *StringList) GetValues() []string {
 	return nil
 }
 
-// SecretPair represents a named secret entry (header or env var).
+// SecretPair represents a named header or env var entry.
 // An empty value instructs the server to keep the existing stored value.
 type SecretPair struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Value         string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	Secret        *bool                  `protobuf:"varint,3,opt,name=secret,proto3,oneof" json:"secret,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -164,6 +165,13 @@ func (x *SecretPair) GetValue() string {
 		return x.Value
 	}
 	return ""
+}
+
+func (x *SecretPair) GetSecret() bool {
+	if x != nil && x.Secret != nil {
+		return *x.Secret
+	}
+	return false
 }
 
 // SecretPairList wraps a repeated SecretPair so callers can distinguish omitted vs empty.
@@ -2135,6 +2143,66 @@ func (x *ModelKind) GetSupportsEnv() bool {
 	return false
 }
 
+type ProviderHeaderView struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Value         string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	Secret        bool                   `protobuf:"varint,3,opt,name=secret,proto3" json:"secret,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProviderHeaderView) Reset() {
+	*x = ProviderHeaderView{}
+	mi := &file_ariadne_v1_settings_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProviderHeaderView) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProviderHeaderView) ProtoMessage() {}
+
+func (x *ProviderHeaderView) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_settings_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProviderHeaderView.ProtoReflect.Descriptor instead.
+func (*ProviderHeaderView) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *ProviderHeaderView) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ProviderHeaderView) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+func (x *ProviderHeaderView) GetSecret() bool {
+	if x != nil {
+		return x.Secret
+	}
+	return false
+}
+
 type ModelProviderView struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Id             string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -2146,13 +2214,14 @@ type ModelProviderView struct {
 	ExtraBody      *structpb.Struct       `protobuf:"bytes,7,opt,name=extra_body,json=extraBody,proto3" json:"extra_body,omitempty"`
 	TimeoutSeconds *int32                 `protobuf:"varint,8,opt,name=timeout_seconds,json=timeoutSeconds,proto3,oneof" json:"timeout_seconds,omitempty"`
 	Env            []string               `protobuf:"bytes,9,rep,name=env,proto3" json:"env,omitempty"`
+	HeaderItems    []*ProviderHeaderView  `protobuf:"bytes,10,rep,name=header_items,json=headerItems,proto3" json:"header_items,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ModelProviderView) Reset() {
 	*x = ModelProviderView{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[37]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2164,7 +2233,7 @@ func (x *ModelProviderView) String() string {
 func (*ModelProviderView) ProtoMessage() {}
 
 func (x *ModelProviderView) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[37]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2177,7 +2246,7 @@ func (x *ModelProviderView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelProviderView.ProtoReflect.Descriptor instead.
 func (*ModelProviderView) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{37}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *ModelProviderView) GetId() string {
@@ -2243,6 +2312,13 @@ func (x *ModelProviderView) GetEnv() []string {
 	return nil
 }
 
+func (x *ModelProviderView) GetHeaderItems() []*ProviderHeaderView {
+	if x != nil {
+		return x.HeaderItems
+	}
+	return nil
+}
+
 type ModelProviderInput struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Id             string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -2259,7 +2335,7 @@ type ModelProviderInput struct {
 
 func (x *ModelProviderInput) Reset() {
 	*x = ModelProviderInput{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[38]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2271,7 +2347,7 @@ func (x *ModelProviderInput) String() string {
 func (*ModelProviderInput) ProtoMessage() {}
 
 func (x *ModelProviderInput) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[38]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2284,7 +2360,7 @@ func (x *ModelProviderInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelProviderInput.ProtoReflect.Descriptor instead.
 func (*ModelProviderInput) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{38}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ModelProviderInput) GetId() string {
@@ -2360,7 +2436,7 @@ type ModelEntry struct {
 
 func (x *ModelEntry) Reset() {
 	*x = ModelEntry{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[39]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2372,7 +2448,7 @@ func (x *ModelEntry) String() string {
 func (*ModelEntry) ProtoMessage() {}
 
 func (x *ModelEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[39]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2385,7 +2461,7 @@ func (x *ModelEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelEntry.ProtoReflect.Descriptor instead.
 func (*ModelEntry) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{39}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ModelEntry) GetId() string {
@@ -2461,7 +2537,7 @@ type RoleConfig struct {
 
 func (x *RoleConfig) Reset() {
 	*x = RoleConfig{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[40]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2473,7 +2549,7 @@ func (x *RoleConfig) String() string {
 func (*RoleConfig) ProtoMessage() {}
 
 func (x *RoleConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[40]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2486,7 +2562,7 @@ func (x *RoleConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoleConfig.ProtoReflect.Descriptor instead.
 func (*RoleConfig) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{40}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *RoleConfig) GetModel() string {
@@ -2515,7 +2591,7 @@ type ModelRoles struct {
 
 func (x *ModelRoles) Reset() {
 	*x = ModelRoles{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[41]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2527,7 +2603,7 @@ func (x *ModelRoles) String() string {
 func (*ModelRoles) ProtoMessage() {}
 
 func (x *ModelRoles) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[41]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2540,7 +2616,7 @@ func (x *ModelRoles) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelRoles.ProtoReflect.Descriptor instead.
 func (*ModelRoles) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{41}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *ModelRoles) GetThread() *RoleConfig {
@@ -2584,7 +2660,7 @@ type ModelSettings struct {
 
 func (x *ModelSettings) Reset() {
 	*x = ModelSettings{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[42]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2596,7 +2672,7 @@ func (x *ModelSettings) String() string {
 func (*ModelSettings) ProtoMessage() {}
 
 func (x *ModelSettings) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[42]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2609,7 +2685,7 @@ func (x *ModelSettings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelSettings.ProtoReflect.Descriptor instead.
 func (*ModelSettings) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{42}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *ModelSettings) GetKinds() []*ModelKind {
@@ -2658,7 +2734,7 @@ type ModelProblem struct {
 
 func (x *ModelProblem) Reset() {
 	*x = ModelProblem{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[43]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2670,7 +2746,7 @@ func (x *ModelProblem) String() string {
 func (*ModelProblem) ProtoMessage() {}
 
 func (x *ModelProblem) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[43]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2683,7 +2759,7 @@ func (x *ModelProblem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelProblem.ProtoReflect.Descriptor instead.
 func (*ModelProblem) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{43}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ModelProblem) GetModel() string {
@@ -2715,7 +2791,7 @@ type GetModelSettingsRequest struct {
 
 func (x *GetModelSettingsRequest) Reset() {
 	*x = GetModelSettingsRequest{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[44]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2727,7 +2803,7 @@ func (x *GetModelSettingsRequest) String() string {
 func (*GetModelSettingsRequest) ProtoMessage() {}
 
 func (x *GetModelSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[44]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2740,7 +2816,7 @@ func (x *GetModelSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetModelSettingsRequest.ProtoReflect.Descriptor instead.
 func (*GetModelSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{44}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{45}
 }
 
 type GetModelSettingsResponse struct {
@@ -2752,7 +2828,7 @@ type GetModelSettingsResponse struct {
 
 func (x *GetModelSettingsResponse) Reset() {
 	*x = GetModelSettingsResponse{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[45]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2764,7 +2840,7 @@ func (x *GetModelSettingsResponse) String() string {
 func (*GetModelSettingsResponse) ProtoMessage() {}
 
 func (x *GetModelSettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[45]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2777,7 +2853,7 @@ func (x *GetModelSettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetModelSettingsResponse.ProtoReflect.Descriptor instead.
 func (*GetModelSettingsResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{45}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *GetModelSettingsResponse) GetSettings() *ModelSettings {
@@ -2799,7 +2875,7 @@ type SaveModelSettingsRequest struct {
 
 func (x *SaveModelSettingsRequest) Reset() {
 	*x = SaveModelSettingsRequest{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[46]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2811,7 +2887,7 @@ func (x *SaveModelSettingsRequest) String() string {
 func (*SaveModelSettingsRequest) ProtoMessage() {}
 
 func (x *SaveModelSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[46]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2824,7 +2900,7 @@ func (x *SaveModelSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveModelSettingsRequest.ProtoReflect.Descriptor instead.
 func (*SaveModelSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{46}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *SaveModelSettingsRequest) GetProviders() []*ModelProviderInput {
@@ -2865,7 +2941,7 @@ type SaveModelSettingsResponse struct {
 
 func (x *SaveModelSettingsResponse) Reset() {
 	*x = SaveModelSettingsResponse{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[47]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2877,7 +2953,7 @@ func (x *SaveModelSettingsResponse) String() string {
 func (*SaveModelSettingsResponse) ProtoMessage() {}
 
 func (x *SaveModelSettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[47]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2890,7 +2966,7 @@ func (x *SaveModelSettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveModelSettingsResponse.ProtoReflect.Descriptor instead.
 func (*SaveModelSettingsResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{47}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *SaveModelSettingsResponse) GetSettings() *ModelSettings {
@@ -2922,7 +2998,7 @@ type ModelInfo struct {
 
 func (x *ModelInfo) Reset() {
 	*x = ModelInfo{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[48]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2934,7 +3010,7 @@ func (x *ModelInfo) String() string {
 func (*ModelInfo) ProtoMessage() {}
 
 func (x *ModelInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[48]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2947,7 +3023,7 @@ func (x *ModelInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelInfo.ProtoReflect.Descriptor instead.
 func (*ModelInfo) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{48}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *ModelInfo) GetContextTokens() int64 {
@@ -3010,7 +3086,7 @@ type ListedModel struct {
 
 func (x *ListedModel) Reset() {
 	*x = ListedModel{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[49]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3022,7 +3098,7 @@ func (x *ListedModel) String() string {
 func (*ListedModel) ProtoMessage() {}
 
 func (x *ListedModel) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[49]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3035,7 +3111,7 @@ func (x *ListedModel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListedModel.ProtoReflect.Descriptor instead.
 func (*ListedModel) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{49}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *ListedModel) GetId() string {
@@ -3068,7 +3144,7 @@ type ListedModelList struct {
 
 func (x *ListedModelList) Reset() {
 	*x = ListedModelList{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[50]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3080,7 +3156,7 @@ func (x *ListedModelList) String() string {
 func (*ListedModelList) ProtoMessage() {}
 
 func (x *ListedModelList) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[50]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3093,7 +3169,7 @@ func (x *ListedModelList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListedModelList.ProtoReflect.Descriptor instead.
 func (*ListedModelList) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{50}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *ListedModelList) GetItems() []*ListedModel {
@@ -3109,13 +3185,14 @@ type DraftModelProviderInput struct {
 	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	Settings      *structpb.Struct       `protobuf:"bytes,3,opt,name=settings,proto3" json:"settings,omitempty"`
 	Env           *SecretPairList        `protobuf:"bytes,4,opt,name=env,proto3,oneof" json:"env,omitempty"`
+	Headers       *SecretPairList        `protobuf:"bytes,5,opt,name=headers,proto3,oneof" json:"headers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DraftModelProviderInput) Reset() {
 	*x = DraftModelProviderInput{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[51]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3127,7 +3204,7 @@ func (x *DraftModelProviderInput) String() string {
 func (*DraftModelProviderInput) ProtoMessage() {}
 
 func (x *DraftModelProviderInput) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[51]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3140,7 +3217,7 @@ func (x *DraftModelProviderInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DraftModelProviderInput.ProtoReflect.Descriptor instead.
 func (*DraftModelProviderInput) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{51}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *DraftModelProviderInput) GetId() string {
@@ -3171,6 +3248,13 @@ func (x *DraftModelProviderInput) GetEnv() *SecretPairList {
 	return nil
 }
 
+func (x *DraftModelProviderInput) GetHeaders() *SecretPairList {
+	if x != nil {
+		return x.Headers
+	}
+	return nil
+}
+
 type ListProviderModelsRequest struct {
 	state         protoimpl.MessageState   `protogen:"open.v1"`
 	Provider      *DraftModelProviderInput `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
@@ -3180,7 +3264,7 @@ type ListProviderModelsRequest struct {
 
 func (x *ListProviderModelsRequest) Reset() {
 	*x = ListProviderModelsRequest{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[52]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3192,7 +3276,7 @@ func (x *ListProviderModelsRequest) String() string {
 func (*ListProviderModelsRequest) ProtoMessage() {}
 
 func (x *ListProviderModelsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[52]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3205,7 +3289,7 @@ func (x *ListProviderModelsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListProviderModelsRequest.ProtoReflect.Descriptor instead.
 func (*ListProviderModelsRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{52}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ListProviderModelsRequest) GetProvider() *DraftModelProviderInput {
@@ -3224,7 +3308,7 @@ type ListProviderModelsResponse struct {
 
 func (x *ListProviderModelsResponse) Reset() {
 	*x = ListProviderModelsResponse{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[53]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3236,7 +3320,7 @@ func (x *ListProviderModelsResponse) String() string {
 func (*ListProviderModelsResponse) ProtoMessage() {}
 
 func (x *ListProviderModelsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[53]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3249,7 +3333,7 @@ func (x *ListProviderModelsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListProviderModelsResponse.ProtoReflect.Descriptor instead.
 func (*ListProviderModelsResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{53}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *ListProviderModelsResponse) GetModels() *ListedModelList {
@@ -3269,7 +3353,7 @@ type GetModelInfoRequest struct {
 
 func (x *GetModelInfoRequest) Reset() {
 	*x = GetModelInfoRequest{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[54]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3281,7 +3365,7 @@ func (x *GetModelInfoRequest) String() string {
 func (*GetModelInfoRequest) ProtoMessage() {}
 
 func (x *GetModelInfoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[54]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3294,7 +3378,7 @@ func (x *GetModelInfoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetModelInfoRequest.ProtoReflect.Descriptor instead.
 func (*GetModelInfoRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{54}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *GetModelInfoRequest) GetModel() string {
@@ -3320,7 +3404,7 @@ type GetModelInfoResponse struct {
 
 func (x *GetModelInfoResponse) Reset() {
 	*x = GetModelInfoResponse{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[55]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3332,7 +3416,7 @@ func (x *GetModelInfoResponse) String() string {
 func (*GetModelInfoResponse) ProtoMessage() {}
 
 func (x *GetModelInfoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[55]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3345,7 +3429,7 @@ func (x *GetModelInfoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetModelInfoResponse.ProtoReflect.Descriptor instead.
 func (*GetModelInfoResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{55}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *GetModelInfoResponse) GetInfo() *ModelInfo {
@@ -3371,7 +3455,7 @@ type FoundSetup struct {
 
 func (x *FoundSetup) Reset() {
 	*x = FoundSetup{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[56]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3383,7 +3467,7 @@ func (x *FoundSetup) String() string {
 func (*FoundSetup) ProtoMessage() {}
 
 func (x *FoundSetup) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[56]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3396,7 +3480,7 @@ func (x *FoundSetup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundSetup.ProtoReflect.Descriptor instead.
 func (*FoundSetup) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{56}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *FoundSetup) GetId() string {
@@ -3469,7 +3553,7 @@ type ListFoundSetupsRequest struct {
 
 func (x *ListFoundSetupsRequest) Reset() {
 	*x = ListFoundSetupsRequest{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[57]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3481,7 +3565,7 @@ func (x *ListFoundSetupsRequest) String() string {
 func (*ListFoundSetupsRequest) ProtoMessage() {}
 
 func (x *ListFoundSetupsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[57]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3494,7 +3578,7 @@ func (x *ListFoundSetupsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFoundSetupsRequest.ProtoReflect.Descriptor instead.
 func (*ListFoundSetupsRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{57}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{58}
 }
 
 type ListFoundSetupsResponse struct {
@@ -3506,7 +3590,7 @@ type ListFoundSetupsResponse struct {
 
 func (x *ListFoundSetupsResponse) Reset() {
 	*x = ListFoundSetupsResponse{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[58]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3518,7 +3602,7 @@ func (x *ListFoundSetupsResponse) String() string {
 func (*ListFoundSetupsResponse) ProtoMessage() {}
 
 func (x *ListFoundSetupsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[58]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3531,7 +3615,7 @@ func (x *ListFoundSetupsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFoundSetupsResponse.ProtoReflect.Descriptor instead.
 func (*ListFoundSetupsResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{58}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *ListFoundSetupsResponse) GetFound() []*FoundSetup {
@@ -3550,7 +3634,7 @@ type UseFoundSetupRequest struct {
 
 func (x *UseFoundSetupRequest) Reset() {
 	*x = UseFoundSetupRequest{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[59]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3562,7 +3646,7 @@ func (x *UseFoundSetupRequest) String() string {
 func (*UseFoundSetupRequest) ProtoMessage() {}
 
 func (x *UseFoundSetupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[59]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3575,7 +3659,7 @@ func (x *UseFoundSetupRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UseFoundSetupRequest.ProtoReflect.Descriptor instead.
 func (*UseFoundSetupRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{59}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *UseFoundSetupRequest) GetId() string {
@@ -3595,7 +3679,7 @@ type UseFoundSetupResponse struct {
 
 func (x *UseFoundSetupResponse) Reset() {
 	*x = UseFoundSetupResponse{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[60]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3607,7 +3691,7 @@ func (x *UseFoundSetupResponse) String() string {
 func (*UseFoundSetupResponse) ProtoMessage() {}
 
 func (x *UseFoundSetupResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[60]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3620,7 +3704,7 @@ func (x *UseFoundSetupResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UseFoundSetupResponse.ProtoReflect.Descriptor instead.
 func (*UseFoundSetupResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{60}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *UseFoundSetupResponse) GetSettings() *ModelSettings {
@@ -3655,7 +3739,7 @@ type McpServerView struct {
 
 func (x *McpServerView) Reset() {
 	*x = McpServerView{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[61]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3667,7 +3751,7 @@ func (x *McpServerView) String() string {
 func (*McpServerView) ProtoMessage() {}
 
 func (x *McpServerView) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[61]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3680,7 +3764,7 @@ func (x *McpServerView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use McpServerView.ProtoReflect.Descriptor instead.
 func (*McpServerView) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{61}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *McpServerView) GetId() string {
@@ -3771,7 +3855,7 @@ type McpServerInput struct {
 
 func (x *McpServerInput) Reset() {
 	*x = McpServerInput{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[62]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3783,7 +3867,7 @@ func (x *McpServerInput) String() string {
 func (*McpServerInput) ProtoMessage() {}
 
 func (x *McpServerInput) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[62]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3796,7 +3880,7 @@ func (x *McpServerInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use McpServerInput.ProtoReflect.Descriptor instead.
 func (*McpServerInput) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{62}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *McpServerInput) GetId() string {
@@ -3880,7 +3964,7 @@ type McpServerInfo struct {
 
 func (x *McpServerInfo) Reset() {
 	*x = McpServerInfo{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[63]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3892,7 +3976,7 @@ func (x *McpServerInfo) String() string {
 func (*McpServerInfo) ProtoMessage() {}
 
 func (x *McpServerInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[63]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3905,7 +3989,7 @@ func (x *McpServerInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use McpServerInfo.ProtoReflect.Descriptor instead.
 func (*McpServerInfo) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{63}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *McpServerInfo) GetName() string {
@@ -3940,7 +4024,7 @@ type McpToolInfo struct {
 
 func (x *McpToolInfo) Reset() {
 	*x = McpToolInfo{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[64]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3952,7 +4036,7 @@ func (x *McpToolInfo) String() string {
 func (*McpToolInfo) ProtoMessage() {}
 
 func (x *McpToolInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[64]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3965,7 +4049,7 @@ func (x *McpToolInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use McpToolInfo.ProtoReflect.Descriptor instead.
 func (*McpToolInfo) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{64}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *McpToolInfo) GetName() string {
@@ -3998,7 +4082,7 @@ type McpToolInfoList struct {
 
 func (x *McpToolInfoList) Reset() {
 	*x = McpToolInfoList{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[65]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4010,7 +4094,7 @@ func (x *McpToolInfoList) String() string {
 func (*McpToolInfoList) ProtoMessage() {}
 
 func (x *McpToolInfoList) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[65]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4023,7 +4107,7 @@ func (x *McpToolInfoList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use McpToolInfoList.ProtoReflect.Descriptor instead.
 func (*McpToolInfoList) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{65}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *McpToolInfoList) GetItems() []*McpToolInfo {
@@ -4047,7 +4131,7 @@ type McpServerStatus struct {
 
 func (x *McpServerStatus) Reset() {
 	*x = McpServerStatus{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[66]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4059,7 +4143,7 @@ func (x *McpServerStatus) String() string {
 func (*McpServerStatus) ProtoMessage() {}
 
 func (x *McpServerStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[66]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4072,7 +4156,7 @@ func (x *McpServerStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use McpServerStatus.ProtoReflect.Descriptor instead.
 func (*McpServerStatus) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{66}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *McpServerStatus) GetId() string {
@@ -4125,7 +4209,7 @@ type GetMcpSettingsRequest struct {
 
 func (x *GetMcpSettingsRequest) Reset() {
 	*x = GetMcpSettingsRequest{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[67]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4137,7 +4221,7 @@ func (x *GetMcpSettingsRequest) String() string {
 func (*GetMcpSettingsRequest) ProtoMessage() {}
 
 func (x *GetMcpSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[67]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4150,7 +4234,7 @@ func (x *GetMcpSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMcpSettingsRequest.ProtoReflect.Descriptor instead.
 func (*GetMcpSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{67}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{68}
 }
 
 type GetMcpSettingsResponse struct {
@@ -4163,7 +4247,7 @@ type GetMcpSettingsResponse struct {
 
 func (x *GetMcpSettingsResponse) Reset() {
 	*x = GetMcpSettingsResponse{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[68]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4175,7 +4259,7 @@ func (x *GetMcpSettingsResponse) String() string {
 func (*GetMcpSettingsResponse) ProtoMessage() {}
 
 func (x *GetMcpSettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[68]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4188,7 +4272,7 @@ func (x *GetMcpSettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMcpSettingsResponse.ProtoReflect.Descriptor instead.
 func (*GetMcpSettingsResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{68}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *GetMcpSettingsResponse) GetServers() []*McpServerView {
@@ -4214,7 +4298,7 @@ type SaveMcpSettingsRequest struct {
 
 func (x *SaveMcpSettingsRequest) Reset() {
 	*x = SaveMcpSettingsRequest{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[69]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4226,7 +4310,7 @@ func (x *SaveMcpSettingsRequest) String() string {
 func (*SaveMcpSettingsRequest) ProtoMessage() {}
 
 func (x *SaveMcpSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[69]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4239,7 +4323,7 @@ func (x *SaveMcpSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveMcpSettingsRequest.ProtoReflect.Descriptor instead.
 func (*SaveMcpSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{69}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *SaveMcpSettingsRequest) GetServers() []*McpServerInput {
@@ -4259,7 +4343,7 @@ type SaveMcpSettingsResponse struct {
 
 func (x *SaveMcpSettingsResponse) Reset() {
 	*x = SaveMcpSettingsResponse{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[70]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4271,7 +4355,7 @@ func (x *SaveMcpSettingsResponse) String() string {
 func (*SaveMcpSettingsResponse) ProtoMessage() {}
 
 func (x *SaveMcpSettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[70]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4284,7 +4368,7 @@ func (x *SaveMcpSettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveMcpSettingsResponse.ProtoReflect.Descriptor instead.
 func (*SaveMcpSettingsResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{70}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *SaveMcpSettingsResponse) GetServers() []*McpServerView {
@@ -4310,7 +4394,7 @@ type CheckMcpServerRequest struct {
 
 func (x *CheckMcpServerRequest) Reset() {
 	*x = CheckMcpServerRequest{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[71]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4322,7 +4406,7 @@ func (x *CheckMcpServerRequest) String() string {
 func (*CheckMcpServerRequest) ProtoMessage() {}
 
 func (x *CheckMcpServerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[71]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4335,7 +4419,7 @@ func (x *CheckMcpServerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckMcpServerRequest.ProtoReflect.Descriptor instead.
 func (*CheckMcpServerRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{71}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *CheckMcpServerRequest) GetServerId() string {
@@ -4354,7 +4438,7 @@ type CheckMcpServerResponse struct {
 
 func (x *CheckMcpServerResponse) Reset() {
 	*x = CheckMcpServerResponse{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[72]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4366,7 +4450,7 @@ func (x *CheckMcpServerResponse) String() string {
 func (*CheckMcpServerResponse) ProtoMessage() {}
 
 func (x *CheckMcpServerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[72]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4379,7 +4463,7 @@ func (x *CheckMcpServerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckMcpServerResponse.ProtoReflect.Descriptor instead.
 func (*CheckMcpServerResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{72}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *CheckMcpServerResponse) GetStatus() *McpServerStatus {
@@ -4404,7 +4488,7 @@ type PushSubscriptionView struct {
 
 func (x *PushSubscriptionView) Reset() {
 	*x = PushSubscriptionView{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[73]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4416,7 +4500,7 @@ func (x *PushSubscriptionView) String() string {
 func (*PushSubscriptionView) ProtoMessage() {}
 
 func (x *PushSubscriptionView) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[73]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4429,7 +4513,7 @@ func (x *PushSubscriptionView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PushSubscriptionView.ProtoReflect.Descriptor instead.
 func (*PushSubscriptionView) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{73}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *PushSubscriptionView) GetId() string {
@@ -4495,7 +4579,7 @@ type WebhookView struct {
 
 func (x *WebhookView) Reset() {
 	*x = WebhookView{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[74]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4507,7 +4591,7 @@ func (x *WebhookView) String() string {
 func (*WebhookView) ProtoMessage() {}
 
 func (x *WebhookView) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[74]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4520,7 +4604,7 @@ func (x *WebhookView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WebhookView.ProtoReflect.Descriptor instead.
 func (*WebhookView) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{74}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *WebhookView) GetId() string {
@@ -4580,7 +4664,7 @@ type WebhookInput struct {
 
 func (x *WebhookInput) Reset() {
 	*x = WebhookInput{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[75]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4592,7 +4676,7 @@ func (x *WebhookInput) String() string {
 func (*WebhookInput) ProtoMessage() {}
 
 func (x *WebhookInput) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[75]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4605,7 +4689,7 @@ func (x *WebhookInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WebhookInput.ProtoReflect.Descriptor instead.
 func (*WebhookInput) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{75}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *WebhookInput) GetId() string {
@@ -4666,7 +4750,7 @@ type NotifierCapabilities struct {
 
 func (x *NotifierCapabilities) Reset() {
 	*x = NotifierCapabilities{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[76]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4678,7 +4762,7 @@ func (x *NotifierCapabilities) String() string {
 func (*NotifierCapabilities) ProtoMessage() {}
 
 func (x *NotifierCapabilities) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[76]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4691,7 +4775,7 @@ func (x *NotifierCapabilities) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NotifierCapabilities.ProtoReflect.Descriptor instead.
 func (*NotifierCapabilities) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{76}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *NotifierCapabilities) GetSupportsCheck() bool {
@@ -4718,7 +4802,7 @@ type NotifierServiceView struct {
 
 func (x *NotifierServiceView) Reset() {
 	*x = NotifierServiceView{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[77]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4730,7 +4814,7 @@ func (x *NotifierServiceView) String() string {
 func (*NotifierServiceView) ProtoMessage() {}
 
 func (x *NotifierServiceView) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[77]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4743,7 +4827,7 @@ func (x *NotifierServiceView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NotifierServiceView.ProtoReflect.Descriptor instead.
 func (*NotifierServiceView) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{77}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *NotifierServiceView) GetKind() string {
@@ -4819,7 +4903,7 @@ type NotifierServiceInput struct {
 
 func (x *NotifierServiceInput) Reset() {
 	*x = NotifierServiceInput{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[78]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4831,7 +4915,7 @@ func (x *NotifierServiceInput) String() string {
 func (*NotifierServiceInput) ProtoMessage() {}
 
 func (x *NotifierServiceInput) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[78]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4844,7 +4928,7 @@ func (x *NotifierServiceInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NotifierServiceInput.ProtoReflect.Descriptor instead.
 func (*NotifierServiceInput) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{78}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *NotifierServiceInput) GetEnabled() bool {
@@ -4875,7 +4959,7 @@ type NotificationSettings struct {
 
 func (x *NotificationSettings) Reset() {
 	*x = NotificationSettings{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[79]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4887,7 +4971,7 @@ func (x *NotificationSettings) String() string {
 func (*NotificationSettings) ProtoMessage() {}
 
 func (x *NotificationSettings) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[79]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4900,7 +4984,7 @@ func (x *NotificationSettings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NotificationSettings.ProtoReflect.Descriptor instead.
 func (*NotificationSettings) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{79}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *NotificationSettings) GetEnabled() bool {
@@ -4953,7 +5037,7 @@ type GetNotificationSettingsRequest struct {
 
 func (x *GetNotificationSettingsRequest) Reset() {
 	*x = GetNotificationSettingsRequest{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[80]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4965,7 +5049,7 @@ func (x *GetNotificationSettingsRequest) String() string {
 func (*GetNotificationSettingsRequest) ProtoMessage() {}
 
 func (x *GetNotificationSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[80]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4978,7 +5062,7 @@ func (x *GetNotificationSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetNotificationSettingsRequest.ProtoReflect.Descriptor instead.
 func (*GetNotificationSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{80}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{81}
 }
 
 type GetNotificationSettingsResponse struct {
@@ -4990,7 +5074,7 @@ type GetNotificationSettingsResponse struct {
 
 func (x *GetNotificationSettingsResponse) Reset() {
 	*x = GetNotificationSettingsResponse{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[81]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5002,7 +5086,7 @@ func (x *GetNotificationSettingsResponse) String() string {
 func (*GetNotificationSettingsResponse) ProtoMessage() {}
 
 func (x *GetNotificationSettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[81]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5015,7 +5099,7 @@ func (x *GetNotificationSettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetNotificationSettingsResponse.ProtoReflect.Descriptor instead.
 func (*GetNotificationSettingsResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{81}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *GetNotificationSettingsResponse) GetNotifications() *NotificationSettings {
@@ -5037,7 +5121,7 @@ type SaveNotificationSettingsRequest struct {
 
 func (x *SaveNotificationSettingsRequest) Reset() {
 	*x = SaveNotificationSettingsRequest{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[82]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5049,7 +5133,7 @@ func (x *SaveNotificationSettingsRequest) String() string {
 func (*SaveNotificationSettingsRequest) ProtoMessage() {}
 
 func (x *SaveNotificationSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[82]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5062,7 +5146,7 @@ func (x *SaveNotificationSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveNotificationSettingsRequest.ProtoReflect.Descriptor instead.
 func (*SaveNotificationSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{82}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *SaveNotificationSettingsRequest) GetEnabled() bool {
@@ -5102,7 +5186,7 @@ type SaveNotificationSettingsResponse struct {
 
 func (x *SaveNotificationSettingsResponse) Reset() {
 	*x = SaveNotificationSettingsResponse{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[83]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5114,7 +5198,7 @@ func (x *SaveNotificationSettingsResponse) String() string {
 func (*SaveNotificationSettingsResponse) ProtoMessage() {}
 
 func (x *SaveNotificationSettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[83]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5127,7 +5211,7 @@ func (x *SaveNotificationSettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveNotificationSettingsResponse.ProtoReflect.Descriptor instead.
 func (*SaveNotificationSettingsResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{83}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *SaveNotificationSettingsResponse) GetNotifications() *NotificationSettings {
@@ -5150,7 +5234,7 @@ type SubscribePushRequest struct {
 
 func (x *SubscribePushRequest) Reset() {
 	*x = SubscribePushRequest{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[84]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5162,7 +5246,7 @@ func (x *SubscribePushRequest) String() string {
 func (*SubscribePushRequest) ProtoMessage() {}
 
 func (x *SubscribePushRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[84]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5175,7 +5259,7 @@ func (x *SubscribePushRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubscribePushRequest.ProtoReflect.Descriptor instead.
 func (*SubscribePushRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{84}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *SubscribePushRequest) GetEndpoint() string {
@@ -5223,7 +5307,7 @@ type SubscribePushResponse struct {
 
 func (x *SubscribePushResponse) Reset() {
 	*x = SubscribePushResponse{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[85]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5235,7 +5319,7 @@ func (x *SubscribePushResponse) String() string {
 func (*SubscribePushResponse) ProtoMessage() {}
 
 func (x *SubscribePushResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[85]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5248,7 +5332,7 @@ func (x *SubscribePushResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubscribePushResponse.ProtoReflect.Descriptor instead.
 func (*SubscribePushResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{85}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *SubscribePushResponse) GetSubscription() *PushSubscriptionView {
@@ -5274,7 +5358,7 @@ type UnsubscribePushRequest struct {
 
 func (x *UnsubscribePushRequest) Reset() {
 	*x = UnsubscribePushRequest{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[86]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5286,7 +5370,7 @@ func (x *UnsubscribePushRequest) String() string {
 func (*UnsubscribePushRequest) ProtoMessage() {}
 
 func (x *UnsubscribePushRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[86]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5299,7 +5383,7 @@ func (x *UnsubscribePushRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnsubscribePushRequest.ProtoReflect.Descriptor instead.
 func (*UnsubscribePushRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{86}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *UnsubscribePushRequest) GetEndpoint() string {
@@ -5318,7 +5402,7 @@ type UnsubscribePushResponse struct {
 
 func (x *UnsubscribePushResponse) Reset() {
 	*x = UnsubscribePushResponse{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[87]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5330,7 +5414,7 @@ func (x *UnsubscribePushResponse) String() string {
 func (*UnsubscribePushResponse) ProtoMessage() {}
 
 func (x *UnsubscribePushResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[87]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5343,7 +5427,7 @@ func (x *UnsubscribePushResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnsubscribePushResponse.ProtoReflect.Descriptor instead.
 func (*UnsubscribePushResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{87}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *UnsubscribePushResponse) GetSubscriptions() []*PushSubscriptionView {
@@ -5362,7 +5446,7 @@ type DeletePushSubscriptionRequest struct {
 
 func (x *DeletePushSubscriptionRequest) Reset() {
 	*x = DeletePushSubscriptionRequest{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[88]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5374,7 +5458,7 @@ func (x *DeletePushSubscriptionRequest) String() string {
 func (*DeletePushSubscriptionRequest) ProtoMessage() {}
 
 func (x *DeletePushSubscriptionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[88]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5387,7 +5471,7 @@ func (x *DeletePushSubscriptionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePushSubscriptionRequest.ProtoReflect.Descriptor instead.
 func (*DeletePushSubscriptionRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{88}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *DeletePushSubscriptionRequest) GetId() string {
@@ -5406,7 +5490,7 @@ type DeletePushSubscriptionResponse struct {
 
 func (x *DeletePushSubscriptionResponse) Reset() {
 	*x = DeletePushSubscriptionResponse{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[89]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5418,7 +5502,7 @@ func (x *DeletePushSubscriptionResponse) String() string {
 func (*DeletePushSubscriptionResponse) ProtoMessage() {}
 
 func (x *DeletePushSubscriptionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[89]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5431,7 +5515,7 @@ func (x *DeletePushSubscriptionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePushSubscriptionResponse.ProtoReflect.Descriptor instead.
 func (*DeletePushSubscriptionResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{89}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *DeletePushSubscriptionResponse) GetSubscriptions() []*PushSubscriptionView {
@@ -5453,7 +5537,7 @@ type TestNotificationRequest struct {
 
 func (x *TestNotificationRequest) Reset() {
 	*x = TestNotificationRequest{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[90]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5465,7 +5549,7 @@ func (x *TestNotificationRequest) String() string {
 func (*TestNotificationRequest) ProtoMessage() {}
 
 func (x *TestNotificationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[90]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5478,7 +5562,7 @@ func (x *TestNotificationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TestNotificationRequest.ProtoReflect.Descriptor instead.
 func (*TestNotificationRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{90}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *TestNotificationRequest) GetChannel() string {
@@ -5522,7 +5606,7 @@ type TestNotificationResponse struct {
 
 func (x *TestNotificationResponse) Reset() {
 	*x = TestNotificationResponse{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[91]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5534,7 +5618,7 @@ func (x *TestNotificationResponse) String() string {
 func (*TestNotificationResponse) ProtoMessage() {}
 
 func (x *TestNotificationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[91]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5547,7 +5631,7 @@ func (x *TestNotificationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TestNotificationResponse.ProtoReflect.Descriptor instead.
 func (*TestNotificationResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{91}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *TestNotificationResponse) GetOk() bool {
@@ -5597,7 +5681,7 @@ type ReportNotificationPresenceRequest struct {
 
 func (x *ReportNotificationPresenceRequest) Reset() {
 	*x = ReportNotificationPresenceRequest{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[92]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5609,7 +5693,7 @@ func (x *ReportNotificationPresenceRequest) String() string {
 func (*ReportNotificationPresenceRequest) ProtoMessage() {}
 
 func (x *ReportNotificationPresenceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[92]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5622,7 +5706,7 @@ func (x *ReportNotificationPresenceRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use ReportNotificationPresenceRequest.ProtoReflect.Descriptor instead.
 func (*ReportNotificationPresenceRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{92}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *ReportNotificationPresenceRequest) GetClientId() string {
@@ -5662,7 +5746,7 @@ type ReportNotificationPresenceResponse struct {
 
 func (x *ReportNotificationPresenceResponse) Reset() {
 	*x = ReportNotificationPresenceResponse{}
-	mi := &file_ariadne_v1_settings_proto_msgTypes[93]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5674,7 +5758,7 @@ func (x *ReportNotificationPresenceResponse) String() string {
 func (*ReportNotificationPresenceResponse) ProtoMessage() {}
 
 func (x *ReportNotificationPresenceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_settings_proto_msgTypes[93]
+	mi := &file_ariadne_v1_settings_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5687,7 +5771,7 @@ func (x *ReportNotificationPresenceResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use ReportNotificationPresenceResponse.ProtoReflect.Descriptor instead.
 func (*ReportNotificationPresenceResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{93}
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *ReportNotificationPresenceResponse) GetOk() bool {
@@ -5710,11 +5794,13 @@ const file_ariadne_v1_settings_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"$\n" +
 	"\n" +
 	"StringList\x12\x16\n" +
-	"\x06values\x18\x01 \x03(\tR\x06values\"6\n" +
+	"\x06values\x18\x01 \x03(\tR\x06values\"^\n" +
 	"\n" +
 	"SecretPair\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value\">\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\x12\x1b\n" +
+	"\x06secret\x18\x03 \x01(\bH\x00R\x06secret\x88\x01\x01B\t\n" +
+	"\a_secret\">\n" +
 	"\x0eSecretPairList\x12,\n" +
 	"\x05items\x18\x01 \x03(\v2\x16.ariadne.v1.SecretPairR\x05items\"\xd9\x02\n" +
 	"\fSettingField\x12\x12\n" +
@@ -5885,7 +5971,11 @@ const file_ariadne_v1_settings_proto_rawDesc = "" +
 	"\x05title\x18\x02 \x01(\v2\x19.ariadne.v1.LocalizedTextR\x05title\x126\n" +
 	"\bsettings\x18\x03 \x01(\v2\x1a.ariadne.v1.SettingsSchemaR\bsettings\x12\x18\n" +
 	"\aprogram\x18\x04 \x01(\bR\aprogram\x12!\n" +
-	"\fsupports_env\x18\x05 \x01(\bR\vsupportsEnv\"\xc7\x02\n" +
+	"\fsupports_env\x18\x05 \x01(\bR\vsupportsEnv\"V\n" +
+	"\x12ProviderHeaderView\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\x12\x16\n" +
+	"\x06secret\x18\x03 \x01(\bR\x06secret\"\x8a\x03\n" +
 	"\x11ModelProviderView\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x12\n" +
@@ -5897,7 +5987,9 @@ const file_ariadne_v1_settings_proto_rawDesc = "" +
 	"\n" +
 	"extra_body\x18\a \x01(\v2\x17.google.protobuf.StructR\textraBody\x12,\n" +
 	"\x0ftimeout_seconds\x18\b \x01(\x05H\x00R\x0etimeoutSeconds\x88\x01\x01\x12\x10\n" +
-	"\x03env\x18\t \x03(\tR\x03envB\x12\n" +
+	"\x03env\x18\t \x03(\tR\x03env\x12A\n" +
+	"\fheader_items\x18\n" +
+	" \x03(\v2\x1e.ariadne.v1.ProviderHeaderViewR\vheaderItemsB\x12\n" +
 	"\x10_timeout_seconds\"\xd7\x02\n" +
 	"\x12ModelProviderInput\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -5986,13 +6078,16 @@ const file_ariadne_v1_settings_proto_rawDesc = "" +
 	"\x06_titleB\a\n" +
 	"\x05_info\"@\n" +
 	"\x0fListedModelList\x12-\n" +
-	"\x05items\x18\x01 \x03(\v2\x17.ariadne.v1.ListedModelR\x05items\"\xad\x01\n" +
+	"\x05items\x18\x01 \x03(\v2\x17.ariadne.v1.ListedModelR\x05items\"\xf4\x01\n" +
 	"\x17DraftModelProviderInput\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x123\n" +
 	"\bsettings\x18\x03 \x01(\v2\x17.google.protobuf.StructR\bsettings\x121\n" +
-	"\x03env\x18\x04 \x01(\v2\x1a.ariadne.v1.SecretPairListH\x00R\x03env\x88\x01\x01B\x06\n" +
-	"\x04_env\"\\\n" +
+	"\x03env\x18\x04 \x01(\v2\x1a.ariadne.v1.SecretPairListH\x00R\x03env\x88\x01\x01\x129\n" +
+	"\aheaders\x18\x05 \x01(\v2\x1a.ariadne.v1.SecretPairListH\x01R\aheaders\x88\x01\x01B\x06\n" +
+	"\x04_envB\n" +
+	"\n" +
+	"\b_headers\"\\\n" +
 	"\x19ListProviderModelsRequest\x12?\n" +
 	"\bprovider\x18\x01 \x01(\v2#.ariadne.v1.DraftModelProviderInputR\bprovider\"a\n" +
 	"\x1aListProviderModelsResponse\x128\n" +
@@ -6252,7 +6347,7 @@ func file_ariadne_v1_settings_proto_rawDescGZIP() []byte {
 	return file_ariadne_v1_settings_proto_rawDescData
 }
 
-var file_ariadne_v1_settings_proto_msgTypes = make([]protoimpl.MessageInfo, 103)
+var file_ariadne_v1_settings_proto_msgTypes = make([]protoimpl.MessageInfo, 104)
 var file_ariadne_v1_settings_proto_goTypes = []any{
 	(*LocalizedText)(nil),                      // 0: ariadne.v1.LocalizedText
 	(*StringList)(nil),                         // 1: ariadne.v1.StringList
@@ -6291,90 +6386,91 @@ var file_ariadne_v1_settings_proto_goTypes = []any{
 	(*CheckSearchSettingsResponse)(nil),        // 34: ariadne.v1.CheckSearchSettingsResponse
 	(*ModelPrice)(nil),                         // 35: ariadne.v1.ModelPrice
 	(*ModelKind)(nil),                          // 36: ariadne.v1.ModelKind
-	(*ModelProviderView)(nil),                  // 37: ariadne.v1.ModelProviderView
-	(*ModelProviderInput)(nil),                 // 38: ariadne.v1.ModelProviderInput
-	(*ModelEntry)(nil),                         // 39: ariadne.v1.ModelEntry
-	(*RoleConfig)(nil),                         // 40: ariadne.v1.RoleConfig
-	(*ModelRoles)(nil),                         // 41: ariadne.v1.ModelRoles
-	(*ModelSettings)(nil),                      // 42: ariadne.v1.ModelSettings
-	(*ModelProblem)(nil),                       // 43: ariadne.v1.ModelProblem
-	(*GetModelSettingsRequest)(nil),            // 44: ariadne.v1.GetModelSettingsRequest
-	(*GetModelSettingsResponse)(nil),           // 45: ariadne.v1.GetModelSettingsResponse
-	(*SaveModelSettingsRequest)(nil),           // 46: ariadne.v1.SaveModelSettingsRequest
-	(*SaveModelSettingsResponse)(nil),          // 47: ariadne.v1.SaveModelSettingsResponse
-	(*ModelInfo)(nil),                          // 48: ariadne.v1.ModelInfo
-	(*ListedModel)(nil),                        // 49: ariadne.v1.ListedModel
-	(*ListedModelList)(nil),                    // 50: ariadne.v1.ListedModelList
-	(*DraftModelProviderInput)(nil),            // 51: ariadne.v1.DraftModelProviderInput
-	(*ListProviderModelsRequest)(nil),          // 52: ariadne.v1.ListProviderModelsRequest
-	(*ListProviderModelsResponse)(nil),         // 53: ariadne.v1.ListProviderModelsResponse
-	(*GetModelInfoRequest)(nil),                // 54: ariadne.v1.GetModelInfoRequest
-	(*GetModelInfoResponse)(nil),               // 55: ariadne.v1.GetModelInfoResponse
-	(*FoundSetup)(nil),                         // 56: ariadne.v1.FoundSetup
-	(*ListFoundSetupsRequest)(nil),             // 57: ariadne.v1.ListFoundSetupsRequest
-	(*ListFoundSetupsResponse)(nil),            // 58: ariadne.v1.ListFoundSetupsResponse
-	(*UseFoundSetupRequest)(nil),               // 59: ariadne.v1.UseFoundSetupRequest
-	(*UseFoundSetupResponse)(nil),              // 60: ariadne.v1.UseFoundSetupResponse
-	(*McpServerView)(nil),                      // 61: ariadne.v1.McpServerView
-	(*McpServerInput)(nil),                     // 62: ariadne.v1.McpServerInput
-	(*McpServerInfo)(nil),                      // 63: ariadne.v1.McpServerInfo
-	(*McpToolInfo)(nil),                        // 64: ariadne.v1.McpToolInfo
-	(*McpToolInfoList)(nil),                    // 65: ariadne.v1.McpToolInfoList
-	(*McpServerStatus)(nil),                    // 66: ariadne.v1.McpServerStatus
-	(*GetMcpSettingsRequest)(nil),              // 67: ariadne.v1.GetMcpSettingsRequest
-	(*GetMcpSettingsResponse)(nil),             // 68: ariadne.v1.GetMcpSettingsResponse
-	(*SaveMcpSettingsRequest)(nil),             // 69: ariadne.v1.SaveMcpSettingsRequest
-	(*SaveMcpSettingsResponse)(nil),            // 70: ariadne.v1.SaveMcpSettingsResponse
-	(*CheckMcpServerRequest)(nil),              // 71: ariadne.v1.CheckMcpServerRequest
-	(*CheckMcpServerResponse)(nil),             // 72: ariadne.v1.CheckMcpServerResponse
-	(*PushSubscriptionView)(nil),               // 73: ariadne.v1.PushSubscriptionView
-	(*WebhookView)(nil),                        // 74: ariadne.v1.WebhookView
-	(*WebhookInput)(nil),                       // 75: ariadne.v1.WebhookInput
-	(*NotifierCapabilities)(nil),               // 76: ariadne.v1.NotifierCapabilities
-	(*NotifierServiceView)(nil),                // 77: ariadne.v1.NotifierServiceView
-	(*NotifierServiceInput)(nil),               // 78: ariadne.v1.NotifierServiceInput
-	(*NotificationSettings)(nil),               // 79: ariadne.v1.NotificationSettings
-	(*GetNotificationSettingsRequest)(nil),     // 80: ariadne.v1.GetNotificationSettingsRequest
-	(*GetNotificationSettingsResponse)(nil),    // 81: ariadne.v1.GetNotificationSettingsResponse
-	(*SaveNotificationSettingsRequest)(nil),    // 82: ariadne.v1.SaveNotificationSettingsRequest
-	(*SaveNotificationSettingsResponse)(nil),   // 83: ariadne.v1.SaveNotificationSettingsResponse
-	(*SubscribePushRequest)(nil),               // 84: ariadne.v1.SubscribePushRequest
-	(*SubscribePushResponse)(nil),              // 85: ariadne.v1.SubscribePushResponse
-	(*UnsubscribePushRequest)(nil),             // 86: ariadne.v1.UnsubscribePushRequest
-	(*UnsubscribePushResponse)(nil),            // 87: ariadne.v1.UnsubscribePushResponse
-	(*DeletePushSubscriptionRequest)(nil),      // 88: ariadne.v1.DeletePushSubscriptionRequest
-	(*DeletePushSubscriptionResponse)(nil),     // 89: ariadne.v1.DeletePushSubscriptionResponse
-	(*TestNotificationRequest)(nil),            // 90: ariadne.v1.TestNotificationRequest
-	(*TestNotificationResponse)(nil),           // 91: ariadne.v1.TestNotificationResponse
-	(*ReportNotificationPresenceRequest)(nil),  // 92: ariadne.v1.ReportNotificationPresenceRequest
-	(*ReportNotificationPresenceResponse)(nil), // 93: ariadne.v1.ReportNotificationPresenceResponse
-	nil,                     // 94: ariadne.v1.LocalizedText.ValuesEntry
-	nil,                     // 95: ariadne.v1.SettingsSchema.PropertiesEntry
-	nil,                     // 96: ariadne.v1.InputSettings.KeysEntry
-	nil,                     // 97: ariadne.v1.SaveInputSettingsRequest.KeysEntry
-	nil,                     // 98: ariadne.v1.SaveSearchSettingsRequest.ServicesEntry
-	nil,                     // 99: ariadne.v1.CheckSearchSettingsRequest.ServicesEntry
-	nil,                     // 100: ariadne.v1.McpServerView.ToolsEntry
-	nil,                     // 101: ariadne.v1.McpServerInput.ToolsEntry
-	nil,                     // 102: ariadne.v1.SaveNotificationSettingsRequest.NotifiersEntry
-	(*structpb.Value)(nil),  // 103: google.protobuf.Value
-	(*structpb.Struct)(nil), // 104: google.protobuf.Struct
-	(*LocalizedError)(nil),  // 105: ariadne.v1.LocalizedError
+	(*ProviderHeaderView)(nil),                 // 37: ariadne.v1.ProviderHeaderView
+	(*ModelProviderView)(nil),                  // 38: ariadne.v1.ModelProviderView
+	(*ModelProviderInput)(nil),                 // 39: ariadne.v1.ModelProviderInput
+	(*ModelEntry)(nil),                         // 40: ariadne.v1.ModelEntry
+	(*RoleConfig)(nil),                         // 41: ariadne.v1.RoleConfig
+	(*ModelRoles)(nil),                         // 42: ariadne.v1.ModelRoles
+	(*ModelSettings)(nil),                      // 43: ariadne.v1.ModelSettings
+	(*ModelProblem)(nil),                       // 44: ariadne.v1.ModelProblem
+	(*GetModelSettingsRequest)(nil),            // 45: ariadne.v1.GetModelSettingsRequest
+	(*GetModelSettingsResponse)(nil),           // 46: ariadne.v1.GetModelSettingsResponse
+	(*SaveModelSettingsRequest)(nil),           // 47: ariadne.v1.SaveModelSettingsRequest
+	(*SaveModelSettingsResponse)(nil),          // 48: ariadne.v1.SaveModelSettingsResponse
+	(*ModelInfo)(nil),                          // 49: ariadne.v1.ModelInfo
+	(*ListedModel)(nil),                        // 50: ariadne.v1.ListedModel
+	(*ListedModelList)(nil),                    // 51: ariadne.v1.ListedModelList
+	(*DraftModelProviderInput)(nil),            // 52: ariadne.v1.DraftModelProviderInput
+	(*ListProviderModelsRequest)(nil),          // 53: ariadne.v1.ListProviderModelsRequest
+	(*ListProviderModelsResponse)(nil),         // 54: ariadne.v1.ListProviderModelsResponse
+	(*GetModelInfoRequest)(nil),                // 55: ariadne.v1.GetModelInfoRequest
+	(*GetModelInfoResponse)(nil),               // 56: ariadne.v1.GetModelInfoResponse
+	(*FoundSetup)(nil),                         // 57: ariadne.v1.FoundSetup
+	(*ListFoundSetupsRequest)(nil),             // 58: ariadne.v1.ListFoundSetupsRequest
+	(*ListFoundSetupsResponse)(nil),            // 59: ariadne.v1.ListFoundSetupsResponse
+	(*UseFoundSetupRequest)(nil),               // 60: ariadne.v1.UseFoundSetupRequest
+	(*UseFoundSetupResponse)(nil),              // 61: ariadne.v1.UseFoundSetupResponse
+	(*McpServerView)(nil),                      // 62: ariadne.v1.McpServerView
+	(*McpServerInput)(nil),                     // 63: ariadne.v1.McpServerInput
+	(*McpServerInfo)(nil),                      // 64: ariadne.v1.McpServerInfo
+	(*McpToolInfo)(nil),                        // 65: ariadne.v1.McpToolInfo
+	(*McpToolInfoList)(nil),                    // 66: ariadne.v1.McpToolInfoList
+	(*McpServerStatus)(nil),                    // 67: ariadne.v1.McpServerStatus
+	(*GetMcpSettingsRequest)(nil),              // 68: ariadne.v1.GetMcpSettingsRequest
+	(*GetMcpSettingsResponse)(nil),             // 69: ariadne.v1.GetMcpSettingsResponse
+	(*SaveMcpSettingsRequest)(nil),             // 70: ariadne.v1.SaveMcpSettingsRequest
+	(*SaveMcpSettingsResponse)(nil),            // 71: ariadne.v1.SaveMcpSettingsResponse
+	(*CheckMcpServerRequest)(nil),              // 72: ariadne.v1.CheckMcpServerRequest
+	(*CheckMcpServerResponse)(nil),             // 73: ariadne.v1.CheckMcpServerResponse
+	(*PushSubscriptionView)(nil),               // 74: ariadne.v1.PushSubscriptionView
+	(*WebhookView)(nil),                        // 75: ariadne.v1.WebhookView
+	(*WebhookInput)(nil),                       // 76: ariadne.v1.WebhookInput
+	(*NotifierCapabilities)(nil),               // 77: ariadne.v1.NotifierCapabilities
+	(*NotifierServiceView)(nil),                // 78: ariadne.v1.NotifierServiceView
+	(*NotifierServiceInput)(nil),               // 79: ariadne.v1.NotifierServiceInput
+	(*NotificationSettings)(nil),               // 80: ariadne.v1.NotificationSettings
+	(*GetNotificationSettingsRequest)(nil),     // 81: ariadne.v1.GetNotificationSettingsRequest
+	(*GetNotificationSettingsResponse)(nil),    // 82: ariadne.v1.GetNotificationSettingsResponse
+	(*SaveNotificationSettingsRequest)(nil),    // 83: ariadne.v1.SaveNotificationSettingsRequest
+	(*SaveNotificationSettingsResponse)(nil),   // 84: ariadne.v1.SaveNotificationSettingsResponse
+	(*SubscribePushRequest)(nil),               // 85: ariadne.v1.SubscribePushRequest
+	(*SubscribePushResponse)(nil),              // 86: ariadne.v1.SubscribePushResponse
+	(*UnsubscribePushRequest)(nil),             // 87: ariadne.v1.UnsubscribePushRequest
+	(*UnsubscribePushResponse)(nil),            // 88: ariadne.v1.UnsubscribePushResponse
+	(*DeletePushSubscriptionRequest)(nil),      // 89: ariadne.v1.DeletePushSubscriptionRequest
+	(*DeletePushSubscriptionResponse)(nil),     // 90: ariadne.v1.DeletePushSubscriptionResponse
+	(*TestNotificationRequest)(nil),            // 91: ariadne.v1.TestNotificationRequest
+	(*TestNotificationResponse)(nil),           // 92: ariadne.v1.TestNotificationResponse
+	(*ReportNotificationPresenceRequest)(nil),  // 93: ariadne.v1.ReportNotificationPresenceRequest
+	(*ReportNotificationPresenceResponse)(nil), // 94: ariadne.v1.ReportNotificationPresenceResponse
+	nil,                     // 95: ariadne.v1.LocalizedText.ValuesEntry
+	nil,                     // 96: ariadne.v1.SettingsSchema.PropertiesEntry
+	nil,                     // 97: ariadne.v1.InputSettings.KeysEntry
+	nil,                     // 98: ariadne.v1.SaveInputSettingsRequest.KeysEntry
+	nil,                     // 99: ariadne.v1.SaveSearchSettingsRequest.ServicesEntry
+	nil,                     // 100: ariadne.v1.CheckSearchSettingsRequest.ServicesEntry
+	nil,                     // 101: ariadne.v1.McpServerView.ToolsEntry
+	nil,                     // 102: ariadne.v1.McpServerInput.ToolsEntry
+	nil,                     // 103: ariadne.v1.SaveNotificationSettingsRequest.NotifiersEntry
+	(*structpb.Value)(nil),  // 104: google.protobuf.Value
+	(*structpb.Struct)(nil), // 105: google.protobuf.Struct
+	(*LocalizedError)(nil),  // 106: ariadne.v1.LocalizedError
 }
 var file_ariadne_v1_settings_proto_depIdxs = []int32{
-	94,  // 0: ariadne.v1.LocalizedText.values:type_name -> ariadne.v1.LocalizedText.ValuesEntry
+	95,  // 0: ariadne.v1.LocalizedText.values:type_name -> ariadne.v1.LocalizedText.ValuesEntry
 	2,   // 1: ariadne.v1.SecretPairList.items:type_name -> ariadne.v1.SecretPair
 	0,   // 2: ariadne.v1.SettingField.title:type_name -> ariadne.v1.LocalizedText
 	0,   // 3: ariadne.v1.SettingField.description:type_name -> ariadne.v1.LocalizedText
-	103, // 4: ariadne.v1.SettingField.default_value:type_name -> google.protobuf.Value
-	95,  // 5: ariadne.v1.SettingsSchema.properties:type_name -> ariadne.v1.SettingsSchema.PropertiesEntry
+	104, // 4: ariadne.v1.SettingField.default_value:type_name -> google.protobuf.Value
+	96,  // 5: ariadne.v1.SettingsSchema.properties:type_name -> ariadne.v1.SettingsSchema.PropertiesEntry
 	6,   // 6: ariadne.v1.GetConcurrencyResponse.concurrency:type_name -> ariadne.v1.ConcurrencySettings
 	6,   // 7: ariadne.v1.SaveConcurrencyResponse.concurrency:type_name -> ariadne.v1.ConcurrencySettings
 	11,  // 8: ariadne.v1.InputSettings.snippets:type_name -> ariadne.v1.Snippet
-	96,  // 9: ariadne.v1.InputSettings.keys:type_name -> ariadne.v1.InputSettings.KeysEntry
+	97,  // 9: ariadne.v1.InputSettings.keys:type_name -> ariadne.v1.InputSettings.KeysEntry
 	12,  // 10: ariadne.v1.GetInputSettingsResponse.input:type_name -> ariadne.v1.InputSettings
 	11,  // 11: ariadne.v1.SaveInputSettingsRequest.snippets:type_name -> ariadne.v1.Snippet
-	97,  // 12: ariadne.v1.SaveInputSettingsRequest.keys:type_name -> ariadne.v1.SaveInputSettingsRequest.KeysEntry
+	98,  // 12: ariadne.v1.SaveInputSettingsRequest.keys:type_name -> ariadne.v1.SaveInputSettingsRequest.KeysEntry
 	12,  // 13: ariadne.v1.SaveInputSettingsResponse.input:type_name -> ariadne.v1.InputSettings
 	17,  // 14: ariadne.v1.CommandRuleList.items:type_name -> ariadne.v1.CommandRule
 	17,  // 15: ariadne.v1.WorkSettings.rules:type_name -> ariadne.v1.CommandRule
@@ -6388,145 +6484,147 @@ var file_ariadne_v1_settings_proto_depIdxs = []int32{
 	0,   // 23: ariadne.v1.SearchServiceView.description:type_name -> ariadne.v1.LocalizedText
 	5,   // 24: ariadne.v1.SearchServiceView.settings:type_name -> ariadne.v1.SettingsSchema
 	26,  // 25: ariadne.v1.SearchServiceView.capabilities:type_name -> ariadne.v1.SearchCapabilities
-	104, // 26: ariadne.v1.SearchServiceView.values:type_name -> google.protobuf.Struct
+	105, // 26: ariadne.v1.SearchServiceView.values:type_name -> google.protobuf.Struct
 	0,   // 27: ariadne.v1.SearchSettings.plugins:type_name -> ariadne.v1.LocalizedText
 	27,  // 28: ariadne.v1.SearchSettings.services:type_name -> ariadne.v1.SearchServiceView
 	28,  // 29: ariadne.v1.GetSearchSettingsResponse.search:type_name -> ariadne.v1.SearchSettings
-	98,  // 30: ariadne.v1.SaveSearchSettingsRequest.services:type_name -> ariadne.v1.SaveSearchSettingsRequest.ServicesEntry
+	99,  // 30: ariadne.v1.SaveSearchSettingsRequest.services:type_name -> ariadne.v1.SaveSearchSettingsRequest.ServicesEntry
 	28,  // 31: ariadne.v1.SaveSearchSettingsResponse.search:type_name -> ariadne.v1.SearchSettings
-	99,  // 32: ariadne.v1.CheckSearchSettingsRequest.services:type_name -> ariadne.v1.CheckSearchSettingsRequest.ServicesEntry
+	100, // 32: ariadne.v1.CheckSearchSettingsRequest.services:type_name -> ariadne.v1.CheckSearchSettingsRequest.ServicesEntry
 	0,   // 33: ariadne.v1.CheckSearchSettingsResponse.message:type_name -> ariadne.v1.LocalizedText
 	0,   // 34: ariadne.v1.ModelKind.title:type_name -> ariadne.v1.LocalizedText
 	5,   // 35: ariadne.v1.ModelKind.settings:type_name -> ariadne.v1.SettingsSchema
-	104, // 36: ariadne.v1.ModelProviderView.settings:type_name -> google.protobuf.Struct
-	104, // 37: ariadne.v1.ModelProviderView.extra_body:type_name -> google.protobuf.Struct
-	104, // 38: ariadne.v1.ModelProviderInput.settings:type_name -> google.protobuf.Struct
-	2,   // 39: ariadne.v1.ModelProviderInput.headers:type_name -> ariadne.v1.SecretPair
-	104, // 40: ariadne.v1.ModelProviderInput.extra_body:type_name -> google.protobuf.Struct
-	2,   // 41: ariadne.v1.ModelProviderInput.env:type_name -> ariadne.v1.SecretPair
-	35,  // 42: ariadne.v1.ModelEntry.price:type_name -> ariadne.v1.ModelPrice
-	1,   // 43: ariadne.v1.ModelEntry.efforts:type_name -> ariadne.v1.StringList
-	40,  // 44: ariadne.v1.ModelRoles.thread:type_name -> ariadne.v1.RoleConfig
-	40,  // 45: ariadne.v1.ModelRoles.coordinator:type_name -> ariadne.v1.RoleConfig
-	40,  // 46: ariadne.v1.ModelRoles.triage:type_name -> ariadne.v1.RoleConfig
-	40,  // 47: ariadne.v1.ModelRoles.research:type_name -> ariadne.v1.RoleConfig
-	36,  // 48: ariadne.v1.ModelSettings.kinds:type_name -> ariadne.v1.ModelKind
-	37,  // 49: ariadne.v1.ModelSettings.providers:type_name -> ariadne.v1.ModelProviderView
-	39,  // 50: ariadne.v1.ModelSettings.models:type_name -> ariadne.v1.ModelEntry
-	41,  // 51: ariadne.v1.ModelSettings.roles:type_name -> ariadne.v1.ModelRoles
-	105, // 52: ariadne.v1.ModelProblem.problem:type_name -> ariadne.v1.LocalizedError
-	42,  // 53: ariadne.v1.GetModelSettingsResponse.settings:type_name -> ariadne.v1.ModelSettings
-	38,  // 54: ariadne.v1.SaveModelSettingsRequest.providers:type_name -> ariadne.v1.ModelProviderInput
-	39,  // 55: ariadne.v1.SaveModelSettingsRequest.models:type_name -> ariadne.v1.ModelEntry
-	41,  // 56: ariadne.v1.SaveModelSettingsRequest.roles:type_name -> ariadne.v1.ModelRoles
-	42,  // 57: ariadne.v1.SaveModelSettingsResponse.settings:type_name -> ariadne.v1.ModelSettings
-	43,  // 58: ariadne.v1.SaveModelSettingsResponse.problems:type_name -> ariadne.v1.ModelProblem
-	35,  // 59: ariadne.v1.ModelInfo.price:type_name -> ariadne.v1.ModelPrice
-	1,   // 60: ariadne.v1.ModelInfo.efforts:type_name -> ariadne.v1.StringList
-	48,  // 61: ariadne.v1.ListedModel.info:type_name -> ariadne.v1.ModelInfo
-	49,  // 62: ariadne.v1.ListedModelList.items:type_name -> ariadne.v1.ListedModel
-	104, // 63: ariadne.v1.DraftModelProviderInput.settings:type_name -> google.protobuf.Struct
-	3,   // 64: ariadne.v1.DraftModelProviderInput.env:type_name -> ariadne.v1.SecretPairList
-	51,  // 65: ariadne.v1.ListProviderModelsRequest.provider:type_name -> ariadne.v1.DraftModelProviderInput
-	50,  // 66: ariadne.v1.ListProviderModelsResponse.models:type_name -> ariadne.v1.ListedModelList
-	48,  // 67: ariadne.v1.GetModelInfoResponse.info:type_name -> ariadne.v1.ModelInfo
-	0,   // 68: ariadne.v1.FoundSetup.title:type_name -> ariadne.v1.LocalizedText
-	56,  // 69: ariadne.v1.ListFoundSetupsResponse.found:type_name -> ariadne.v1.FoundSetup
-	42,  // 70: ariadne.v1.UseFoundSetupResponse.settings:type_name -> ariadne.v1.ModelSettings
-	43,  // 71: ariadne.v1.UseFoundSetupResponse.problems:type_name -> ariadne.v1.ModelProblem
-	100, // 72: ariadne.v1.McpServerView.tools:type_name -> ariadne.v1.McpServerView.ToolsEntry
-	2,   // 73: ariadne.v1.McpServerInput.env:type_name -> ariadne.v1.SecretPair
-	2,   // 74: ariadne.v1.McpServerInput.headers:type_name -> ariadne.v1.SecretPair
-	101, // 75: ariadne.v1.McpServerInput.tools:type_name -> ariadne.v1.McpServerInput.ToolsEntry
-	64,  // 76: ariadne.v1.McpToolInfoList.items:type_name -> ariadne.v1.McpToolInfo
-	63,  // 77: ariadne.v1.McpServerStatus.info:type_name -> ariadne.v1.McpServerInfo
-	65,  // 78: ariadne.v1.McpServerStatus.tools:type_name -> ariadne.v1.McpToolInfoList
-	61,  // 79: ariadne.v1.GetMcpSettingsResponse.servers:type_name -> ariadne.v1.McpServerView
-	66,  // 80: ariadne.v1.GetMcpSettingsResponse.status:type_name -> ariadne.v1.McpServerStatus
-	62,  // 81: ariadne.v1.SaveMcpSettingsRequest.servers:type_name -> ariadne.v1.McpServerInput
-	61,  // 82: ariadne.v1.SaveMcpSettingsResponse.servers:type_name -> ariadne.v1.McpServerView
-	66,  // 83: ariadne.v1.SaveMcpSettingsResponse.status:type_name -> ariadne.v1.McpServerStatus
-	66,  // 84: ariadne.v1.CheckMcpServerResponse.status:type_name -> ariadne.v1.McpServerStatus
-	2,   // 85: ariadne.v1.WebhookInput.headers:type_name -> ariadne.v1.SecretPair
-	0,   // 86: ariadne.v1.NotifierServiceView.title:type_name -> ariadne.v1.LocalizedText
-	0,   // 87: ariadne.v1.NotifierServiceView.description:type_name -> ariadne.v1.LocalizedText
-	5,   // 88: ariadne.v1.NotifierServiceView.settings:type_name -> ariadne.v1.SettingsSchema
-	76,  // 89: ariadne.v1.NotifierServiceView.capabilities:type_name -> ariadne.v1.NotifierCapabilities
-	104, // 90: ariadne.v1.NotifierServiceView.values:type_name -> google.protobuf.Struct
-	104, // 91: ariadne.v1.NotifierServiceInput.values:type_name -> google.protobuf.Struct
-	73,  // 92: ariadne.v1.NotificationSettings.subscriptions:type_name -> ariadne.v1.PushSubscriptionView
-	74,  // 93: ariadne.v1.NotificationSettings.webhooks:type_name -> ariadne.v1.WebhookView
-	77,  // 94: ariadne.v1.NotificationSettings.notifiers:type_name -> ariadne.v1.NotifierServiceView
-	79,  // 95: ariadne.v1.GetNotificationSettingsResponse.notifications:type_name -> ariadne.v1.NotificationSettings
-	75,  // 96: ariadne.v1.SaveNotificationSettingsRequest.webhooks:type_name -> ariadne.v1.WebhookInput
-	102, // 97: ariadne.v1.SaveNotificationSettingsRequest.notifiers:type_name -> ariadne.v1.SaveNotificationSettingsRequest.NotifiersEntry
-	79,  // 98: ariadne.v1.SaveNotificationSettingsResponse.notifications:type_name -> ariadne.v1.NotificationSettings
-	73,  // 99: ariadne.v1.SubscribePushResponse.subscription:type_name -> ariadne.v1.PushSubscriptionView
-	73,  // 100: ariadne.v1.SubscribePushResponse.subscriptions:type_name -> ariadne.v1.PushSubscriptionView
-	73,  // 101: ariadne.v1.UnsubscribePushResponse.subscriptions:type_name -> ariadne.v1.PushSubscriptionView
-	73,  // 102: ariadne.v1.DeletePushSubscriptionResponse.subscriptions:type_name -> ariadne.v1.PushSubscriptionView
-	75,  // 103: ariadne.v1.TestNotificationRequest.webhook_draft:type_name -> ariadne.v1.WebhookInput
-	78,  // 104: ariadne.v1.TestNotificationRequest.notifier_draft:type_name -> ariadne.v1.NotifierServiceInput
-	0,   // 105: ariadne.v1.TestNotificationResponse.message:type_name -> ariadne.v1.LocalizedText
-	4,   // 106: ariadne.v1.SettingsSchema.PropertiesEntry.value:type_name -> ariadne.v1.SettingField
-	104, // 107: ariadne.v1.SaveSearchSettingsRequest.ServicesEntry.value:type_name -> google.protobuf.Struct
-	104, // 108: ariadne.v1.CheckSearchSettingsRequest.ServicesEntry.value:type_name -> google.protobuf.Struct
-	78,  // 109: ariadne.v1.SaveNotificationSettingsRequest.NotifiersEntry.value:type_name -> ariadne.v1.NotifierServiceInput
-	7,   // 110: ariadne.v1.SettingsService.GetConcurrency:input_type -> ariadne.v1.GetConcurrencyRequest
-	9,   // 111: ariadne.v1.SettingsService.SaveConcurrency:input_type -> ariadne.v1.SaveConcurrencyRequest
-	13,  // 112: ariadne.v1.SettingsService.GetInputSettings:input_type -> ariadne.v1.GetInputSettingsRequest
-	15,  // 113: ariadne.v1.SettingsService.SaveInputSettings:input_type -> ariadne.v1.SaveInputSettingsRequest
-	22,  // 114: ariadne.v1.SettingsService.GetWorkSettings:input_type -> ariadne.v1.GetWorkSettingsRequest
-	24,  // 115: ariadne.v1.SettingsService.SaveWorkSettings:input_type -> ariadne.v1.SaveWorkSettingsRequest
-	29,  // 116: ariadne.v1.SettingsService.GetSearchSettings:input_type -> ariadne.v1.GetSearchSettingsRequest
-	31,  // 117: ariadne.v1.SettingsService.SaveSearchSettings:input_type -> ariadne.v1.SaveSearchSettingsRequest
-	33,  // 118: ariadne.v1.SettingsService.CheckSearchSettings:input_type -> ariadne.v1.CheckSearchSettingsRequest
-	44,  // 119: ariadne.v1.SettingsService.GetModelSettings:input_type -> ariadne.v1.GetModelSettingsRequest
-	46,  // 120: ariadne.v1.SettingsService.SaveModelSettings:input_type -> ariadne.v1.SaveModelSettingsRequest
-	52,  // 121: ariadne.v1.SettingsService.ListProviderModels:input_type -> ariadne.v1.ListProviderModelsRequest
-	54,  // 122: ariadne.v1.SettingsService.GetModelInfo:input_type -> ariadne.v1.GetModelInfoRequest
-	57,  // 123: ariadne.v1.SettingsService.ListFoundSetups:input_type -> ariadne.v1.ListFoundSetupsRequest
-	59,  // 124: ariadne.v1.SettingsService.UseFoundSetup:input_type -> ariadne.v1.UseFoundSetupRequest
-	67,  // 125: ariadne.v1.SettingsService.GetMcpSettings:input_type -> ariadne.v1.GetMcpSettingsRequest
-	69,  // 126: ariadne.v1.SettingsService.SaveMcpSettings:input_type -> ariadne.v1.SaveMcpSettingsRequest
-	71,  // 127: ariadne.v1.SettingsService.CheckMcpServer:input_type -> ariadne.v1.CheckMcpServerRequest
-	80,  // 128: ariadne.v1.SettingsService.GetNotificationSettings:input_type -> ariadne.v1.GetNotificationSettingsRequest
-	82,  // 129: ariadne.v1.SettingsService.SaveNotificationSettings:input_type -> ariadne.v1.SaveNotificationSettingsRequest
-	84,  // 130: ariadne.v1.SettingsService.SubscribePush:input_type -> ariadne.v1.SubscribePushRequest
-	86,  // 131: ariadne.v1.SettingsService.UnsubscribePush:input_type -> ariadne.v1.UnsubscribePushRequest
-	88,  // 132: ariadne.v1.SettingsService.DeletePushSubscription:input_type -> ariadne.v1.DeletePushSubscriptionRequest
-	90,  // 133: ariadne.v1.SettingsService.TestNotification:input_type -> ariadne.v1.TestNotificationRequest
-	92,  // 134: ariadne.v1.SettingsService.ReportNotificationPresence:input_type -> ariadne.v1.ReportNotificationPresenceRequest
-	8,   // 135: ariadne.v1.SettingsService.GetConcurrency:output_type -> ariadne.v1.GetConcurrencyResponse
-	10,  // 136: ariadne.v1.SettingsService.SaveConcurrency:output_type -> ariadne.v1.SaveConcurrencyResponse
-	14,  // 137: ariadne.v1.SettingsService.GetInputSettings:output_type -> ariadne.v1.GetInputSettingsResponse
-	16,  // 138: ariadne.v1.SettingsService.SaveInputSettings:output_type -> ariadne.v1.SaveInputSettingsResponse
-	23,  // 139: ariadne.v1.SettingsService.GetWorkSettings:output_type -> ariadne.v1.GetWorkSettingsResponse
-	25,  // 140: ariadne.v1.SettingsService.SaveWorkSettings:output_type -> ariadne.v1.SaveWorkSettingsResponse
-	30,  // 141: ariadne.v1.SettingsService.GetSearchSettings:output_type -> ariadne.v1.GetSearchSettingsResponse
-	32,  // 142: ariadne.v1.SettingsService.SaveSearchSettings:output_type -> ariadne.v1.SaveSearchSettingsResponse
-	34,  // 143: ariadne.v1.SettingsService.CheckSearchSettings:output_type -> ariadne.v1.CheckSearchSettingsResponse
-	45,  // 144: ariadne.v1.SettingsService.GetModelSettings:output_type -> ariadne.v1.GetModelSettingsResponse
-	47,  // 145: ariadne.v1.SettingsService.SaveModelSettings:output_type -> ariadne.v1.SaveModelSettingsResponse
-	53,  // 146: ariadne.v1.SettingsService.ListProviderModels:output_type -> ariadne.v1.ListProviderModelsResponse
-	55,  // 147: ariadne.v1.SettingsService.GetModelInfo:output_type -> ariadne.v1.GetModelInfoResponse
-	58,  // 148: ariadne.v1.SettingsService.ListFoundSetups:output_type -> ariadne.v1.ListFoundSetupsResponse
-	60,  // 149: ariadne.v1.SettingsService.UseFoundSetup:output_type -> ariadne.v1.UseFoundSetupResponse
-	68,  // 150: ariadne.v1.SettingsService.GetMcpSettings:output_type -> ariadne.v1.GetMcpSettingsResponse
-	70,  // 151: ariadne.v1.SettingsService.SaveMcpSettings:output_type -> ariadne.v1.SaveMcpSettingsResponse
-	72,  // 152: ariadne.v1.SettingsService.CheckMcpServer:output_type -> ariadne.v1.CheckMcpServerResponse
-	81,  // 153: ariadne.v1.SettingsService.GetNotificationSettings:output_type -> ariadne.v1.GetNotificationSettingsResponse
-	83,  // 154: ariadne.v1.SettingsService.SaveNotificationSettings:output_type -> ariadne.v1.SaveNotificationSettingsResponse
-	85,  // 155: ariadne.v1.SettingsService.SubscribePush:output_type -> ariadne.v1.SubscribePushResponse
-	87,  // 156: ariadne.v1.SettingsService.UnsubscribePush:output_type -> ariadne.v1.UnsubscribePushResponse
-	89,  // 157: ariadne.v1.SettingsService.DeletePushSubscription:output_type -> ariadne.v1.DeletePushSubscriptionResponse
-	91,  // 158: ariadne.v1.SettingsService.TestNotification:output_type -> ariadne.v1.TestNotificationResponse
-	93,  // 159: ariadne.v1.SettingsService.ReportNotificationPresence:output_type -> ariadne.v1.ReportNotificationPresenceResponse
-	135, // [135:160] is the sub-list for method output_type
-	110, // [110:135] is the sub-list for method input_type
-	110, // [110:110] is the sub-list for extension type_name
-	110, // [110:110] is the sub-list for extension extendee
-	0,   // [0:110] is the sub-list for field type_name
+	105, // 36: ariadne.v1.ModelProviderView.settings:type_name -> google.protobuf.Struct
+	105, // 37: ariadne.v1.ModelProviderView.extra_body:type_name -> google.protobuf.Struct
+	37,  // 38: ariadne.v1.ModelProviderView.header_items:type_name -> ariadne.v1.ProviderHeaderView
+	105, // 39: ariadne.v1.ModelProviderInput.settings:type_name -> google.protobuf.Struct
+	2,   // 40: ariadne.v1.ModelProviderInput.headers:type_name -> ariadne.v1.SecretPair
+	105, // 41: ariadne.v1.ModelProviderInput.extra_body:type_name -> google.protobuf.Struct
+	2,   // 42: ariadne.v1.ModelProviderInput.env:type_name -> ariadne.v1.SecretPair
+	35,  // 43: ariadne.v1.ModelEntry.price:type_name -> ariadne.v1.ModelPrice
+	1,   // 44: ariadne.v1.ModelEntry.efforts:type_name -> ariadne.v1.StringList
+	41,  // 45: ariadne.v1.ModelRoles.thread:type_name -> ariadne.v1.RoleConfig
+	41,  // 46: ariadne.v1.ModelRoles.coordinator:type_name -> ariadne.v1.RoleConfig
+	41,  // 47: ariadne.v1.ModelRoles.triage:type_name -> ariadne.v1.RoleConfig
+	41,  // 48: ariadne.v1.ModelRoles.research:type_name -> ariadne.v1.RoleConfig
+	36,  // 49: ariadne.v1.ModelSettings.kinds:type_name -> ariadne.v1.ModelKind
+	38,  // 50: ariadne.v1.ModelSettings.providers:type_name -> ariadne.v1.ModelProviderView
+	40,  // 51: ariadne.v1.ModelSettings.models:type_name -> ariadne.v1.ModelEntry
+	42,  // 52: ariadne.v1.ModelSettings.roles:type_name -> ariadne.v1.ModelRoles
+	106, // 53: ariadne.v1.ModelProblem.problem:type_name -> ariadne.v1.LocalizedError
+	43,  // 54: ariadne.v1.GetModelSettingsResponse.settings:type_name -> ariadne.v1.ModelSettings
+	39,  // 55: ariadne.v1.SaveModelSettingsRequest.providers:type_name -> ariadne.v1.ModelProviderInput
+	40,  // 56: ariadne.v1.SaveModelSettingsRequest.models:type_name -> ariadne.v1.ModelEntry
+	42,  // 57: ariadne.v1.SaveModelSettingsRequest.roles:type_name -> ariadne.v1.ModelRoles
+	43,  // 58: ariadne.v1.SaveModelSettingsResponse.settings:type_name -> ariadne.v1.ModelSettings
+	44,  // 59: ariadne.v1.SaveModelSettingsResponse.problems:type_name -> ariadne.v1.ModelProblem
+	35,  // 60: ariadne.v1.ModelInfo.price:type_name -> ariadne.v1.ModelPrice
+	1,   // 61: ariadne.v1.ModelInfo.efforts:type_name -> ariadne.v1.StringList
+	49,  // 62: ariadne.v1.ListedModel.info:type_name -> ariadne.v1.ModelInfo
+	50,  // 63: ariadne.v1.ListedModelList.items:type_name -> ariadne.v1.ListedModel
+	105, // 64: ariadne.v1.DraftModelProviderInput.settings:type_name -> google.protobuf.Struct
+	3,   // 65: ariadne.v1.DraftModelProviderInput.env:type_name -> ariadne.v1.SecretPairList
+	3,   // 66: ariadne.v1.DraftModelProviderInput.headers:type_name -> ariadne.v1.SecretPairList
+	52,  // 67: ariadne.v1.ListProviderModelsRequest.provider:type_name -> ariadne.v1.DraftModelProviderInput
+	51,  // 68: ariadne.v1.ListProviderModelsResponse.models:type_name -> ariadne.v1.ListedModelList
+	49,  // 69: ariadne.v1.GetModelInfoResponse.info:type_name -> ariadne.v1.ModelInfo
+	0,   // 70: ariadne.v1.FoundSetup.title:type_name -> ariadne.v1.LocalizedText
+	57,  // 71: ariadne.v1.ListFoundSetupsResponse.found:type_name -> ariadne.v1.FoundSetup
+	43,  // 72: ariadne.v1.UseFoundSetupResponse.settings:type_name -> ariadne.v1.ModelSettings
+	44,  // 73: ariadne.v1.UseFoundSetupResponse.problems:type_name -> ariadne.v1.ModelProblem
+	101, // 74: ariadne.v1.McpServerView.tools:type_name -> ariadne.v1.McpServerView.ToolsEntry
+	2,   // 75: ariadne.v1.McpServerInput.env:type_name -> ariadne.v1.SecretPair
+	2,   // 76: ariadne.v1.McpServerInput.headers:type_name -> ariadne.v1.SecretPair
+	102, // 77: ariadne.v1.McpServerInput.tools:type_name -> ariadne.v1.McpServerInput.ToolsEntry
+	65,  // 78: ariadne.v1.McpToolInfoList.items:type_name -> ariadne.v1.McpToolInfo
+	64,  // 79: ariadne.v1.McpServerStatus.info:type_name -> ariadne.v1.McpServerInfo
+	66,  // 80: ariadne.v1.McpServerStatus.tools:type_name -> ariadne.v1.McpToolInfoList
+	62,  // 81: ariadne.v1.GetMcpSettingsResponse.servers:type_name -> ariadne.v1.McpServerView
+	67,  // 82: ariadne.v1.GetMcpSettingsResponse.status:type_name -> ariadne.v1.McpServerStatus
+	63,  // 83: ariadne.v1.SaveMcpSettingsRequest.servers:type_name -> ariadne.v1.McpServerInput
+	62,  // 84: ariadne.v1.SaveMcpSettingsResponse.servers:type_name -> ariadne.v1.McpServerView
+	67,  // 85: ariadne.v1.SaveMcpSettingsResponse.status:type_name -> ariadne.v1.McpServerStatus
+	67,  // 86: ariadne.v1.CheckMcpServerResponse.status:type_name -> ariadne.v1.McpServerStatus
+	2,   // 87: ariadne.v1.WebhookInput.headers:type_name -> ariadne.v1.SecretPair
+	0,   // 88: ariadne.v1.NotifierServiceView.title:type_name -> ariadne.v1.LocalizedText
+	0,   // 89: ariadne.v1.NotifierServiceView.description:type_name -> ariadne.v1.LocalizedText
+	5,   // 90: ariadne.v1.NotifierServiceView.settings:type_name -> ariadne.v1.SettingsSchema
+	77,  // 91: ariadne.v1.NotifierServiceView.capabilities:type_name -> ariadne.v1.NotifierCapabilities
+	105, // 92: ariadne.v1.NotifierServiceView.values:type_name -> google.protobuf.Struct
+	105, // 93: ariadne.v1.NotifierServiceInput.values:type_name -> google.protobuf.Struct
+	74,  // 94: ariadne.v1.NotificationSettings.subscriptions:type_name -> ariadne.v1.PushSubscriptionView
+	75,  // 95: ariadne.v1.NotificationSettings.webhooks:type_name -> ariadne.v1.WebhookView
+	78,  // 96: ariadne.v1.NotificationSettings.notifiers:type_name -> ariadne.v1.NotifierServiceView
+	80,  // 97: ariadne.v1.GetNotificationSettingsResponse.notifications:type_name -> ariadne.v1.NotificationSettings
+	76,  // 98: ariadne.v1.SaveNotificationSettingsRequest.webhooks:type_name -> ariadne.v1.WebhookInput
+	103, // 99: ariadne.v1.SaveNotificationSettingsRequest.notifiers:type_name -> ariadne.v1.SaveNotificationSettingsRequest.NotifiersEntry
+	80,  // 100: ariadne.v1.SaveNotificationSettingsResponse.notifications:type_name -> ariadne.v1.NotificationSettings
+	74,  // 101: ariadne.v1.SubscribePushResponse.subscription:type_name -> ariadne.v1.PushSubscriptionView
+	74,  // 102: ariadne.v1.SubscribePushResponse.subscriptions:type_name -> ariadne.v1.PushSubscriptionView
+	74,  // 103: ariadne.v1.UnsubscribePushResponse.subscriptions:type_name -> ariadne.v1.PushSubscriptionView
+	74,  // 104: ariadne.v1.DeletePushSubscriptionResponse.subscriptions:type_name -> ariadne.v1.PushSubscriptionView
+	76,  // 105: ariadne.v1.TestNotificationRequest.webhook_draft:type_name -> ariadne.v1.WebhookInput
+	79,  // 106: ariadne.v1.TestNotificationRequest.notifier_draft:type_name -> ariadne.v1.NotifierServiceInput
+	0,   // 107: ariadne.v1.TestNotificationResponse.message:type_name -> ariadne.v1.LocalizedText
+	4,   // 108: ariadne.v1.SettingsSchema.PropertiesEntry.value:type_name -> ariadne.v1.SettingField
+	105, // 109: ariadne.v1.SaveSearchSettingsRequest.ServicesEntry.value:type_name -> google.protobuf.Struct
+	105, // 110: ariadne.v1.CheckSearchSettingsRequest.ServicesEntry.value:type_name -> google.protobuf.Struct
+	79,  // 111: ariadne.v1.SaveNotificationSettingsRequest.NotifiersEntry.value:type_name -> ariadne.v1.NotifierServiceInput
+	7,   // 112: ariadne.v1.SettingsService.GetConcurrency:input_type -> ariadne.v1.GetConcurrencyRequest
+	9,   // 113: ariadne.v1.SettingsService.SaveConcurrency:input_type -> ariadne.v1.SaveConcurrencyRequest
+	13,  // 114: ariadne.v1.SettingsService.GetInputSettings:input_type -> ariadne.v1.GetInputSettingsRequest
+	15,  // 115: ariadne.v1.SettingsService.SaveInputSettings:input_type -> ariadne.v1.SaveInputSettingsRequest
+	22,  // 116: ariadne.v1.SettingsService.GetWorkSettings:input_type -> ariadne.v1.GetWorkSettingsRequest
+	24,  // 117: ariadne.v1.SettingsService.SaveWorkSettings:input_type -> ariadne.v1.SaveWorkSettingsRequest
+	29,  // 118: ariadne.v1.SettingsService.GetSearchSettings:input_type -> ariadne.v1.GetSearchSettingsRequest
+	31,  // 119: ariadne.v1.SettingsService.SaveSearchSettings:input_type -> ariadne.v1.SaveSearchSettingsRequest
+	33,  // 120: ariadne.v1.SettingsService.CheckSearchSettings:input_type -> ariadne.v1.CheckSearchSettingsRequest
+	45,  // 121: ariadne.v1.SettingsService.GetModelSettings:input_type -> ariadne.v1.GetModelSettingsRequest
+	47,  // 122: ariadne.v1.SettingsService.SaveModelSettings:input_type -> ariadne.v1.SaveModelSettingsRequest
+	53,  // 123: ariadne.v1.SettingsService.ListProviderModels:input_type -> ariadne.v1.ListProviderModelsRequest
+	55,  // 124: ariadne.v1.SettingsService.GetModelInfo:input_type -> ariadne.v1.GetModelInfoRequest
+	58,  // 125: ariadne.v1.SettingsService.ListFoundSetups:input_type -> ariadne.v1.ListFoundSetupsRequest
+	60,  // 126: ariadne.v1.SettingsService.UseFoundSetup:input_type -> ariadne.v1.UseFoundSetupRequest
+	68,  // 127: ariadne.v1.SettingsService.GetMcpSettings:input_type -> ariadne.v1.GetMcpSettingsRequest
+	70,  // 128: ariadne.v1.SettingsService.SaveMcpSettings:input_type -> ariadne.v1.SaveMcpSettingsRequest
+	72,  // 129: ariadne.v1.SettingsService.CheckMcpServer:input_type -> ariadne.v1.CheckMcpServerRequest
+	81,  // 130: ariadne.v1.SettingsService.GetNotificationSettings:input_type -> ariadne.v1.GetNotificationSettingsRequest
+	83,  // 131: ariadne.v1.SettingsService.SaveNotificationSettings:input_type -> ariadne.v1.SaveNotificationSettingsRequest
+	85,  // 132: ariadne.v1.SettingsService.SubscribePush:input_type -> ariadne.v1.SubscribePushRequest
+	87,  // 133: ariadne.v1.SettingsService.UnsubscribePush:input_type -> ariadne.v1.UnsubscribePushRequest
+	89,  // 134: ariadne.v1.SettingsService.DeletePushSubscription:input_type -> ariadne.v1.DeletePushSubscriptionRequest
+	91,  // 135: ariadne.v1.SettingsService.TestNotification:input_type -> ariadne.v1.TestNotificationRequest
+	93,  // 136: ariadne.v1.SettingsService.ReportNotificationPresence:input_type -> ariadne.v1.ReportNotificationPresenceRequest
+	8,   // 137: ariadne.v1.SettingsService.GetConcurrency:output_type -> ariadne.v1.GetConcurrencyResponse
+	10,  // 138: ariadne.v1.SettingsService.SaveConcurrency:output_type -> ariadne.v1.SaveConcurrencyResponse
+	14,  // 139: ariadne.v1.SettingsService.GetInputSettings:output_type -> ariadne.v1.GetInputSettingsResponse
+	16,  // 140: ariadne.v1.SettingsService.SaveInputSettings:output_type -> ariadne.v1.SaveInputSettingsResponse
+	23,  // 141: ariadne.v1.SettingsService.GetWorkSettings:output_type -> ariadne.v1.GetWorkSettingsResponse
+	25,  // 142: ariadne.v1.SettingsService.SaveWorkSettings:output_type -> ariadne.v1.SaveWorkSettingsResponse
+	30,  // 143: ariadne.v1.SettingsService.GetSearchSettings:output_type -> ariadne.v1.GetSearchSettingsResponse
+	32,  // 144: ariadne.v1.SettingsService.SaveSearchSettings:output_type -> ariadne.v1.SaveSearchSettingsResponse
+	34,  // 145: ariadne.v1.SettingsService.CheckSearchSettings:output_type -> ariadne.v1.CheckSearchSettingsResponse
+	46,  // 146: ariadne.v1.SettingsService.GetModelSettings:output_type -> ariadne.v1.GetModelSettingsResponse
+	48,  // 147: ariadne.v1.SettingsService.SaveModelSettings:output_type -> ariadne.v1.SaveModelSettingsResponse
+	54,  // 148: ariadne.v1.SettingsService.ListProviderModels:output_type -> ariadne.v1.ListProviderModelsResponse
+	56,  // 149: ariadne.v1.SettingsService.GetModelInfo:output_type -> ariadne.v1.GetModelInfoResponse
+	59,  // 150: ariadne.v1.SettingsService.ListFoundSetups:output_type -> ariadne.v1.ListFoundSetupsResponse
+	61,  // 151: ariadne.v1.SettingsService.UseFoundSetup:output_type -> ariadne.v1.UseFoundSetupResponse
+	69,  // 152: ariadne.v1.SettingsService.GetMcpSettings:output_type -> ariadne.v1.GetMcpSettingsResponse
+	71,  // 153: ariadne.v1.SettingsService.SaveMcpSettings:output_type -> ariadne.v1.SaveMcpSettingsResponse
+	73,  // 154: ariadne.v1.SettingsService.CheckMcpServer:output_type -> ariadne.v1.CheckMcpServerResponse
+	82,  // 155: ariadne.v1.SettingsService.GetNotificationSettings:output_type -> ariadne.v1.GetNotificationSettingsResponse
+	84,  // 156: ariadne.v1.SettingsService.SaveNotificationSettings:output_type -> ariadne.v1.SaveNotificationSettingsResponse
+	86,  // 157: ariadne.v1.SettingsService.SubscribePush:output_type -> ariadne.v1.SubscribePushResponse
+	88,  // 158: ariadne.v1.SettingsService.UnsubscribePush:output_type -> ariadne.v1.UnsubscribePushResponse
+	90,  // 159: ariadne.v1.SettingsService.DeletePushSubscription:output_type -> ariadne.v1.DeletePushSubscriptionResponse
+	92,  // 160: ariadne.v1.SettingsService.TestNotification:output_type -> ariadne.v1.TestNotificationResponse
+	94,  // 161: ariadne.v1.SettingsService.ReportNotificationPresence:output_type -> ariadne.v1.ReportNotificationPresenceResponse
+	137, // [137:162] is the sub-list for method output_type
+	112, // [112:137] is the sub-list for method input_type
+	112, // [112:112] is the sub-list for extension type_name
+	112, // [112:112] is the sub-list for extension extendee
+	0,   // [0:112] is the sub-list for field type_name
 }
 
 func init() { file_ariadne_v1_settings_proto_init() }
@@ -6535,6 +6633,7 @@ func file_ariadne_v1_settings_proto_init() {
 		return
 	}
 	file_ariadne_v1_common_proto_init()
+	file_ariadne_v1_settings_proto_msgTypes[2].OneofWrappers = []any{}
 	file_ariadne_v1_settings_proto_msgTypes[4].OneofWrappers = []any{}
 	file_ariadne_v1_settings_proto_msgTypes[20].OneofWrappers = []any{}
 	file_ariadne_v1_settings_proto_msgTypes[24].OneofWrappers = []any{}
@@ -6544,35 +6643,35 @@ func file_ariadne_v1_settings_proto_init() {
 	file_ariadne_v1_settings_proto_msgTypes[33].OneofWrappers = []any{}
 	file_ariadne_v1_settings_proto_msgTypes[34].OneofWrappers = []any{}
 	file_ariadne_v1_settings_proto_msgTypes[35].OneofWrappers = []any{}
-	file_ariadne_v1_settings_proto_msgTypes[37].OneofWrappers = []any{}
 	file_ariadne_v1_settings_proto_msgTypes[38].OneofWrappers = []any{}
 	file_ariadne_v1_settings_proto_msgTypes[39].OneofWrappers = []any{}
 	file_ariadne_v1_settings_proto_msgTypes[40].OneofWrappers = []any{}
-	file_ariadne_v1_settings_proto_msgTypes[48].OneofWrappers = []any{}
+	file_ariadne_v1_settings_proto_msgTypes[41].OneofWrappers = []any{}
 	file_ariadne_v1_settings_proto_msgTypes[49].OneofWrappers = []any{}
-	file_ariadne_v1_settings_proto_msgTypes[51].OneofWrappers = []any{}
-	file_ariadne_v1_settings_proto_msgTypes[53].OneofWrappers = []any{}
-	file_ariadne_v1_settings_proto_msgTypes[56].OneofWrappers = []any{
+	file_ariadne_v1_settings_proto_msgTypes[50].OneofWrappers = []any{}
+	file_ariadne_v1_settings_proto_msgTypes[52].OneofWrappers = []any{}
+	file_ariadne_v1_settings_proto_msgTypes[54].OneofWrappers = []any{}
+	file_ariadne_v1_settings_proto_msgTypes[57].OneofWrappers = []any{
 		(*FoundSetup_Env)(nil),
 		(*FoundSetup_Program)(nil),
 	}
-	file_ariadne_v1_settings_proto_msgTypes[61].OneofWrappers = []any{}
 	file_ariadne_v1_settings_proto_msgTypes[62].OneofWrappers = []any{}
-	file_ariadne_v1_settings_proto_msgTypes[64].OneofWrappers = []any{}
-	file_ariadne_v1_settings_proto_msgTypes[66].OneofWrappers = []any{}
-	file_ariadne_v1_settings_proto_msgTypes[73].OneofWrappers = []any{}
-	file_ariadne_v1_settings_proto_msgTypes[75].OneofWrappers = []any{}
-	file_ariadne_v1_settings_proto_msgTypes[77].OneofWrappers = []any{}
-	file_ariadne_v1_settings_proto_msgTypes[90].OneofWrappers = []any{}
+	file_ariadne_v1_settings_proto_msgTypes[63].OneofWrappers = []any{}
+	file_ariadne_v1_settings_proto_msgTypes[65].OneofWrappers = []any{}
+	file_ariadne_v1_settings_proto_msgTypes[67].OneofWrappers = []any{}
+	file_ariadne_v1_settings_proto_msgTypes[74].OneofWrappers = []any{}
+	file_ariadne_v1_settings_proto_msgTypes[76].OneofWrappers = []any{}
+	file_ariadne_v1_settings_proto_msgTypes[78].OneofWrappers = []any{}
 	file_ariadne_v1_settings_proto_msgTypes[91].OneofWrappers = []any{}
 	file_ariadne_v1_settings_proto_msgTypes[92].OneofWrappers = []any{}
+	file_ariadne_v1_settings_proto_msgTypes[93].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ariadne_v1_settings_proto_rawDesc), len(file_ariadne_v1_settings_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   103,
+			NumMessages:   104,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

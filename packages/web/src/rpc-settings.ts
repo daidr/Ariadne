@@ -375,6 +375,14 @@ function fromProtoModelKind(kind: ProtoModelKind): ModelKind {
 function fromProtoModelProviderView(
   provider: ProtoModelProviderView,
 ): ModelSettings['providers'][number] {
+  const headerItems =
+    provider.headerItems.length > 0
+      ? provider.headerItems.map((item) => ({
+          name: item.name,
+          value: item.value,
+          secret: item.secret,
+        }))
+      : provider.headers.map((name) => ({ name, value: '', secret: true }))
   return {
     id: provider.id,
     kind: provider.kind,
@@ -382,6 +390,7 @@ function fromProtoModelProviderView(
     settings: fromJsonObject(provider.settings),
     secretsSet: [...provider.secretsSet],
     headers: [...provider.headers],
+    headerItems,
     env: [...provider.env],
     extraBody: fromJsonObject(provider.extraBody),
     timeoutSeconds: provider.timeoutSeconds ?? null,
@@ -447,6 +456,7 @@ export function toProtoSaveModelSettingsRequest(input: ModelSettingsInput) {
       headers: (provider.headers ?? []).map((header) => ({
         name: header.name,
         value: header.value,
+        ...(header.secret !== undefined ? { secret: header.secret } : {}),
       })),
       env: (provider.env ?? []).map((entry) => ({
         name: entry.name,

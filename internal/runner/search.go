@@ -11,6 +11,7 @@ import (
 
 	"github.com/daidr/Ariadne/internal/core"
 	"github.com/daidr/Ariadne/internal/modelstep"
+	"github.com/daidr/Ariadne/internal/requestvars"
 	"github.com/daidr/Ariadne/internal/settings"
 	"github.com/daidr/Ariadne/internal/textutil"
 	"github.com/daidr/Ariadne/internal/transcript"
@@ -136,7 +137,8 @@ func (turn *turn) webSearch(project core.ProjectView, model *settings.ResolvedMo
 						continue
 					}
 					request, cancel := context.WithTimeout(ctx, 90*time.Second)
-					answer, err := provider.Search(request, candidate.Settings, sdk.SearchRequest{Model: candidate.Model, Query: query, Limit: limit, Headers: requestFor(candidate, "").Headers})
+					searchHeaders := requestFor(candidate, "", turn.requestVars(requestvars.SearchSessionID(turn.conversation.ID, turn.id), "search", candidate.Model)).Headers
+					answer, err := provider.Search(request, candidate.Settings, sdk.SearchRequest{Model: candidate.Model, Query: query, Limit: limit, Headers: searchHeaders})
 					cancel()
 					if err != nil {
 						continue

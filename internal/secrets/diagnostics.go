@@ -29,6 +29,29 @@ func SensitiveKey(key string) bool {
 	return false
 }
 
+func plainHeaderSet(raw any) map[string]bool {
+	switch items := raw.(type) {
+	case []any:
+		set := make(map[string]bool, len(items))
+		for _, item := range items {
+			if name, ok := item.(string); ok && name != "" {
+				set[name] = true
+			}
+		}
+		return set
+	case []string:
+		set := make(map[string]bool, len(items))
+		for _, name := range items {
+			if name != "" {
+				set[name] = true
+			}
+		}
+		return set
+	default:
+		return nil
+	}
+}
+
 // ConfiguredValues finds values that may be repeated verbatim in error output.
 func ConfiguredValues(config map[string]any) []string {
 	var out []string
@@ -36,7 +59,19 @@ func ConfiguredValues(config map[string]any) []string {
 	collect = func(value any, sensitive bool) {
 		switch value := value.(type) {
 		case map[string]any:
+			var plainHeaders map[string]bool
+			if !sensitive {
+				plainHeaders = plainHeaderSet(value["plainHeaders"])
+			}
 			for k, v := range value {
+				if k == "headers" && !sensitive && len(plainHeaders) > 0 {
+					if headers, ok := v.(map[string]any); ok {
+						for hk, hv := range headers {
+							collect(hv, !plainHeaders[hk] || SensitiveKey(hk))
+						}
+						continue
+					}
+				}
 				collect(v, sensitive || SensitiveKey(k) || k == "headers" || k == "env" || k == "pluginSettings")
 			}
 		case []any:

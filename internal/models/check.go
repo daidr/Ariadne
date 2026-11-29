@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/daidr/Ariadne/internal/domainerr"
+	"github.com/daidr/Ariadne/internal/requestvars"
 	"github.com/daidr/Ariadne/internal/settings"
 	"github.com/daidr/Ariadne/sdk"
 )
@@ -47,16 +48,17 @@ func (registry *Registry) CheckModel(ctx context.Context, model *settings.Resolv
 		return domainerr.New("error.modelCheck", map[string]any{"detail": detail}), nil
 	}
 	cache := false
-	request := sdk.Request{Model: model.Model, Messages: []sdk.Message{{Role: "user", Content: "Hi"}}, Tools: []sdk.Tool{}, Cache: &cache}
-	if headers, ok := model.Request["headers"].(map[string]any); ok {
-		request.Headers = map[string]string{}
-		for key, raw := range headers {
-			if value, ok := raw.(string); ok {
-				request.Headers[key] = value
-			}
-		}
+	vars := requestvars.Context{Model: model.Model}
+	request := sdk.Request{
+		Model:    model.Model,
+		Messages: []sdk.Message{{Role: "user", Content: "Hi"}},
+		Tools:    []sdk.Tool{},
+		Cache:    &cache,
+		Headers:  requestvars.ExpandHeadersMap(model.Request["headers"], vars),
 	}
-	request.ExtraBody, _ = model.Request["extraBody"].(map[string]any)
+	if extra, ok := model.Request["extraBody"].(map[string]any); ok {
+		request.ExtraBody = requestvars.ExpandExtraBody(extra, vars)
+	}
 	for part := range provider.Stream(ctx, model.Settings, request) {
 		if part.Type == "finish" && part.Reason == "error" {
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {

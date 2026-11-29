@@ -110,7 +110,7 @@ func TestRunnerUsesProjectModelOverridesAndRedactsEnvFromRecordCall(t *testing.T
 		t.Fatalf("thread Resolve = %+v, err=%v", resolvedThread, err)
 	}
 	// Verify recordCall never leaks provider env secrets into recorded call metadata.
-	recorded, err := json.Marshal(recordCall(resolvedThread, resolvedThread.Effort))
+	recorded, err := json.Marshal(recordCall(resolvedThread, resolvedThread.Effort, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,11 +1,13 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { toast } from 'dou-ui'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
 import { api, type ModelSettings, type ModelSettingsInput, type UpdateStatus } from '../api'
 import { locale } from '../i18n'
 import { applyModelSettings, applyUpdateStatus, state } from '../store'
 import ModelSettingsDialog from './ModelSettings.vue'
+import { isSensitiveHeaderName } from './ProviderHeaders.vue'
 
 const wrappers: VueWrapper[] = []
 
@@ -936,5 +938,376 @@ describe('ModelSettings', () => {
     expect(saveSpy).toHaveBeenCalledTimes(1)
     expect(saveSpy.mock.calls[0]?.[0]?.providers[0]?.kind).toBe('codex')
     expect(saveSpy.mock.calls[0]?.[0]?.providers[0]?.env).toEqual([])
+  })
+
+  test('sensitive header detection locks credential headers without false positives', () => {
+    expect(isSensitiveHeaderName('Authorization')).toBe(true)
+    expect(isSensitiveHeaderName('Proxy-Authorization')).toBe(true)
+    expect(isSensitiveHeaderName('Cookie')).toBe(true)
+    expect(isSensitiveHeaderName('X-Api-Key')).toBe(true)
+    expect(isSensitiveHeaderName('x-auth-token')).toBe(true)
+    expect(isSensitiveHeaderName('X-Gateway-Secret')).toBe(true)
+    expect(isSensitiveHeaderName('X-Session-Id')).toBe(false)
+    expect(isSensitiveHeaderName('X-Trace-Id')).toBe(false)
+    expect(isSensitiveHeaderName('X-Max-Tokens')).toBe(false)
+    expect(isSensitiveHeaderName('X-Author')).toBe(false)
+    expect(isSensitiveHeaderName('Anthropic-Beta')).toBe(false)
+  })
+
+  test('supports per-row header secret toggle, auto-lock, and per-field variable insertion/copy', async () => {
+    const initial: ModelSettings = {
+      kinds: [openaiKind],
+      providers: [
+        {
+          id: 'p-http',
+          kind: 'openai-compatible',
+          name: 'OpenAI 兼容接口',
+          settings: { baseUrl: 'https://api.example.test/v1' },
+          secretsSet: ['apiKey'],
+          headers: ['X-Gateway-Key', 'X-Session-Id'],
+          headerItems: [
+            { name: 'X-Gateway-Key', value: '', secret: true },
+            { name: 'X-Session-Id', value: '{{session_id}}', secret: false },
+          ],
+          env: [],
+          extraBody: { metadata: { trace: 'base-' } },
+          timeoutSeconds: null,
+        },
+      ],
+      models: [{ id: 'm-1', provider: 'p-http', model: 'gpt-5' }],
+      roles: {
+        thread: { model: 'm-1', effort: null },
+        coordinator: { model: null, effort: null },
+        triage: { model: null, effort: null },
+        research: { model: null, effort: null },
+      },
+      showCost: false,
+    }
+    vi.spyOn(api, 'getModelSettings').mockResolvedValue(initial)
+    vi.spyOn(api, 'getConcurrency').mockResolvedValue({ slots: 3, reserved: 1 })
+    vi.spyOn(api, 'saveConcurrency').mockResolvedValue({ slots: 3, reserved: 1 })
+    const listModelsSpy = vi.spyOn(api, 'listModels').mockResolvedValue({ models: [] })
+    const saveSpy = vi.spyOn(api, 'saveModelSettings').mockImplementation(async (input) => ({
+      ...initial,
+      providers: [
+        {
+          ...initial.providers[0]!,
+          headers: (input.providers[0]?.headers ?? []).map((header) => header.name),
+          headerItems: (input.providers[0]?.headers ?? []).map((header) => ({
+            name: header.name,
+            value: header.secret ? '' : header.value,
+            secret: header.secret !== false,
+          })),
+          extraBody: input.providers[0]?.extraBody ?? {},
+        },
+      ],
+      problems: [],
+    }))
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    const toastSuccess = vi.spyOn(toast, 'success')
+
+    const wrapper = mount(ModelSettingsDialog, {
+      props: { open: true, tab: 'models' },
+      attachTo: document.body,
+      global: {
+        stubs: {
+          PluginSettings: true,
+          SearchSettings: true,
+          WorkSettings: true,
+          InputSettings: true,
+          McpSettings: true,
+          DataTab: true,
+          UpdatesSettings: true,
+          teleport: true,
+        },
+      },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    const nameInputs = () => wrapper.findAll<HTMLInputElement>('.pairs-name input')
+    const valueInputs = () => wrapper.findAll<HTMLInputElement>('.pairs-value input')
+    const lockButtons = () => wrapper.findAll('button.pairs-secret')
+
+    // Stored secret header is masked & readonly name; stored plain header is visible & editable.
+    expect(nameInputs()).toHaveLength(2)
+    expect(nameInputs()[0]!.element.value).toBe('X-Gateway-Key')
+    expect(nameInputs()[0]!.element.readOnly).toBe(true)
+    expect(valueInputs()[0]!.element.type).toBe('password')
+    expect(valueInputs()[0]!.element.placeholder).toBe('已设置，留空则保持不变')
+    expect(lockButtons()[0]!.attributes('aria-pressed')).toBe('true')
+
+    expect(nameInputs()[1]!.element.value).toBe('X-Session-Id')
+    expect(nameInputs()[1]!.element.readOnly).toBe(false)
+    expect(valueInputs()[1]!.element.type).toBe('text')
+    expect(valueInputs()[1]!.element.value).toBe('{{session_id}}')
+    expect(lockButtons()[1]!.attributes('aria-pressed')).toBe('false')
+
+    // Unfocused Headers variable picker copies to clipboard with a toast.
+    const pickers = () => wrapper.findAllComponents({ name: 'RequestVarPicker' })
+    expect(pickers()).toHaveLength(2)
+    await pickers()[0]!.find('button.req-vars-trigger').trigger('click')
+    await flushPromises()
+    const pickerItems = (index: number) => pickers()[index]!.findAll('button.req-vars-item')
+    expect(pickerItems(0)).toHaveLength(6)
+    await pickerItems(0)[0]!.trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith('{{session_id}}')
+    expect(toastSuccess).toHaveBeenCalledWith('已复制 {{session_id}}')
+
+    // Add a new header row: defaults to plain; sensitive name auto-locks; manual toggle wins.
+    const addHeaderBtn = wrapper.find('button.pairs-add')
+    await addHeaderBtn.trigger('click')
+    await flushPromises()
+    expect(valueInputs()[2]!.element.type).toBe('text')
+    expect(lockButtons()[2]!.attributes('aria-pressed')).toBe('false')
+
+    await nameInputs()[2]!.setValue('X-Api-Key')
+    await flushPromises()
+    expect(valueInputs()[2]!.element.type).toBe('password')
+    expect(lockButtons()[2]!.attributes('aria-pressed')).toBe('true')
+
+    // Renaming back to a non-sensitive header auto-unlocks before manual override.
+    await nameInputs()[2]!.setValue('X-Trace-Id')
+    await flushPromises()
+    expect(valueInputs()[2]!.element.type).toBe('text')
+    expect(lockButtons()[2]!.attributes('aria-pressed')).toBe('false')
+
+    // Focusing header value and placing caret inserts variable at exact cursor position.
+    await valueInputs()[2]!.setValue('req--end')
+    const valEl = valueInputs()[2]!.element
+    valEl.focus()
+    valEl.setSelectionRange(4, 4)
+    await valueInputs()[2]!.trigger('focus')
+    await valueInputs()[2]!.trigger('click')
+
+    await pickers()[0]!.find('button.req-vars-trigger').trigger('click')
+    await flushPromises()
+    const turnItem = pickerItems(0).find((btn) => btn.text().includes('{{turn_id}}'))
+    expect(turnItem).toBeTruthy()
+    await turnItem!.trigger('click')
+    await flushPromises()
+    expect(valueInputs()[2]!.element.value).toBe('req-{{turn_id}}-end')
+
+    // Manual lock override is respected even if the name changes afterwards.
+    await lockButtons()[2]!.trigger('click')
+    await flushPromises()
+    expect(lockButtons()[2]!.attributes('aria-pressed')).toBe('true')
+    await nameInputs()[2]!.setValue('X-Trace-Id-2')
+    await flushPromises()
+    expect(lockButtons()[2]!.attributes('aria-pressed')).toBe('true')
+
+    // Focusing a header name input targets that row's value input so header names stay valid.
+    await nameInputs()[2]!.trigger('focus')
+    await pickers()[0]!.find('button.req-vars-trigger').trigger('click')
+    await flushPromises()
+    const modelItem = pickerItems(0).find((btn) => btn.text().includes('{{model}}'))
+    expect(modelItem).toBeTruthy()
+    await modelItem!.trigger('click')
+    await flushPromises()
+    expect(nameInputs()[2]!.element.value).toBe('X-Trace-Id-2')
+    expect(valueInputs()[2]!.element.value).toBe('req-{{turn_id}}-end{{model}}')
+
+    // Unfocused ExtraBody variable picker copies to clipboard with a toast.
+    await pickers()[1]!.find('button.req-vars-trigger').trigger('click')
+    await flushPromises()
+    const roleItem = pickerItems(1).find((btn) => btn.text().includes('{{role}}'))
+    expect(roleItem).toBeTruthy()
+    await roleItem!.trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith('{{role}}')
+    expect(toastSuccess).toHaveBeenCalledWith('已复制 {{role}}')
+
+    // ExtraBody variable picker inserts at focused textarea cursor position.
+    const textarea = wrapper.find<HTMLTextAreaElement>('textarea.dou-textarea__native')
+    const rawJson = textarea.element.value
+    const insertAt = rawJson.indexOf('base-') + 'base-'.length
+    textarea.element.focus()
+    textarea.element.setSelectionRange(insertAt, insertAt)
+    await textarea.trigger('focus')
+    await textarea.trigger('click')
+
+    await pickers()[1]!.find('button.req-vars-trigger').trigger('click')
+    await flushPromises()
+    const sessionItem = pickerItems(1).find((btn) => btn.text().includes('{{session_id}}'))
+    expect(sessionItem).toBeTruthy()
+    await sessionItem!.trigger('click')
+    await flushPromises()
+    expect(textarea.element.value).toContain('"trace": "base-{{session_id}}"')
+
+    // Listing models on HTTP provider includes draft headers with secret flags.
+    const autocomplete = wrapper.findComponent({ name: 'DouAutocomplete' })
+    const fetchSuggestions = autocomplete.props('fetch') as (query: string) => Promise<unknown>
+    await fetchSuggestions('')
+    expect(listModelsSpy).toHaveBeenCalledWith({
+      id: 'p-http',
+      kind: 'openai-compatible',
+      settings: { baseUrl: 'https://api.example.test/v1' },
+      headers: [
+        { name: 'X-Gateway-Key', value: '', secret: true },
+        { name: 'X-Session-Id', value: '{{session_id}}', secret: false },
+        { name: 'X-Trace-Id-2', value: 'req-{{turn_id}}-end{{model}}', secret: true },
+      ],
+    })
+
+    // Saving preserves secret/plain flags and templated extraBody.
+    const saveButton = wrapper.findAll('button').find((btn) => btn.text().trim() === '保存')
+    expect(saveButton).toBeTruthy()
+    await saveButton!.trigger('click')
+    await flushPromises()
+
+    expect(saveSpy).toHaveBeenCalledTimes(1)
+    expect(saveSpy.mock.calls[0]?.[0]?.providers[0]?.headers).toEqual([
+      { name: 'X-Gateway-Key', value: '', secret: true },
+      { name: 'X-Session-Id', value: '{{session_id}}', secret: false },
+      { name: 'X-Trace-Id-2', value: 'req-{{turn_id}}-end{{model}}', secret: true },
+    ])
+    expect(saveSpy.mock.calls[0]?.[0]?.providers[0]?.extraBody).toEqual({
+      metadata: { trace: 'base-{{session_id}}' },
+    })
+    toast.closeAll()
+  })
+
+  test('omits unlocked empty secret headers from listModels, resets storedSecret on rename, and drops withheld secret headers on kind switch', async () => {
+    const initial: ModelSettings = {
+      kinds: [openaiKind, anthropicKind],
+      providers: [
+        {
+          id: 'p-http',
+          kind: 'openai-compatible',
+          name: 'OpenAI 兼容接口',
+          settings: { baseUrl: 'https://api.example.test/v1' },
+          secretsSet: ['apiKey'],
+          headers: ['X-Gateway-Key', 'X-Session-Id'],
+          headerItems: [
+            { name: 'X-Gateway-Key', value: '', secret: true },
+            { name: 'X-Session-Id', value: '{{session_id}}', secret: false },
+          ],
+          env: [],
+          extraBody: {},
+          timeoutSeconds: null,
+        },
+      ],
+      models: [{ id: 'm-1', provider: 'p-http', model: 'gpt-5' }],
+      roles: {
+        thread: { model: 'm-1', effort: null },
+        coordinator: { model: null, effort: null },
+        triage: { model: null, effort: null },
+        research: { model: null, effort: null },
+      },
+      showCost: false,
+    }
+    vi.spyOn(api, 'getModelSettings').mockResolvedValue(initial)
+    vi.spyOn(api, 'getConcurrency').mockResolvedValue({ slots: 3, reserved: 1 })
+    vi.spyOn(api, 'saveConcurrency').mockResolvedValue({ slots: 3, reserved: 1 })
+    const listModelsSpy = vi.spyOn(api, 'listModels').mockResolvedValue({ models: [] })
+
+    const wrapper = mount(ModelSettingsDialog, {
+      props: { open: true, tab: 'models' },
+      attachTo: document.body,
+      global: {
+        stubs: {
+          PluginSettings: true,
+          SearchSettings: true,
+          WorkSettings: true,
+          InputSettings: true,
+          McpSettings: true,
+          DataTab: true,
+          UpdatesSettings: true,
+          teleport: true,
+        },
+      },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    const nameInputs = () => wrapper.findAll<HTMLInputElement>('.pairs-name input')
+    const valueInputs = () => wrapper.findAll<HTMLInputElement>('.pairs-value input')
+    const lockButtons = () => wrapper.findAll('button.pairs-secret')
+    const fetchSuggestions = () =>
+      (
+        wrapper.findComponent({ name: 'DouAutocomplete' }).props('fetch') as (
+          query: string,
+        ) => Promise<unknown>
+      )('')
+
+    // 1. Unlocking a stored secret header without entering a new value omits it from listModels.
+    await lockButtons()[0]!.trigger('click')
+    await flushPromises()
+    expect(nameInputs()[0]!.element.readOnly).toBe(false)
+    expect(valueInputs()[0]!.element.placeholder).toBe('值')
+
+    await fetchSuggestions()
+    expect(listModelsSpy).toHaveBeenLastCalledWith({
+      id: 'p-http',
+      kind: 'openai-compatible',
+      settings: { baseUrl: 'https://api.example.test/v1' },
+      headers: [{ name: 'X-Session-Id', value: '{{session_id}}', secret: false }],
+    })
+
+    // 2. Renaming the unlocked stored secret header clears storedSecret even if re-locked.
+    await nameInputs()[0]!.setValue('X-Other')
+    await flushPromises()
+    await lockButtons()[0]!.trigger('click')
+    await flushPromises()
+    expect(nameInputs()[0]!.element.readOnly).toBe(false)
+    expect(valueInputs()[0]!.element.placeholder).toBe('值')
+
+    // Re-locked renamed header with empty value is still omitted from listModels.
+    await valueInputs()[1]!.setValue('{{turn_id}}')
+    await flushPromises()
+    listModelsSpy.mockClear()
+    await fetchSuggestions()
+    expect(listModelsSpy).toHaveBeenCalledWith({
+      id: 'p-http',
+      kind: 'openai-compatible',
+      settings: { baseUrl: 'https://api.example.test/v1' },
+      headers: [{ name: 'X-Session-Id', value: '{{turn_id}}', secret: false }],
+    })
+
+    // 3. Reloading with a locked stored secret header and switching kind drops withheld secret headers while keeping plain ones.
+    const wrapper2 = mount(ModelSettingsDialog, {
+      props: { open: true, tab: 'models' },
+      attachTo: document.body,
+      global: {
+        stubs: {
+          PluginSettings: true,
+          SearchSettings: true,
+          WorkSettings: true,
+          InputSettings: true,
+          McpSettings: true,
+          DataTab: true,
+          UpdatesSettings: true,
+          teleport: true,
+        },
+      },
+    })
+    wrappers.push(wrapper2)
+    await flushPromises()
+
+    const kindSelect = wrapper2.findComponent({ name: 'DouSelect' })
+    kindSelect.vm.$emit('update:modelValue', 'anthropic')
+    await flushPromises()
+
+    const namesAfterSwitch = wrapper2
+      .findAll<HTMLInputElement>('.pairs-name input')
+      .map((input) => input.element.value)
+    expect(namesAfterSwitch).toEqual(['X-Session-Id'])
+
+    listModelsSpy.mockClear()
+    const fetch2 = wrapper2.findComponent({ name: 'DouAutocomplete' }).props('fetch') as (
+      query: string,
+    ) => Promise<unknown>
+    await fetch2('')
+    expect(listModelsSpy).toHaveBeenLastCalledWith({
+      id: 'p-http',
+      kind: 'anthropic',
+      settings: { baseUrl: 'https://api.example.test/v1' },
+      headers: [{ name: 'X-Session-Id', value: '{{session_id}}', secret: false }],
+    })
   })
 })

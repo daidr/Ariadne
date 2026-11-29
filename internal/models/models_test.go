@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"iter"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -139,5 +140,70 @@ func TestRegistryForgetAndValidateSettings(t *testing.T) {
 	}
 	if !slices.Equal(forgotten, []string{"alpha:thr_123", "beta:thr_123"}) {
 		t.Fatalf("expected both providers to receive Forget, got %v", forgotten)
+	}
+}
+
+func TestCheckModelExpandsVariablesAndOmitsMissingContext(t *testing.T) {
+	registry := New()
+	var captured sdk.Request
+	provider := sdk.ModelProvider{
+		Info: sdk.ModelProviderInfo{
+			Kind:  "http-probe",
+			Title: sdk.LocalizedText{"zh-CN": "HTTP", "en": "HTTP"},
+		},
+		Stream: func(_ context.Context, _ map[string]any, req sdk.Request) iter.Seq[sdk.Part] {
+			captured = req
+			return func(yield func(sdk.Part) bool) {
+				yield(sdk.Part{Type: "text", Text: "ok"})
+			}
+		},
+	}
+	remove, err := registry.Register(provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+
+	model := &settings.ResolvedModel{
+		Provider: provider.Info,
+		Model:    "gpt-5-mini",
+		Request: settings.Object{
+			"headers": settings.Object{
+				"X-Session-Id": "{{session_id}}",
+				"X-Model":      "{{model}}",
+				"X-Static":     "hello",
+			},
+			"extraBody": settings.Object{
+				"temperature":      0.2,
+				"prompt_cache_key": "ariadne-{{session_id}}",
+				"metadata": settings.Object{
+					"user_id": "{{session_id}}",
+				},
+				"trace": settings.Object{
+					"model": "{{model}}",
+					"turn":  "{{turn_id}}",
+				},
+			},
+		},
+	}
+	problem, err := registry.CheckModel(t.Context(), model, "en")
+	if err != nil || problem != nil {
+		t.Fatalf("CheckModel = %v, %v", problem, err)
+	}
+	wantHeaders := map[string]string{
+		"X-Model":  "gpt-5-mini",
+		"X-Static": "hello",
+	}
+	if !reflect.DeepEqual(captured.Headers, wantHeaders) {
+		t.Fatalf("captured.Headers = %#v, want %#v", captured.Headers, wantHeaders)
+	}
+	wantBody := map[string]any{
+		"temperature": 0.2,
+		"trace": map[string]any{
+			"model": "gpt-5-mini",
+		},
+	}
+	if !reflect.DeepEqual(captured.ExtraBody, wantBody) {
+		t.Fatalf("captured.ExtraBody = %#v, want %#v", captured.ExtraBody, wantBody)
 	}
 }

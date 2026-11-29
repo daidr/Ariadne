@@ -373,6 +373,9 @@ func (h *settingsServiceHandler) ListProviderModels(
 		if provider.Env != nil {
 			raw["env"] = secretPairsToAny(provider.Env.GetItems())
 		}
+		if provider.Headers != nil {
+			raw["headers"] = secretPairsToAny(provider.Headers.GetItems())
+		}
 	}
 	listed, hasList, err := h.api.listProviderModels(ctx, raw)
 	if err != nil {
@@ -665,10 +668,14 @@ func stringMapToObject(values map[string]string) object {
 func secretPairsToAny(pairs []*ariadnev1.SecretPair) []any {
 	out := make([]any, 0, len(pairs))
 	for _, pair := range pairs {
-		out = append(out, object{
+		entry := object{
 			"name":  pair.GetName(),
 			"value": pair.GetValue(),
-		})
+		}
+		if pair.Secret != nil {
+			entry["secret"] = pair.GetSecret()
+		}
+		out = append(out, entry)
 	}
 	return out
 }
@@ -1026,15 +1033,27 @@ func toProtoModelSettings(raw map[string]any) *ariadnev1.ModelSettings {
 		obj, _ := item.(map[string]any)
 		settingsMap, _ := obj["settings"].(map[string]any)
 		extraMap, _ := obj["extraBody"].(map[string]any)
+		headerItemsRaw, _ := obj["headerItems"].([]any)
+		headerItems := make([]*ariadnev1.ProviderHeaderView, 0, len(headerItemsRaw))
+		for _, rawItem := range headerItemsRaw {
+			itemObj, _ := rawItem.(map[string]any)
+			isSecret, _ := itemObj["secret"].(bool)
+			headerItems = append(headerItems, &ariadnev1.ProviderHeaderView{
+				Name:   text(itemObj, "name"),
+				Value:  text(itemObj, "value"),
+				Secret: isSecret,
+			})
+		}
 		entry := &ariadnev1.ModelProviderView{
-			Id:         text(obj, "id"),
-			Kind:       text(obj, "kind"),
-			Name:       text(obj, "name"),
-			Settings:   mapToStruct(settingsMap),
-			SecretsSet: asStringSlice(obj["secretsSet"]),
-			Headers:    asStringSlice(obj["headers"]),
-			Env:        asStringSlice(obj["env"]),
-			ExtraBody:  mapToStruct(extraMap),
+			Id:          text(obj, "id"),
+			Kind:        text(obj, "kind"),
+			Name:        text(obj, "name"),
+			Settings:    mapToStruct(settingsMap),
+			SecretsSet:  asStringSlice(obj["secretsSet"]),
+			Headers:     asStringSlice(obj["headers"]),
+			HeaderItems: headerItems,
+			Env:         asStringSlice(obj["env"]),
+			ExtraBody:   mapToStruct(extraMap),
 		}
 		if timeout, ok := asOptionalInt32(obj["timeoutSeconds"]); ok {
 			entry.TimeoutSeconds = &timeout
