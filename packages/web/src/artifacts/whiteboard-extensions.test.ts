@@ -315,3 +315,82 @@ test('embedded document whiteboard block preserves and renders shape, text, and 
     wrapper.unmount()
   }
 })
+
+test('whiteboardExtensions wires document context into exportSVG for embedded prototypes and option nodes', async () => {
+  const extensions = whiteboardExtensions()
+  const doc = ref<FlowDocument>({
+    version: 1,
+    nodes: [
+      {
+        id: 'grp-plain',
+        type: 'group',
+        x: 0,
+        y: 0,
+        width: 520,
+        height: 400,
+        data: { label: '普通分组' },
+      },
+      {
+        id: 'proto-in-group',
+        type: 'prototype',
+        parent: 'grp-plain',
+        x: 20,
+        y: 48,
+        width: 480,
+        height: 336,
+        data: { title: '普通分组内原型', viewportWidth: 1280, viewportHeight: 800 },
+      },
+      {
+        id: 'opt-fused',
+        type: 'option',
+        x: 560,
+        y: 0,
+        width: 512,
+        height: 361,
+        data: { title: '融合方案', chosen: true },
+      },
+      {
+        id: 'opt-fused-prototype',
+        type: 'prototype',
+        parent: 'opt-fused',
+        x: 561,
+        y: 40,
+        width: 510,
+        height: 320,
+        data: { title: '融合方案', viewportWidth: 1280, viewportHeight: 800 },
+      },
+    ],
+    edges: [],
+  })
+
+  const editorRef = ref<InstanceType<typeof DouFlowEditor> | null>(null)
+  const Host = defineComponent({
+    setup() {
+      return () =>
+        h(DouFlowEditor, {
+          ref: editorRef,
+          modelValue: doc.value,
+          'onUpdate:modelValue': (next: FlowDocument) => {
+            doc.value = next
+          },
+          extensions,
+          readonly: true,
+          fitView: false,
+        })
+    },
+  })
+
+  const wrapper = mount(Host, { attachTo: document.body })
+  try {
+    await nextTick()
+    await nextTick()
+    const svg = editorRef.value!.exportSVG({ padding: 0, background: false })
+    // Group-parented prototype keeps its standalone header title in exported SVG.
+    expect(svg).toContain('普通分组内原型')
+    // Single flush-bottom prototype inside chosen option renders border-safe rounded bottom path.
+    expect(svg).toContain('A10 10 0 0 1')
+    expect(svg).toContain('HTML Prototype · 1280×800')
+  } finally {
+    wrapper.unmount()
+  }
+})

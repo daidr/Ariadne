@@ -1,15 +1,16 @@
-import { defineFlowExtension, flowKit } from '@dou-ui/flow'
+import {
+  defineFlowExtension,
+  flowKit,
+  type FlowDocument,
+  type FlowExtensionContext,
+  type FlowNode,
+} from '@dou-ui/flow'
 import { whiteboardKit, type WhiteboardUpload } from '@dou-ui/flow/whiteboard'
-import { decisionGroupNode } from './decision-group-node'
-import { optionNode } from './option-node'
+import { createDecisionGroupNode } from './decision-group-node'
+import { createOptionNode } from './option-node'
 import { pendingNode } from './pending-node'
-import { prototypeNode } from './prototype-node'
-
-/** Options the agent lays out for the user to compare and pick, prototypes, and placeholders. */
-const options = defineFlowExtension({
-  name: 'ariadne-options',
-  nodeTypes: [optionNode, pendingNode, prototypeNode],
-})
+import { createPrototypeNode } from './prototype-node'
+import './whiteboard-nodes.css'
 
 /**
  * The editor parts a whiteboard is drawn with. Every node type registered here must pass
@@ -17,8 +18,33 @@ const options = defineFlowExtension({
  * into the address the board keeps.
  */
 export function whiteboardExtensions(upload?: WhiteboardUpload) {
+  const activeContexts: FlowExtensionContext[] = []
+  const getDoc = (node?: FlowNode): FlowDocument | null => {
+    if (node) {
+      for (let i = activeContexts.length - 1; i >= 0; i--) {
+        const current = activeContexts[i]!.doc.value
+        if (current.nodes.some((candidate) => candidate.id === node.id)) return current
+      }
+    }
+    return activeContexts.at(-1)?.doc.value ?? null
+  }
+
+  const options = defineFlowExtension({
+    name: 'ariadne-options',
+    nodeTypes: [createOptionNode(getDoc), pendingNode, createPrototypeNode(getDoc)],
+    setup(context) {
+      activeContexts.push(context)
+      return () => {
+        const index = activeContexts.lastIndexOf(context)
+        if (index !== -1) activeContexts.splice(index, 1)
+      }
+    },
+  })
+
   const kit = flowKit().map((extension) =>
-    extension.name === 'groups' ? { ...extension, nodeTypes: [decisionGroupNode] } : extension,
+    extension.name === 'groups'
+      ? { ...extension, nodeTypes: [createDecisionGroupNode(getDoc)] }
+      : extension,
   )
   return [kit, whiteboardKit(upload ? { upload } : {}), options]
 }

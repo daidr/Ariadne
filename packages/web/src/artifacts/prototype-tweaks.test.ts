@@ -1,7 +1,7 @@
 import type { FlowDocument } from '@dou-ui/flow'
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { resolveOptionNoteLayout } from './decision-groups'
+import { resolveOptionEmbeddedHeaderLayout, resolveOptionNoteLayout } from './decision-groups'
 import {
   clearPendingPrototypeTweakRollback,
   getPendingPrototypeTweakRollbacks,
@@ -169,48 +169,128 @@ describe('prototype tweaks & sandbox builder', () => {
       version: 1,
       nodes: [
         {
+          id: 'proto-standalone',
+          type: 'prototype',
+          x: 0,
+          y: 0,
+          width: 480,
+          height: 336, // 36px header + 300px stage -> scale = 480/1280 = 0.375, rendered 480x300
+          data: { title: '独立原型', html: '<div/>', viewportWidth: 1280, viewportHeight: 800 },
+        },
+        {
           id: 'opt-1',
           type: 'option',
           x: 100,
-          y: 100,
+          y: 400,
           width: 512,
-          height: 400,
+          height: 361,
           data: { title: '方案 A' },
         },
         {
           id: 'opt-1-prototype',
           type: 'prototype',
           parent: 'opt-1',
-          x: 116,
-          y: 140,
-          width: 480,
-          height: 336, // 36px header + 300px stage -> scale = 480/1280 = 0.375, rendered 480x300
+          x: 101,
+          y: 440,
+          width: 510,
+          height: 320, // headerless embedded stage (0px header) -> scale = 510/1280, rendered 510x318.75 centered
           data: { title: '工作台', html: '<div/>', viewportWidth: 1280, viewportHeight: 800 },
         },
       ],
       edges: [],
     }
 
-    // Center of stage on the prototype node directly:
+    // Standalone prototype keeps its 36px header:
     // header = 36, stageH = 300 -> stage middle is y = 36 + 150 = 186 -> pinY = 186 / 336
-    const direct = resolvePrototypeViewportPoint(doc, 'opt-1-prototype', 0.5, 186 / 336)
-    expect(direct).toEqual({
+    const standaloneCenter = resolvePrototypeViewportPoint(doc, 'proto-standalone', 0.5, 186 / 336)
+    expect(standaloneCenter).toEqual({
+      prototypeNodeId: 'proto-standalone',
+      viewportX: 640,
+      viewportY: 400,
+    })
+
+    // Pin inside the standalone prototype header returns null.
+    const inStandaloneHeader = resolvePrototypeViewportPoint(doc, 'proto-standalone', 0.5, 10 / 336)
+    expect(inStandaloneHeader).toBeNull()
+
+    // Embedded prototype has 0px header: vertical center at pinY = 0.5 maps directly to (640, 400).
+    const embeddedDirect = resolvePrototypeViewportPoint(doc, 'opt-1-prototype', 0.5, 0.5)
+    expect(embeddedDirect).toEqual({
       prototypeNodeId: 'opt-1-prototype',
       viewportX: 640,
       viewportY: 400,
     })
 
-    // Pin inside the header returns null.
-    const inHeader = resolvePrototypeViewportPoint(doc, 'opt-1-prototype', 0.5, 10 / 336)
-    expect(inHeader).toBeNull()
+    // Pin near the top of an embedded prototype is inside the stage (not rejected as a 36px header).
+    const embeddedTop = resolvePrototypeViewportPoint(doc, 'opt-1-prototype', 0.5, 10 / 320)
+    expect(embeddedTop).not.toBeNull()
+    expect(embeddedTop?.viewportY).toBeLessThan(30)
 
     // Pin on parent option covering the center of the embedded prototype resolves to the prototype.
-    // canvas point = (116 + 240, 140 + 186) = (356, 326) -> relative to opt-1: (256/512, 226/400)
-    const viaOption = resolvePrototypeViewportPoint(doc, 'opt-1', 256 / 512, 226 / 400)
+    // canvas point = (101 + 255, 440 + 160) = (356, 600) -> relative to opt-1: (256/512, 200/361)
+    const viaOption = resolvePrototypeViewportPoint(doc, 'opt-1', 256 / 512, 200 / 361)
     expect(viaOption).toEqual({
       prototypeNodeId: 'opt-1-prototype',
       viewportX: 640,
       viewportY: 400,
+    })
+  })
+
+  test('adapts fused option header controls cleanly across portrait and desktop option widths', () => {
+    // Narrow portrait option (360px) with tweaks collapses button labels and hides inline size.
+    expect(
+      resolveOptionEmbeddedHeaderLayout(360, {
+        hasTweaks: true,
+        interacting: false,
+        hasRecommended: false,
+      }),
+    ).toEqual({
+      showSize: false,
+      compactTweaks: true,
+      compactInteract: true,
+      compactModeTag: false,
+    })
+
+    // Standard desktop option (512px) with tweaks shows labeled actions and hides size when recommended badge is present.
+    expect(
+      resolveOptionEmbeddedHeaderLayout(512, {
+        hasTweaks: true,
+        interacting: false,
+        hasRecommended: true,
+      }),
+    ).toEqual({
+      showSize: false,
+      compactTweaks: false,
+      compactInteract: false,
+      compactModeTag: false,
+    })
+
+    // Wide desktop option (620px) with tweaks and recommended badge has room for inline viewport size.
+    expect(
+      resolveOptionEmbeddedHeaderLayout(620, {
+        hasTweaks: true,
+        interacting: false,
+        hasRecommended: true,
+      }),
+    ).toEqual({
+      showSize: true,
+      compactTweaks: false,
+      compactInteract: false,
+      compactModeTag: false,
+    })
+
+    // Interacting mode on 512px desktop compacts tweaks + mode tag cleanly so pick button never clips.
+    expect(
+      resolveOptionEmbeddedHeaderLayout(512, {
+        hasTweaks: true,
+        interacting: true,
+        hasRecommended: false,
+      }),
+    ).toEqual({
+      showSize: false,
+      compactTweaks: true,
+      compactInteract: false,
+      compactModeTag: true,
     })
   })
 

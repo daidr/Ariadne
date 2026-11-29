@@ -1,6 +1,6 @@
 import type { ArtifactCommentElement } from '@ariadne/core'
 import type { FlowDocument, FlowNode } from '@dou-ui/flow'
-import type { InjectionKey, Ref } from 'vue'
+import { shallowRef, type InjectionKey, type Ref } from 'vue'
 import * as Y from 'yjs'
 import {
   PROTOTYPE_DEFAULT_VIEWPORT_HEIGHT,
@@ -8,6 +8,7 @@ import {
   PROTOTYPE_HEADER_HEIGHT,
   areTweakValuesEqual,
   type PrototypeNodeData,
+  type PrototypeTweakSpec,
   type PrototypeTweakValues,
 } from './prototype-tweaks'
 
@@ -159,6 +160,142 @@ export async function inspectPrototypePoint(
   ])
 }
 
+export interface EmbeddedPrototypeController {
+  nodeId: string
+  viewportWidth: Readonly<Ref<number>>
+  viewportHeight: Readonly<Ref<number>>
+  sizeLabel: Readonly<Ref<string>>
+  tweakSpecs: Readonly<Ref<PrototypeTweakSpec[]>>
+  liveValues: Readonly<Ref<PrototypeTweakValues>>
+  modifiedCount: Readonly<Ref<number>>
+  interacting: Readonly<Ref<boolean>>
+  tweaksOpen: Ref<boolean>
+  showSend: Readonly<Ref<boolean>>
+  canSend: Readonly<Ref<boolean>>
+  sending: Readonly<Ref<boolean>>
+  sent: Readonly<Ref<boolean>>
+  enterInteract: () => void
+  exitInteract: () => void
+  onTweakChange: (next: PrototypeTweakValues) => void
+  onTweakReset: () => void
+  onTweakSend: () => Promise<void>
+}
+
+interface EmbeddedControllerBucket {
+  map: Map<string, EmbeddedPrototypeController>
+  revision: Ref<number>
+}
+
+const embeddedBuckets = new WeakMap<object, EmbeddedControllerBucket>()
+const fallbackBucket: EmbeddedControllerBucket = {
+  map: new Map(),
+  revision: shallowRef(0),
+}
+
+function controllerBucket(scope: object | null | undefined): EmbeddedControllerBucket {
+  if (!scope) return fallbackBucket
+  let bucket = embeddedBuckets.get(scope)
+  if (!bucket) {
+    bucket = { map: new Map(), revision: shallowRef(0) }
+    embeddedBuckets.set(scope, bucket)
+  }
+  return bucket
+}
+
+/**
+ * Registers a mounted prototype node's interactive controls (tweaks & interact mode) under its
+ * editor document scope so a hosting OptionNode can surface them in a single fused header bar.
+ */
+export function registerEmbeddedPrototypeController(
+  scope: object | null | undefined,
+  nodeId: string,
+  controller: EmbeddedPrototypeController,
+): () => void {
+  const bucket = controllerBucket(scope)
+  bucket.map.set(nodeId, controller)
+  bucket.revision.value++
+  return () => {
+    if (bucket.map.get(nodeId) === controller) {
+      bucket.map.delete(nodeId)
+      bucket.revision.value++
+    }
+  }
+}
+
+export function getEmbeddedPrototypeController(
+  scope: object | null | undefined,
+  nodeId: string | undefined,
+): EmbeddedPrototypeController | null {
+  const bucket = controllerBucket(scope)
+  // Subscribe reactive callers to mount/unmount updates for sibling prototype nodes.
+  void bucket.revision.value
+  return nodeId ? (bucket.map.get(nodeId) ?? null) : null
+}
+
+/**
+ * Returns the unique embedded prototype child hosted by `optionId`, or `null` when the option
+ * has no prototype child (or multiple prototype children that remain independent).
+ */
+export function embeddedPrototypeForOption(
+  doc: FlowDocument | null | undefined,
+  optionId: string,
+): FlowNode<PrototypeNodeData> | null {
+  if (!doc) return null
+  let found: FlowNode<PrototypeNodeData> | null = null
+  for (const node of doc.nodes) {
+    if (node.type !== 'prototype' || node.parent !== optionId) continue
+    if (found) return null
+    found = node as FlowNode<PrototypeNodeData>
+  }
+  return found
+}
+
+/** Returns true when `node` is the single embedded prototype fused into its parent option card. */
+export function isEmbeddedPrototypeNode(
+  node: FlowNode,
+  doc: FlowDocument | null | undefined,
+): boolean {
+  if (node.type !== 'prototype' || !node.parent || !doc) return false
+  const parent = doc.nodes.find((n) => n.id === node.parent)
+  if (!parent || parent.type !== 'option') return false
+  return embeddedPrototypeForOption(doc, parent.id)?.id === node.id
+}
+
+export interface EmbeddedPrototypeLayout {
+  embedded: boolean
+  parent: FlowNode | null
+  flush: boolean
+  flushBottom: boolean
+}
+
+/**
+ * Resolves whether a prototype node is fused into a parent option card, and whether its
+ * geometry sits flush against the option card's side and bottom borders.
+ */
+export function resolveEmbeddedPrototypeLayout(
+  node: FlowNode,
+  doc: FlowDocument | null | undefined,
+): EmbeddedPrototypeLayout {
+  if (!doc || !isEmbeddedPrototypeNode(node, doc)) {
+    return { embedded: false, parent: null, flush: false, flushBottom: false }
+  }
+  const parent = doc.nodes.find((n) => n.id === node.parent) ?? null
+  if (!parent) {
+    return { embedded: false, parent: null, flush: false, flushBottom: false }
+  }
+  const flush =
+    typeof parent.width === 'number' &&
+    typeof node.width === 'number' &&
+    Math.abs(node.x - parent.x) <= 2 &&
+    Math.abs(node.x + node.width - (parent.x + parent.width)) <= 2
+  const flushBottom =
+    flush &&
+    typeof parent.height === 'number' &&
+    typeof node.height === 'number' &&
+    Math.abs(node.y + node.height - (parent.y + parent.height)) <= 2
+  return { embedded: true, parent, flush, flushBottom }
+}
+
 export interface PrototypeHitTarget {
   prototypeNodeId: string
   viewportX: number
@@ -198,12 +335,13 @@ export function resolvePrototypeViewportPoint(
   }
   if (!proto) return null
 
+  const headerHeight = isEmbeddedPrototypeNode(proto, doc) ? 0 : PROTOTYPE_HEADER_HEIGHT
   const pw = proto.width ?? 0
   const ph = proto.height ?? 0
   const stageW = Math.max(pw, 1)
-  const stageH = Math.max(ph - PROTOTYPE_HEADER_HEIGHT, 1)
+  const stageH = Math.max(ph - headerHeight, 1)
   const localX = canvasX - proto.x
-  const localY = canvasY - proto.y - PROTOTYPE_HEADER_HEIGHT
+  const localY = canvasY - proto.y - headerHeight
   if (localX < 0 || localX > stageW || localY < 0 || localY > stageH) return null
 
   const data = (proto.data ?? {}) as PrototypeNodeData
