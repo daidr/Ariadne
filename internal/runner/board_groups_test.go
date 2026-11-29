@@ -422,3 +422,122 @@ func TestWhiteboardOptionNoteInsetAndPureTextHeight(t *testing.T) {
 		t.Fatalf("expected bounds() to estimate natural height for text node without stored height, got %.1f", got)
 	}
 }
+
+func TestWhiteboardOptionWithExternalChildrenKeepsTextChildWithoutOverlap(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo, err := core.Open(ctx, core.Options{Path: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	rooms := collab.NewRooms(repo, nil)
+	defer rooms.Close()
+
+	project, err := repo.CreateProject(ctx, new("Fixture"), core.ProjectStart{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := &turn{
+		Runner: &Runner{Repository: repo, Rooms: rooms},
+		conversation: core.ConversationView{
+			ID:        project.CoordinatorID,
+			ProjectID: project.ID,
+			Role:      "coordinator",
+		},
+	}
+
+	res, err := agent.createWhiteboard(ctx, args{
+		"title": "含外部子节点的选项测试",
+		"options": []any{
+			args{
+				"id":    "opt-ext",
+				"title": "带自定义便签的方案",
+				"text":  "初始纯文本正文",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("createWhiteboard failed: %v", err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(res), &out); err != nil {
+		t.Fatal(err)
+	}
+	artifactID := text(out, "artifactId")
+
+	// Simulate a user dragging an external sticky note into the option card and saving the board.
+	art, err := repo.GetArtifact(ctx, artifactID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stickyY float64
+	const stickyH = 96.0
+	if _, err := rooms.Edit(ctx, artifactID, core.ArtifactRevision{
+		Author: "user",
+		Reason: "user dropped sticky into option",
+	}, &art.Version, func(content string) (string, error) {
+		var board whiteboard
+		if err := json.Unmarshal([]byte(content), &board); err != nil {
+			return "", err
+		}
+		optNode := boardItems(board.Nodes)["opt-ext"]
+		if optNode == nil {
+			t.Fatalf("expected opt-ext to exist")
+		}
+		stickyY = asNumber(optNode["y"]) + 52
+		board.Nodes = append(board.Nodes, args{
+			"id":     "user-sticky-1",
+			"type":   "sticky",
+			"parent": "opt-ext",
+			"x":      asNumber(optNode["x"]) + 16,
+			"y":      stickyY,
+			"width":  200.0,
+			"height": stickyH,
+			"data":   args{"text": "用户拖入的便签"},
+		})
+		raw, err := json.Marshal(board)
+		return string(raw), err
+	}); err != nil {
+		t.Fatalf("rooms.Edit failed: %v", err)
+	}
+
+	// Updating the option with text must preserve a child text node positioned below the sticky note.
+	if _, err := agent.updateWhiteboard(ctx, args{
+		"artifactId": artifactID,
+		"reason":     "update option text with existing external child",
+		"options": []any{
+			args{
+				"id":    "opt-ext",
+				"title": "带自定义便签的方案",
+				"text":  "更新后的方案说明，应该显示在外部便签下方且不重叠。",
+			},
+		},
+	}); err != nil {
+		t.Fatalf("updateWhiteboard failed: %v", err)
+	}
+
+	updatedArt, err := repo.GetArtifact(ctx, artifactID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var updatedBoard whiteboard
+	if err := json.Unmarshal([]byte(updatedArt.Content), &updatedBoard); err != nil {
+		t.Fatal(err)
+	}
+	byID := boardItems(updatedBoard.Nodes)
+	optAfter := byID["opt-ext"]
+	textChild := byID["opt-ext-text"]
+	if optAfter == nil || textChild == nil {
+		t.Fatalf("expected opt-ext and opt-ext-text to exist, got opt=%v text=%v", optAfter != nil, textChild != nil)
+	}
+	if _, hasInline := objectField(optAfter, "data")["text"]; hasInline {
+		t.Fatalf("expected option.data.text to be removed when external children exist")
+	}
+	if got, wantMin := asNumber(textChild["y"]), stickyY+stickyH+12; got < wantMin {
+		t.Fatalf("expected opt-ext-text y >= %.1f below external sticky, got %.1f", wantMin, got)
+	}
+	if problems := updatedBoard.problems(); len(problems) > 0 {
+		t.Fatalf("expected zero layout problems with external child + text child, got %v", problems)
+	}
+}

@@ -261,6 +261,41 @@ export function isEmbeddedPrototypeNode(
   return embeddedPrototypeForOption(doc, parent.id)?.id === node.id
 }
 
+export interface EmbeddedPrototypeLayout {
+  embedded: boolean
+  parent: FlowNode | null
+  flush: boolean
+  flushBottom: boolean
+}
+
+/**
+ * Resolves whether a prototype node is fused into a parent option card, and whether its
+ * geometry sits flush against the option card's side and bottom borders.
+ */
+export function resolveEmbeddedPrototypeLayout(
+  node: FlowNode,
+  doc: FlowDocument | null | undefined,
+): EmbeddedPrototypeLayout {
+  if (!doc || !isEmbeddedPrototypeNode(node, doc)) {
+    return { embedded: false, parent: null, flush: false, flushBottom: false }
+  }
+  const parent = doc.nodes.find((n) => n.id === node.parent) ?? null
+  if (!parent) {
+    return { embedded: false, parent: null, flush: false, flushBottom: false }
+  }
+  const flush =
+    typeof parent.width === 'number' &&
+    typeof node.width === 'number' &&
+    Math.abs(node.x - parent.x) <= 2 &&
+    Math.abs(node.x + node.width - (parent.x + parent.width)) <= 2
+  const flushBottom =
+    flush &&
+    typeof parent.height === 'number' &&
+    typeof node.height === 'number' &&
+    Math.abs(node.y + node.height - (parent.y + parent.height)) <= 2
+  return { embedded: true, parent, flush, flushBottom }
+}
+
 export interface PrototypeHitTarget {
   prototypeNodeId: string
   viewportX: number

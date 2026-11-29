@@ -240,3 +240,34 @@ export function resolveOptionEmbeddedHeaderLayout(
   const compactInteract = !interacting && width < (hasTweaks ? 430 : 370) + recPenalty
   return { showSize, compactTweaks, compactInteract, compactModeTag }
 }
+
+/**
+ * Returns the option's inline body text when it should be rendered directly inside the option
+ * card. Deduplicates only against an explicit `<option.id>-text` child (or a child text node with
+ * identical text) so dragging sticky notes, shapes, or images into a pure-text option keeps the
+ * option's body visible.
+ */
+export function resolveOptionInlineText(
+  option: FlowNode<OptionNodeData>,
+  doc: FlowDocument | null | undefined,
+): string {
+  const raw = option.data?.text
+  if (typeof raw !== 'string') return ''
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  if (doc) {
+    const generatedTextId = `${option.id}-text`
+    for (const child of doc.nodes) {
+      if (child.parent !== option.id) continue
+      if (child.id === generatedTextId) return ''
+      if (
+        child.type === 'text' &&
+        typeof (child.data as { text?: unknown } | undefined)?.text === 'string' &&
+        (child.data as { text: string }).text.trim() === trimmed
+      ) {
+        return ''
+      }
+    }
+  }
+  return raw
+}

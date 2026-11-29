@@ -284,7 +284,13 @@ async function markedPictures(): Promise<Blob[]> {
   const parts = touchedOptionDocuments(board.value, heard)
   const pictures: Blob[] = []
   for (const part of parts) {
-    pictures.push(await renderFlowPNG(part, { extensions: base, padding: 16, pixelRatio: 1 }))
+    pictures.push(
+      await renderFlowPNG(part, {
+        extensions: whiteboardExtensions(),
+        padding: 16,
+        pixelRatio: 1,
+      }),
+    )
   }
   return pictures
 }

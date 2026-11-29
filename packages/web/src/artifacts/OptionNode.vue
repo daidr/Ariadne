@@ -8,6 +8,7 @@ import {
   optionGroupId,
   optionPickMode,
   resolveOptionEmbeddedHeaderLayout,
+  resolveOptionInlineText,
   resolveOptionNoteLayout,
   type DecisionGroupData,
 } from './decision-groups'
@@ -45,12 +46,7 @@ const minChildOffset = computed<number | null>(() => {
   return Number.isFinite(minOffset) ? minOffset : null
 })
 
-const hasChildren = computed(() => minChildOffset.value !== null)
-const inlineText = computed(() => {
-  if (hasChildren.value) return ''
-  const raw = props.data.text
-  return typeof raw === 'string' && raw.trim() ? raw : ''
-})
+const inlineText = computed(() => resolveOptionInlineText(props.node, doc.value))
 const hasInlineBody = computed(() => inlineText.value.length > 0)
 const inlineBodyStyle = computed(() =>
   hasInlineBody.value && typeof props.node.height === 'number' && props.node.height > 0

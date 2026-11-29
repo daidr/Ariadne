@@ -492,9 +492,22 @@ func (board *whiteboard) placeSingleOption(option boardOption, pick string, grou
 	}
 	inset := optionHeaderInset(effectiveNote, frameWidth)
 	hasMedia := option.prototype != nil || len(option.baselinePictures) > 0 || len(option.pictures) > 0
+	hasExternalChild := false
+	externalBottom := 0.0
+	for _, node := range board.Nodes {
+		if text(node, "parent") == option.id && !mine[text(node, "id")] {
+			box := bounds(node)
+			bottom := box.y + box.h
+			if !hasExternalChild || bottom > externalBottom {
+				externalBottom = bottom
+			}
+			hasExternalChild = true
+		}
+	}
 	var inner []args
 	cursor := y + inset
-	hasBelowProto := len(option.baselinePictures) > 0 || len(option.pictures) > 0 || option.text != ""
+	hasManagedBelowProto := len(option.baselinePictures) > 0 || len(option.pictures) > 0 || option.text != ""
+	hasBelowProto := hasManagedBelowProto || hasExternalChild
 	if option.prototype != nil {
 		protoWidth := frameWidth - 2
 		protoHeight := embeddedPrototypeHeight(option.prototype.viewportWidth, option.prototype.viewportHeight, protoWidth, !hasBelowProto)
@@ -510,7 +523,7 @@ func (board *whiteboard) placeSingleOption(option boardOption, pick string, grou
 			"height": protoHeight,
 			"data":   protoData,
 		})
-		if hasBelowProto {
+		if hasManagedBelowProto {
 			cursor += protoHeight + padding
 		} else {
 			cursor += protoHeight
@@ -571,11 +584,14 @@ func (board *whiteboard) placeSingleOption(option boardOption, pick string, grou
 			cursor += h + gap
 		}
 	}
-	inlineText := !hasMedia && option.text != ""
+	inlineText := !hasMedia && !hasExternalChild && option.text != ""
 	if option.text != "" {
 		if inlineText {
 			cursor += optionBodyTextHeight(option.text, frameWidth)
 		} else {
+			if hasExternalChild {
+				cursor = max(cursor, externalBottom+gap)
+			}
 			textWidth := frameWidth - 2*padding
 			height := boardTextNodeHeight(option.text, textWidth)
 			inner = append(inner, args{"id": option.id + "-text", "type": "text", "parent": option.id, "x": x + padding, "y": cursor,
@@ -583,7 +599,7 @@ func (board *whiteboard) placeSingleOption(option boardOption, pick string, grou
 			cursor += height + gap
 		}
 	}
-	trailingGap := len(option.baselinePictures) > 0 || len(option.pictures) > 0 || (hasMedia && option.text != "")
+	trailingGap := len(option.baselinePictures) > 0 || len(option.pictures) > 0 || (!inlineText && option.text != "")
 	if trailingGap {
 		cursor -= gap
 	}
@@ -592,11 +608,8 @@ func (board *whiteboard) placeSingleOption(option boardOption, pick string, grou
 		bottomPad = 1.0
 	}
 	minHeight := 120.0
-	for _, node := range board.Nodes {
-		if text(node, "parent") == option.id && !mine[text(node, "id")] {
-			box := bounds(node)
-			minHeight = max(minHeight, box.y+box.h-y+padding)
-		}
+	if hasExternalChild {
+		minHeight = max(minHeight, externalBottom-y+padding)
 	}
 	height := max(cursor-y+bottomPad, minHeight)
 	fields := objectField(existing, "data")

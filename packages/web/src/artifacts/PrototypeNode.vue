@@ -7,9 +7,9 @@ import { computed, inject, onBeforeUnmount, onMounted, ref, useTemplateRef, watc
 import { t } from '../i18n'
 import {
   PROTOTYPE_TWEAKS_BRIDGE_KEY,
-  isEmbeddedPrototypeNode,
   registerEmbeddedPrototypeController,
   registerPrototypeInspector,
+  resolveEmbeddedPrototypeLayout,
 } from './prototype-bridge'
 import {
   PROTOTYPE_DEFAULT_VIEWPORT_HEIGHT,
@@ -42,34 +42,12 @@ function tryUseFlowEditor() {
 }
 
 const flowEditor = tryUseFlowEditor()
-const parentOption = computed(() => {
-  const doc = flowEditor?.doc.value
-  if (!doc || !isEmbeddedPrototypeNode(props.node, doc)) return null
-  return doc.nodes.find((n) => n.id === props.node.parent) ?? null
-})
-const isEmbedded = computed(() => parentOption.value !== null)
-const isFlush = computed(() => {
-  const parent = parentOption.value
-  if (!parent || typeof parent.width !== 'number' || typeof props.node.width !== 'number') {
-    return false
-  }
-  return (
-    Math.abs(props.node.x - parent.x) <= 2 &&
-    Math.abs(props.node.x + props.node.width - (parent.x + parent.width)) <= 2
-  )
-})
-const isFlushBottom = computed(() => {
-  const parent = parentOption.value
-  if (
-    !isFlush.value ||
-    !parent ||
-    typeof parent.height !== 'number' ||
-    typeof props.node.height !== 'number'
-  ) {
-    return false
-  }
-  return Math.abs(props.node.y + props.node.height - (parent.y + parent.height)) <= 2
-})
+const embeddedLayout = computed(() =>
+  resolveEmbeddedPrototypeLayout(props.node, flowEditor?.doc.value),
+)
+const isEmbedded = computed(() => embeddedLayout.value.embedded)
+const isFlush = computed(() => embeddedLayout.value.flush)
+const isFlushBottom = computed(() => embeddedLayout.value.flushBottom)
 
 const rootEl = useTemplateRef<HTMLElement>('rootEl')
 const iframeEl = useTemplateRef<HTMLIFrameElement>('iframeEl')
