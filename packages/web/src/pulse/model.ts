@@ -213,8 +213,8 @@ export function computeFetchBounds(
   const span = Math.max(MIN_VIEW_SPAN_MS, viewEnd - viewStart)
   const pad = Math.round(span * 0.25)
   const earliest = nowMs - MAX_RETENTION_MS
-  const fromMs = Math.max(earliest, Math.floor(viewStart - pad))
-  const toMs = Math.max(fromMs, Math.min(nowMs, Math.ceil(viewEnd + pad)))
+  const fromMs = clamp(Math.floor(viewStart - pad), earliest, nowMs)
+  const toMs = clamp(Math.ceil(viewEnd + pad), fromMs, nowMs)
   return { fromMs, toMs }
 }
 
@@ -225,10 +225,13 @@ export function needsRefetch(
   fetchedTo: number,
   nowMs: number,
 ): boolean {
+  const earliest = nowMs - MAX_RETENTION_MS
+  const fetchableStart = Math.max(viewStart, earliest)
+  const fetchableEnd = Math.min(viewEnd, nowMs)
+  if (fetchableEnd <= fetchableStart) return false
   if (fetchedTo <= fetchedFrom) return true
-  if (viewStart < fetchedFrom) return true
-  const visibleEnd = Math.min(viewEnd, nowMs)
-  return visibleEnd > fetchedTo
+  if (fetchableStart < fetchedFrom) return true
+  return fetchableEnd > fetchedTo
 }
 
 export function resolveSpanVisualKind(
@@ -703,6 +706,8 @@ export function buildConcurrencyBars(
   return bars
 }
 
+const WEEK_MS = 7 * DAY_MS
+
 const RAIL_BIN_STEPS_MS = [
   15_000,
   30_000,
@@ -713,6 +718,16 @@ const RAIL_BIN_STEPS_MS = [
   15 * MINUTE_MS,
   30 * MINUTE_MS,
   HOUR_MS,
+  2 * HOUR_MS,
+  3 * HOUR_MS,
+  6 * HOUR_MS,
+  12 * HOUR_MS,
+  DAY_MS,
+  2 * DAY_MS,
+  3 * DAY_MS,
+  WEEK_MS,
+  14 * DAY_MS,
+  30 * DAY_MS,
 ]
 
 export function buildConcurrencyRailBins(
@@ -725,17 +740,32 @@ export function buildConcurrencyRailBins(
 ): PulseRailBin[] {
   const spanMs = Math.max(MINUTE_MS, rangeEnd - rangeStart)
   const rawStep = spanMs / Math.max(1, targetBins)
-  const stepMs = RAIL_BIN_STEPS_MS.find((candidate) => candidate >= rawStep) ?? HOUR_MS
+  const stepMs =
+    RAIL_BIN_STEPS_MS.find((candidate) => candidate >= rawStep) ??
+    Math.ceil(rawStep / WEEK_MS) * WEEK_MS
   const intervals = buildStepIntervals(concurrency, spans, nowMs)
   if (!intervals.length) return []
+
+  let activeStart = Infinity
+  let activeEnd = -Infinity
+  for (const iv of intervals) {
+    if (iv.active <= 0) continue
+    if (iv.start < activeStart) activeStart = iv.start
+    if (iv.end > activeEnd) activeEnd = iv.end
+  }
+  if (!Number.isFinite(activeStart) || activeEnd <= activeStart) return []
+
+  const effectiveStart = Math.max(rangeStart, activeStart)
+  const effectiveEnd = Math.min(rangeEnd, activeEnd, nowMs)
+  if (effectiveEnd <= effectiveStart) return []
 
   const displaySlots = Math.max(
     1,
     concurrency.slots > 0 ? concurrency.slots : Math.max(concurrency.peak, 1),
   )
   const reportSlots = concurrency.slots > 0 ? concurrency.slots : displaySlots
-  const firstStart = Math.floor(rangeStart / stepMs) * stepMs
-  const limitEnd = Math.min(Math.ceil(rangeEnd / stepMs) * stepMs, nowMs)
+  const firstStart = Math.floor(effectiveStart / stepMs) * stepMs
+  const limitEnd = Math.min(Math.ceil(effectiveEnd / stepMs) * stepMs, nowMs)
   if (limitEnd <= firstStart) return []
 
   const bins: PulseRailBin[] = []

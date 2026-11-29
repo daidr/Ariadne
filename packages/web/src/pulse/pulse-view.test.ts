@@ -1472,4 +1472,138 @@ describe('PulseView', () => {
     await nextTick()
     expect(readTodayLeft()).toBeGreaterThan(beforeHover)
   })
+
+  test('supports keyboard span selection via Enter/Space and closes docked inspector on a single Escape', async () => {
+    vi.spyOn(api, 'getPulse').mockResolvedValue(makeSnapshot())
+    const wrapper = mountPulse('wide')
+    await flushPromises()
+    await nextTick()
+
+    const schedulerEl = wrapper.get('.dou-gantt')
+
+    // Arrow key focuses first bar; Enter selects it and opens the docked inspector.
+    await schedulerEl.trigger('keydown', { key: 'ArrowRight' })
+    await schedulerEl.trigger('keydown', { key: 'Enter' })
+    await nextTick()
+    expect(wrapper.find('[data-pulse-inspector]').exists()).toBe(true)
+
+    // A single Escape closes the docked inspector even when DouScheduler handles Escape first.
+    await schedulerEl.trigger('keydown', { key: 'Escape' })
+    await nextTick()
+    expect(wrapper.find('[data-pulse-inspector]').exists()).toBe(false)
+
+    // Space also selects the focused bar and opens the docked inspector; single Escape closes it.
+    await schedulerEl.trigger('keydown', { key: ' ' })
+    await nextTick()
+    expect(wrapper.find('[data-pulse-inspector]').exists()).toBe(true)
+    await schedulerEl.trigger('keydown', { key: 'Escape' })
+    await nextTick()
+    expect(wrapper.find('[data-pulse-inspector]').exists()).toBe(false)
+
+    // Clicking a span bar and pressing Escape once also closes the docked inspector.
+    await wrapper.get('.dou-gantt__bar[data-task="2"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-pulse-inspector]').exists()).toBe(true)
+    await schedulerEl.trigger('keydown', { key: 'Escape' })
+    await nextTick()
+    expect(wrapper.find('[data-pulse-inspector]').exists()).toBe(false)
+  })
+
+  test('positions filtered empty state below existing coordinator and completed rows without overlap', async () => {
+    const base = makeSnapshot()
+    const snap = makeSnapshot({
+      lanes: base.lanes.filter((l) => l.role === 'coordinator' || l.completed),
+      spans: base.spans.filter(
+        (s) => s.conversationId === 'crd_1' || s.conversationId === 'thr_done',
+      ),
+      markers: [],
+      handoffs: [],
+    })
+    vi.spyOn(api, 'getPulse').mockResolvedValue(snap)
+
+    const wrapper = mountPulse('wide')
+    await flushPromises()
+    await nextTick()
+
+    await selectFilter(wrapper, 'needs')
+    await nextTick()
+
+    expect(wrapper.find('[data-pulse-inline-empty]').exists()).toBe(true)
+    const readEmptyTop = () => {
+      const style = wrapper.get('.pulse-empty-layer').attributes('style') ?? ''
+      return Number.parseFloat(style.match(/top:\s*([\d.]+)px/)?.[1] ?? '0')
+    }
+    // Header (56) + rail (30) + coordinator (38) + completed header (38) = 162px.
+    const collapsedTop = readEmptyTop()
+    expect(collapsedTop).toBeGreaterThanOrEqual(162)
+
+    // Expanding the completed group shifts the empty layer down below the expanded completed lane.
+    await wrapper.get('[data-pulse-completed-toggle]').trigger('click')
+    await nextTick()
+    expect(readEmptyTop()).toBeGreaterThan(collapsedTop)
+  })
+
+  test('does not loop getPulse when zoomed past 30-day retention in follow mode or panned out of range', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    const DAY = 24 * 60 * 60_000
+
+    const getPulse = vi.spyOn(api, 'getPulse').mockImplementation(async (req) => {
+      const base = makeSnapshot()
+      return {
+        ...base,
+        fromMs: req?.fromMs ?? base.fromMs,
+        toMs: req?.toMs ?? base.toMs,
+        serverNowMs: Date.now(),
+      }
+    })
+
+    const wrapper = mountPulse('wide')
+    await flushPromises()
+    await nextTick()
+    expect(getPulse).toHaveBeenCalledTimes(1)
+
+    // Simulate zooming out past 30d retention while still in follow mode.
+    const canvas = wrapper.findComponent({ name: 'PulseCanvas' })
+    canvas.vm.$emit('viewportChange', {
+      start: NOW - 60 * DAY,
+      end: NOW + 2 * DAY,
+      width: 1000,
+    })
+    vi.advanceTimersByTime(300)
+    await flushPromises()
+    expect(getPulse).toHaveBeenCalledTimes(2)
+    expect(getPulse.mock.calls[1]?.[0]?.fromMs).toBe(Date.now() - 30 * DAY)
+
+    // Subsequent live ticks while zoomed out past 30d must NOT refetch repeatedly.
+    for (let i = 1; i <= 5; i++) {
+      vi.advanceTimersByTime(1_000)
+      canvas.vm.$emit('viewportChange', {
+        start: NOW + i * 1_000 - 60 * DAY,
+        end: NOW + i * 1_000 + 2 * DAY,
+        width: 1000,
+      })
+      vi.advanceTimersByTime(300)
+      await flushPromises()
+    }
+    expect(getPulse).toHaveBeenCalledTimes(2)
+
+    // Panning completely into the future or before 30d retention does not refetch either.
+    canvas.vm.$emit('update:following', false)
+    canvas.vm.$emit('viewportChange', {
+      start: NOW + 10 * DAY,
+      end: NOW + 11 * DAY,
+      width: 1000,
+    })
+    vi.advanceTimersByTime(300)
+    await flushPromises()
+    canvas.vm.$emit('viewportChange', {
+      start: NOW - 50 * DAY,
+      end: NOW - 49 * DAY,
+      width: 1000,
+    })
+    vi.advanceTimersByTime(300)
+    await flushPromises()
+    expect(getPulse).toHaveBeenCalledTimes(2)
+  })
 })

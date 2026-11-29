@@ -42,6 +42,7 @@ import {
   isNeedsLane,
   isPulseRelevantEvent,
   MAX_LABEL_COL_WIDTH,
+  MAX_RETENTION_MS,
   MIN_LABEL_COL_WIDTH,
   needsRefetch,
   resolveLaneAttentions,
@@ -475,7 +476,14 @@ function snapToNow() {
 function handleViewportChange(vp: GanttViewport) {
   if (vp.width <= 0 || vp.end <= vp.start) return
   viewport.value = { viewStart: vp.start, viewEnd: vp.end }
-  if (!following.value || vp.start < fetchedFrom) {
+  const earliest = nowMs.value - MAX_RETENTION_MS
+  const fetchableStart = Math.max(vp.start, earliest)
+  const fetchableEnd = Math.min(vp.end, nowMs.value)
+  if (fetchableEnd <= fetchableStart) {
+    clearTimeout(panTimer)
+    return
+  }
+  if (!following.value || fetchableStart < fetchedFrom) {
     schedulePanRefetchIfNeeded()
   } else {
     clearTimeout(panTimer)
@@ -724,6 +732,7 @@ onUnmounted(() => {
             :threads="threadsById"
             :live-commands="state.live"
             @select="handleSelect"
+            @clear-selection="clearSelection"
             @open-lane="handleOpenLane"
             @viewport-change="handleViewportChange"
             @reset-window="snapToNow"

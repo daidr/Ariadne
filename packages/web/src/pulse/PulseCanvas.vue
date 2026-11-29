@@ -66,6 +66,7 @@ import {
   type PulseSpanVisualKind,
 } from './model'
 
+const TIME_HEADER_HEIGHT_PX = 56
 const LANE_HEIGHT_PX = 38
 const RAIL_HEIGHT_PX = 30
 const COMPLETED_GROUP_STABLE_KEY = '__completed__'
@@ -152,6 +153,7 @@ const following = defineModel<boolean>('following', { default: true })
 
 const emit = defineEmits<{
   select: [laneId: string, spanId: number | null]
+  clearSelection: []
   openLane: [lane: PulseLane]
   viewportChange: [viewport: GanttViewport]
   resetWindow: []
@@ -159,6 +161,10 @@ const emit = defineEmits<{
 }>()
 
 const schedulerRef = useTemplateRef<SchedulerExpose>('schedulerRef')
+const schedulerTotalHeight = ref(0)
+const emptyLayerTopPx = computed(
+  () => TIME_HEADER_HEIGHT_PX + RAIL_HEIGHT_PX + schedulerTotalHeight.value,
+)
 
 function syncDocumentDragLock(active: boolean) {
   if (typeof document === 'undefined') return
@@ -168,11 +174,12 @@ function syncDocumentDragLock(active: boolean) {
 
 /**
  * Renderless bridge inside DouScheduler's slot that mirrors native panning and
- * column-resizing state onto `html[data-ariadne-dragging]` so sweeping over
- * selectable panels (such as the docked inspector) never starts text selection.
+ * column-resizing state onto `html[data-ariadne-dragging]` (so sweeping over
+ * selectable panels never starts text selection) and tracks rendered row height
+ * so the inline empty state sits below existing rows.
  */
-const SchedulerDragLockBridge = defineComponent({
-  name: 'PulseSchedulerDragLockBridge',
+const SchedulerBridge = defineComponent({
+  name: 'PulseSchedulerBridge',
   setup() {
     const scheduler = useScheduler()
     watch(
@@ -180,7 +187,17 @@ const SchedulerDragLockBridge = defineComponent({
       (active) => syncDocumentDragLock(active),
       { immediate: true },
     )
-    onBeforeUnmount(() => syncDocumentDragLock(false))
+    watch(
+      () => scheduler.totalHeight.value,
+      (height) => {
+        schedulerTotalHeight.value = height
+      },
+      { immediate: true },
+    )
+    onBeforeUnmount(() => {
+      syncDocumentDragLock(false)
+      schedulerTotalHeight.value = 0
+    })
     return () => null
   },
 })
@@ -658,8 +675,16 @@ function onTaskClick(task: GanttTask) {
 }
 
 function onSelectionUpdate(ids: string[]) {
-  if (ids.length === 0 && props.selectedLaneId !== null && props.selectedSpanId !== null) {
-    emit('select', props.selectedLaneId, null)
+  const targetId = ids[ids.length - 1]
+  if (targetId) {
+    const meta = taskMetaById.value.get(targetId)
+    if (meta) {
+      emit('select', meta.lane.conversationId, meta.span.id)
+    }
+    return
+  }
+  if (props.selectedLaneId !== null || props.selectedSpanId !== null) {
+    emit('clearSelection')
   }
 }
 
@@ -754,7 +779,7 @@ onBeforeUnmount(() => {
       @resource-click="onResourceClick"
       @marker-click="onMarkerClick"
     >
-      <SchedulerDragLockBridge />
+      <SchedulerBridge />
 
       <template #rail-header>
         <div class="pulse-rail-header" data-pulse-ribbon>
@@ -1004,11 +1029,7 @@ onBeforeUnmount(() => {
       </template>
     </DouScheduler>
 
-    <div
-      v-if="$slots.empty"
-      class="pulse-empty-layer"
-      :class="{ 'has-coordinator': Boolean(partitioned.coordinator) }"
-    >
+    <div v-if="$slots.empty" class="pulse-empty-layer" :style="{ top: `${emptyLayerTopPx}px` }">
       <slot name="empty" />
     </div>
   </div>
@@ -1022,6 +1043,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   background: var(--dou-color-bg-surface);
   user-select: none;
   -webkit-user-select: none;
@@ -1457,17 +1479,15 @@ onBeforeUnmount(() => {
 /* Inline empty overlay inside body region */
 .pulse-empty-layer {
   position: absolute;
-  inset: 86px 0 0 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 6;
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding-top: 24px;
+  padding-top: 16px;
   pointer-events: none;
-}
-
-.pulse-empty-layer.has-coordinator {
-  padding-top: 56px;
 }
 
 .pulse-empty-layer > :deep(*) {
