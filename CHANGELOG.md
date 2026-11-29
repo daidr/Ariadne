@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.1.0-alpha.28 (2026-11-29)
+
+- feat(providers): support request template variables and per-header secret toggle (#291)
+- refactor(codex): 移除 Codex 模型提供方的自定义环境变量配置 (#289)
+- Merge pull request #282 from daidr/release/alpha
+
 ## 0.1.0-alpha.27 (2026-11-29)
 
 - refactor(pulse): 将协作时间线画布迁移至 @dou-ui/gantt (#287)
