@@ -555,6 +555,17 @@ function setKind(provider: (typeof providers.value)[number], kind: string) {
   provider.kind = kind
   provider.secretsSet = []
   provider.env = []
+  provider.headers = after?.program
+    ? []
+    : provider.headers
+        .filter((pair) => !pair.storedSecret || pair.value !== '')
+        .map((pair) => ({
+          name: pair.name,
+          value: pair.value,
+          stored: false,
+          storedSecret: false,
+          secret: pair.secret,
+        }))
   provider.advanced = after?.program
     ? false
     : !!(provider.extraBody.trim() || provider.headers.length || provider.timeoutSeconds)
@@ -706,7 +717,9 @@ function listed(provider: DraftProvider): Promise<ListedModel[]> {
   const draftHeaders =
     kindOf(provider.kind) && !kindOf(provider.kind)!.program
       ? provider.headers
-          .filter((pair) => pair.name.trim() && (pair.storedSecret || pair.value !== ''))
+          .filter(
+            (pair) => pair.name.trim() && ((pair.storedSecret && pair.secret) || pair.value !== ''),
+          )
           .map((pair) => ({ name: pair.name.trim(), value: pair.value, secret: pair.secret }))
       : undefined
   const key = JSON.stringify([
@@ -918,7 +931,10 @@ async function saveModels(): Promise<boolean> {
         kind: provider.kind,
         name: provider.name,
         settings: provider.settings,
-        headers: headersInput(provider.headers),
+        headers:
+          !kindOf(provider.kind) || !kindOf(provider.kind)?.program
+            ? headersInput(provider.headers)
+            : [],
         env: !kindOf(provider.kind) || supportsEnv(provider.kind) ? pairsInput(provider.env) : [],
         extraBody: bodies[at]!,
         timeoutSeconds: provider.timeoutSeconds || null,

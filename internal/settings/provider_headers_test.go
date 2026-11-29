@@ -5,8 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/daidr/Ariadne/internal/secrets"
+	"github.com/daidr/Ariadne/sdk"
 )
 
 func TestProviderHeadersPlainAndSecretVisibility(t *testing.T) {
@@ -137,6 +141,167 @@ func TestProviderHeadersPlainAndSecretVisibility(t *testing.T) {
 	}
 	if !reflect.DeepEqual(draft.Headers, wantDraftHeaders) {
 		t.Fatalf("draft.Headers = %#v, want %#v", draft.Headers, wantDraftHeaders)
+	}
+
+	// 6. DraftProvider must reject downgrading a stored secret header to plaintext with empty value.
+	if _, err := store.DraftProvider(Object{
+		"id":       "p",
+		"kind":     "anthropic",
+		"settings": Object{"apiKey": ""},
+		"headers": []any{
+			Object{"name": "X-Api-Token", "value": "", "secret": false},
+		},
+	}, kinds); err == nil {
+		t.Fatal("expected DraftProvider error when downgrading stored secret header with empty value")
+	}
+}
+
+func TestProviderHeadersPlainEmptyRejectedAndRedactionAndKindSwitch(t *testing.T) {
+	store := newStore(t)
+	openaiKind := sdk.ModelProviderInfo{
+		Kind:  "openai-compatible",
+		Title: sdk.LocalizedText{"zh-CN": "OpenAI 兼容接口"},
+		Settings: sdk.SettingsSchema{
+			Type: "object",
+			Properties: map[string]sdk.SettingField{
+				"baseUrl": {Type: "string", Default: "https://api.openai.com/v1"},
+				"apiKey":  {Type: "string", Secret: true},
+			},
+			Required: []string{"baseUrl", "apiKey"},
+		},
+	}
+	programKind := sdk.ModelProviderInfo{
+		Kind:    "claude-code",
+		Title:   sdk.LocalizedText{"zh-CN": "Claude Code"},
+		Program: true,
+		Settings: sdk.SettingsSchema{
+			Type:       "object",
+			Properties: map[string]sdk.SettingField{},
+		},
+	}
+	kinds := append(testModelKinds(), openaiKind, programKind)
+
+	// Save mixed plain (both non-sensitive and SensitiveKey) + secret headers.
+	if _, err := store.UpdateModels(Object{
+		"providers": []any{
+			Object{
+				"id":       "p",
+				"kind":     "anthropic",
+				"settings": Object{"baseUrl": "https://api.example.test", "apiKey": "api-secret"},
+				"headers": []any{
+					Object{"name": "X-Client", "value": "ariadne", "secret": false},
+					Object{"name": "X-Session-Id", "value": "{{session_id}}", "secret": false},
+					Object{"name": "X-Api-Key", "value": "plain-sensitive-key", "secret": false},
+					Object{"name": "X-Gateway-Key", "value": "secret-gateway-val", "secret": true},
+				},
+			},
+		},
+		"models": []any{Object{"id": "m", "provider": "p", "model": "claude-test"}},
+		"roles":  Object{"thread": Object{"model": "m"}},
+	}, kinds); err != nil {
+		t.Fatalf("initial UpdateModels: %v", err)
+	}
+
+	// 1. ConfiguredValues skips plain non-sensitive headers while keeping secret headers and SensitiveKey headers.
+	configured := secrets.ConfiguredValues(store.Current())
+	if slices.Contains(configured, "ariadne") || slices.Contains(configured, "{{session_id}}") {
+		t.Fatalf("plain non-sensitive header values should not enter ConfiguredValues: %#v", configured)
+	}
+	if !slices.Contains(configured, "secret-gateway-val") || !slices.Contains(configured, "plain-sensitive-key") {
+		t.Fatalf("expected secret and SensitiveKey header values in ConfiguredValues: %#v", configured)
+	}
+
+	// 2. Clearing a saved plain header value with secret: false must fail instead of silently restoring the old value.
+	if _, err := store.UpdateModels(Object{
+		"providers": []any{
+			Object{
+				"id":       "p",
+				"kind":     "anthropic",
+				"settings": Object{"baseUrl": "https://api.example.test", "apiKey": ""},
+				"headers": []any{
+					Object{"name": "X-Client", "value": "", "secret": false},
+				},
+			},
+		},
+		"models": []any{Object{"id": "m", "provider": "p", "model": "claude-test"}},
+		"roles":  Object{"thread": Object{"model": "m"}},
+	}, kinds); err == nil {
+		t.Fatal("expected error when clearing a saved plain header value with secret: false")
+	}
+	if _, err := store.DraftProvider(Object{
+		"id":       "p",
+		"kind":     "anthropic",
+		"settings": Object{"apiKey": ""},
+		"headers": []any{
+			Object{"name": "X-Client", "value": "", "secret": false},
+		},
+	}, kinds); err == nil {
+		t.Fatal("expected DraftProvider error when passing empty plain header value")
+	}
+
+	// 3. Switching provider kind isolates stored secret headers in both UpdateModels and DraftProvider.
+	if _, err := store.UpdateModels(Object{
+		"providers": []any{
+			Object{
+				"id":       "p",
+				"kind":     "openai-compatible",
+				"settings": Object{"baseUrl": "https://api.openai.test/v1", "apiKey": "new-openai-key"},
+				"headers": []any{
+					Object{"name": "X-Gateway-Key", "value": "", "secret": true},
+				},
+			},
+		},
+		"models": []any{Object{"id": "m", "provider": "p", "model": "gpt-5"}},
+		"roles":  Object{"thread": Object{"model": "m"}},
+	}, kinds); err == nil {
+		t.Fatal("expected UpdateModels to reject inheriting old kind's stored secret header on kind switch")
+	}
+	if _, err := store.DraftProvider(Object{
+		"id":       "p",
+		"kind":     "openai-compatible",
+		"settings": Object{"baseUrl": "https://api.openai.test/v1", "apiKey": "new-openai-key"},
+		"headers": []any{
+			Object{"name": "X-Gateway-Key", "value": "", "secret": true},
+		},
+	}, kinds); err == nil {
+		t.Fatal("expected DraftProvider to reject inheriting old kind's stored secret header on kind switch")
+	}
+	draftSwitched, err := store.DraftProvider(Object{
+		"id":       "p",
+		"kind":     "openai-compatible",
+		"settings": Object{"baseUrl": "https://api.openai.test/v1", "apiKey": "new-openai-key"},
+		"headers": []any{
+			Object{"name": "X-Session-Id", "value": "{{session_id}}", "secret": false},
+		},
+	}, kinds)
+	if err != nil {
+		t.Fatalf("DraftProvider after kind switch with plain header: %v", err)
+	}
+	if !reflect.DeepEqual(draftSwitched.Headers, Object{"X-Session-Id": "{{session_id}}"}) {
+		t.Fatalf("draftSwitched.Headers = %#v, want only X-Session-Id", draftSwitched.Headers)
+	}
+
+	// 4. Switching to a program kind drops HTTP headers cleanly.
+	if _, err := store.UpdateModels(Object{
+		"providers": []any{
+			Object{
+				"id":       "p",
+				"kind":     "claude-code",
+				"settings": Object{},
+				"headers": []any{
+					Object{"name": "X-Session-Id", "value": "{{session_id}}", "secret": false},
+				},
+			},
+		},
+		"models": []any{Object{"id": "m", "provider": "p", "model": "default"}},
+		"roles":  Object{"thread": Object{"model": "m"}},
+	}, kinds); err != nil {
+		t.Fatalf("switch to program kind: %v", err)
+	}
+	public := store.PublicModels(kinds)
+	pView := object(list(public["providers"])[0])
+	if items := list(pView["headerItems"]); len(items) != 0 {
+		t.Fatalf("expected program provider to drop headers, got %#v", items)
 	}
 }
 

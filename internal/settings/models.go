@@ -22,7 +22,7 @@ func stringSet(raw any) map[string]bool {
 	return set
 }
 
-func providerHeaders(raw any, before Object, beforePlain map[string]bool, at string) (Object, []any, error) {
+func providerHeaders(raw any, before Object, at string) (Object, []any, error) {
 	if raw == nil {
 		return Object{}, nil, nil
 	}
@@ -43,11 +43,11 @@ func providerHeaders(raw any, before Object, beforePlain map[string]bool, at str
 			isSecret = flag
 		}
 		value := text(pair["value"])
-		if value == "" {
-			// Never downgrade a previously secret header to plaintext without a new value.
-			if isSecret || beforePlain[field] {
-				value = text(before[field])
-			}
+		if value == "" && isSecret {
+			// Only secret headers may omit their value to retain the stored value;
+			// plain headers always send their visible value and cannot silently keep old values
+			// or downgrade a stored secret without a new value.
+			value = text(before[field])
 		}
 		if value == "" {
 			return nil, nil, bad(at + "." + field)
@@ -213,10 +213,18 @@ func (store *Store) UpdateModels(input any, kinds []sdk.ModelProviderInfo, valid
 					}
 				}
 			}
-			beforeRequest := object(before["request"])
-			headers, plainHeaders, err := providerHeaders(given["headers"], object(beforeRequest["headers"]), stringSet(beforeRequest["plainHeaders"]), at+".headers")
-			if err != nil {
-				return err
+			var headers Object
+			var plainHeaders []any
+			if !ok || !info.Program {
+				var beforeHeaders Object
+				if before != nil && before["kind"] == kind {
+					beforeHeaders = object(object(before["request"])["headers"])
+				}
+				var err error
+				headers, plainHeaders, err = providerHeaders(given["headers"], beforeHeaders, at+".headers")
+				if err != nil {
+					return err
+				}
 			}
 			extra, ok := fallback(given["extraBody"], Object{}).(map[string]any)
 			if !ok {
@@ -508,7 +516,7 @@ func (store *Store) DraftProvider(input any, kinds []sdk.ModelProviderInfo, vali
 				beforeHeaders = object(object(before["request"])["headers"])
 			}
 			var err error
-			headers, err = secretPairs(rawHeaders, headerName.MatchString, beforeHeaders, "provider.headers")
+			headers, _, err = providerHeaders(rawHeaders, beforeHeaders, "provider.headers")
 			if err != nil {
 				return DraftProvider{}, err
 			}

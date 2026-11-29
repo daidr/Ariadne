@@ -13,6 +13,8 @@ export interface DraftHeader {
   stored: boolean
   /** Loaded from the server as a stored secret (value withheld). */
   storedSecret: boolean
+  /** Original header name loaded from the server when `storedSecret` is true. */
+  storedName?: string
   /** Whether the value is treated as a secret (masked input, withheld on reload). */
   secret: boolean
 }
@@ -36,6 +38,11 @@ function setValueRef(index: number, el: unknown) {
 }
 
 function onNameChange(pair: DraftHeader, name: string) {
+  if (pair.storedSecret && name.trim() !== pair.storedName) {
+    pair.storedSecret = false
+    pair.stored = false
+    delete pair.storedName
+  }
   if (!pair.stored && !manualSecrets.has(toRaw(pair))) {
     pair.secret = isSensitiveHeaderName(name)
   }
@@ -136,6 +143,7 @@ export const storedHeaders = (
       value: item.secret ? '' : item.value,
       stored: true,
       storedSecret: item.secret,
+      ...(item.secret ? { storedName: item.name } : {}),
       secret: item.secret,
     }))
   }
@@ -144,6 +152,7 @@ export const storedHeaders = (
     value: '',
     stored: true,
     storedSecret: true,
+    storedName: name,
     secret: true,
   }))
 }

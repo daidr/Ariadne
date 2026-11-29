@@ -1171,4 +1171,143 @@ describe('ModelSettings', () => {
     })
     toast.closeAll()
   })
+
+  test('omits unlocked empty secret headers from listModels, resets storedSecret on rename, and drops withheld secret headers on kind switch', async () => {
+    const initial: ModelSettings = {
+      kinds: [openaiKind, anthropicKind],
+      providers: [
+        {
+          id: 'p-http',
+          kind: 'openai-compatible',
+          name: 'OpenAI 兼容接口',
+          settings: { baseUrl: 'https://api.example.test/v1' },
+          secretsSet: ['apiKey'],
+          headers: ['X-Gateway-Key', 'X-Session-Id'],
+          headerItems: [
+            { name: 'X-Gateway-Key', value: '', secret: true },
+            { name: 'X-Session-Id', value: '{{session_id}}', secret: false },
+          ],
+          env: [],
+          extraBody: {},
+          timeoutSeconds: null,
+        },
+      ],
+      models: [{ id: 'm-1', provider: 'p-http', model: 'gpt-5' }],
+      roles: {
+        thread: { model: 'm-1', effort: null },
+        coordinator: { model: null, effort: null },
+        triage: { model: null, effort: null },
+        research: { model: null, effort: null },
+      },
+      showCost: false,
+    }
+    vi.spyOn(api, 'getModelSettings').mockResolvedValue(initial)
+    vi.spyOn(api, 'getConcurrency').mockResolvedValue({ slots: 3, reserved: 1 })
+    vi.spyOn(api, 'saveConcurrency').mockResolvedValue({ slots: 3, reserved: 1 })
+    const listModelsSpy = vi.spyOn(api, 'listModels').mockResolvedValue({ models: [] })
+
+    const wrapper = mount(ModelSettingsDialog, {
+      props: { open: true, tab: 'models' },
+      attachTo: document.body,
+      global: {
+        stubs: {
+          PluginSettings: true,
+          SearchSettings: true,
+          WorkSettings: true,
+          InputSettings: true,
+          McpSettings: true,
+          DataTab: true,
+          UpdatesSettings: true,
+          teleport: true,
+        },
+      },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    const nameInputs = () => wrapper.findAll<HTMLInputElement>('.pairs-name input')
+    const valueInputs = () => wrapper.findAll<HTMLInputElement>('.pairs-value input')
+    const lockButtons = () => wrapper.findAll('button.pairs-secret')
+    const fetchSuggestions = () =>
+      (
+        wrapper.findComponent({ name: 'DouAutocomplete' }).props('fetch') as (
+          query: string,
+        ) => Promise<unknown>
+      )('')
+
+    // 1. Unlocking a stored secret header without entering a new value omits it from listModels.
+    await lockButtons()[0]!.trigger('click')
+    await flushPromises()
+    expect(nameInputs()[0]!.element.readOnly).toBe(false)
+    expect(valueInputs()[0]!.element.placeholder).toBe('值')
+
+    await fetchSuggestions()
+    expect(listModelsSpy).toHaveBeenLastCalledWith({
+      id: 'p-http',
+      kind: 'openai-compatible',
+      settings: { baseUrl: 'https://api.example.test/v1' },
+      headers: [{ name: 'X-Session-Id', value: '{{session_id}}', secret: false }],
+    })
+
+    // 2. Renaming the unlocked stored secret header clears storedSecret even if re-locked.
+    await nameInputs()[0]!.setValue('X-Other')
+    await flushPromises()
+    await lockButtons()[0]!.trigger('click')
+    await flushPromises()
+    expect(nameInputs()[0]!.element.readOnly).toBe(false)
+    expect(valueInputs()[0]!.element.placeholder).toBe('值')
+
+    // Re-locked renamed header with empty value is still omitted from listModels.
+    await valueInputs()[1]!.setValue('{{turn_id}}')
+    await flushPromises()
+    listModelsSpy.mockClear()
+    await fetchSuggestions()
+    expect(listModelsSpy).toHaveBeenCalledWith({
+      id: 'p-http',
+      kind: 'openai-compatible',
+      settings: { baseUrl: 'https://api.example.test/v1' },
+      headers: [{ name: 'X-Session-Id', value: '{{turn_id}}', secret: false }],
+    })
+
+    // 3. Reloading with a locked stored secret header and switching kind drops withheld secret headers while keeping plain ones.
+    const wrapper2 = mount(ModelSettingsDialog, {
+      props: { open: true, tab: 'models' },
+      attachTo: document.body,
+      global: {
+        stubs: {
+          PluginSettings: true,
+          SearchSettings: true,
+          WorkSettings: true,
+          InputSettings: true,
+          McpSettings: true,
+          DataTab: true,
+          UpdatesSettings: true,
+          teleport: true,
+        },
+      },
+    })
+    wrappers.push(wrapper2)
+    await flushPromises()
+
+    const kindSelect = wrapper2.findComponent({ name: 'DouSelect' })
+    kindSelect.vm.$emit('update:modelValue', 'anthropic')
+    await flushPromises()
+
+    const namesAfterSwitch = wrapper2
+      .findAll<HTMLInputElement>('.pairs-name input')
+      .map((input) => input.element.value)
+    expect(namesAfterSwitch).toEqual(['X-Session-Id'])
+
+    listModelsSpy.mockClear()
+    const fetch2 = wrapper2.findComponent({ name: 'DouAutocomplete' }).props('fetch') as (
+      query: string,
+    ) => Promise<unknown>
+    await fetch2('')
+    expect(listModelsSpy).toHaveBeenLastCalledWith({
+      id: 'p-http',
+      kind: 'anthropic',
+      settings: { baseUrl: 'https://api.example.test/v1' },
+      headers: [{ name: 'X-Session-Id', value: '{{session_id}}', secret: false }],
+    })
+  })
 })
