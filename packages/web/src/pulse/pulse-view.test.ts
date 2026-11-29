@@ -22,6 +22,90 @@ const MINUTE = 60_000
 const NOW = 1_795_700_000_000
 
 const wrappers: VueWrapper[] = []
+const originalResizeObserver = globalThis.ResizeObserver
+
+function stubBox(el: HTMLElement, width: number, height: number, left = 0) {
+  Object.defineProperty(el, 'clientWidth', { configurable: true, get: () => width })
+  Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => height })
+  Object.defineProperty(el, 'offsetWidth', { configurable: true, get: () => width })
+  Object.defineProperty(el, 'offsetHeight', { configurable: true, get: () => height })
+  el.getBoundingClientRect = () =>
+    ({
+      left,
+      top: 0,
+      right: left + width,
+      bottom: height,
+      width,
+      height,
+      x: left,
+      y: 0,
+      toJSON: () => ({}),
+    }) as DOMRect
+}
+
+function installSchedulerResizeObserver() {
+  class MockResizeObserver implements ResizeObserver {
+    private callback: ResizeObserverCallback
+
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback
+    }
+
+    observe(target: Element) {
+      const el = target as HTMLElement
+      let width = 0
+      let height = 0
+      if (el.classList.contains('dou-gantt')) {
+        width = 1048
+        height = 520
+        stubBox(el, width, height, 0)
+      } else if (el.classList.contains('dou-gantt__chart')) {
+        width = 800
+        height = 520
+        stubBox(el, width, height, 248)
+        Object.defineProperty(el, 'scrollWidth', {
+          configurable: true,
+          get: () => {
+            const canvas = el.querySelector<HTMLElement>('.dou-gantt__canvas')
+            return Number.parseFloat(canvas?.style.width ?? '') || width
+          },
+        })
+        Object.defineProperty(el, 'scrollHeight', {
+          configurable: true,
+          get: () => {
+            const body = el.querySelector<HTMLElement>('.dou-gantt__body')
+            return (Number.parseFloat(body?.style.height ?? '') || 0) + 86
+          },
+        })
+      }
+      if (width > 0 || height > 0) {
+        const entry = {
+          target: el,
+          contentRect: {
+            x: 0,
+            y: 0,
+            top: 0,
+            left: 0,
+            right: width,
+            bottom: height,
+            width,
+            height,
+            toJSON: () => ({}),
+          } as DOMRectReadOnly,
+          borderBoxSize: [{ inlineSize: width, blockSize: height }],
+          contentBoxSize: [{ inlineSize: width, blockSize: height }],
+          devicePixelContentBoxSize: [{ inlineSize: width, blockSize: height }],
+        } as unknown as ResizeObserverEntry
+        this.callback([entry], this)
+      }
+    }
+
+    unobserve() {}
+    disconnect() {}
+  }
+
+  globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver
+}
 
 function makeSnapshot(overrides: Partial<PulseSnapshot> = {}): PulseSnapshot {
   return {
@@ -258,6 +342,7 @@ async function selectFilter(wrapper: VueWrapper, value: 'all' | 'needs' | 'activ
 
 describe('PulseView', () => {
   beforeEach(() => {
+    installSchedulerResizeObserver()
     localStorage.clear()
     const project = {
       id: 'prj_1',
@@ -330,6 +415,7 @@ describe('PulseView', () => {
     while (wrappers.length) wrappers.pop()?.unmount()
     document.body.innerHTML = ''
     localStorage.clear()
+    globalThis.ResizeObserver = originalResizeObserver
     vi.restoreAllMocks()
     vi.useRealTimers()
   })
@@ -348,9 +434,9 @@ describe('PulseView', () => {
     expect(wrapper.find('[data-pulse-legend]').exists()).toBe(false)
     expect(wrapper.findAll('[data-pulse-handoff-arc]')).toHaveLength(1)
     expect(wrapper.get('[data-pulse-slot-badge]').text().trim()).toBe('1 / 3')
-    expect(wrapper.find('[data-pulse-return-badge]').exists()).toBe(true)
-    expect(wrapper.find('[data-pulse-return-band]').exists()).toBe(true)
-    expect(wrapper.find('[data-pulse-now-line]').exists()).toBe(true)
+    expect(wrapper.find('.dou-gantt__marker-label.pulse-return-band').exists()).toBe(true)
+    expect(wrapper.find('.dou-gantt__band.pulse-return-band').exists()).toBe(true)
+    expect(wrapper.find('.dou-gantt__today').exists()).toBe(true)
 
     // No capsule pill tags or stray status dots outside actively working StageIcon rows.
     expect(wrapper.find('.dou-tag.is-round, .dou-check-tag.is-round').exists()).toBe(false)
@@ -397,30 +483,22 @@ describe('PulseView', () => {
     expect(wrapper.find('[data-lane-id="thr_author"]').exists()).toBe(true)
 
     // Fixed comfortable single-line lane height and resizable left column width.
-    expect(wrapper.get('.pulse-canvas').attributes('style')).toContain('--pulse-lane-h: 38px')
+    expect(wrapper.get('.dou-gantt').attributes('style')).toContain('--dou-gantt-row-height: 38px')
 
-    // Keyboard resize on left-column divider updates --pulse-label-w.
-    await wrapper.get('[data-pulse-col-divider]').trigger('keydown', { key: 'ArrowRight' })
+    // Keyboard resize on left-column divider updates table pane width, and double-click resets it.
+    await wrapper.get('.dou-gantt__divider').trigger('keydown', { key: 'ArrowRight' })
     await nextTick()
-    expect(wrapper.get('.pulse-canvas').attributes('style')).toContain('--pulse-label-w: 260px')
+    expect(wrapper.get('.dou-gantt__table-pane').attributes('style')).toContain('width: 258px')
+
+    await wrapper.get('.dou-gantt__divider').trigger('dblclick')
+    await nextTick()
+    expect(wrapper.get('.dou-gantt__table-pane').attributes('style')).toContain('width: 248px')
 
     // Sideways wheel pans the timeline and switches follow button from live to back-to-now.
     const followBtn = wrapper.get('[data-pulse-follow]')
     expect(followBtn.text()).toContain('实时跟随')
-    const scrollEl = wrapper.get('.pulse-lanes-scroll')
-    const axisTrack = wrapper.get('.pulse-axis-track').element as HTMLElement
-    vi.spyOn(axisTrack, 'getBoundingClientRect').mockReturnValue({
-      left: 264,
-      top: 0,
-      right: 1064,
-      bottom: 30,
-      width: 800,
-      height: 30,
-      x: 264,
-      y: 0,
-      toJSON: () => ({}),
-    })
-    scrollEl.element.dispatchEvent(
+    const chartEl = wrapper.get('.dou-gantt__chart')
+    chartEl.element.dispatchEvent(
       new WheelEvent('wheel', { deltaX: -120, deltaY: 0, cancelable: true }),
     )
     await nextTick()
@@ -496,43 +574,31 @@ describe('PulseView', () => {
     expect(wrapper.find('[data-lane-id="thr_author"]').exists()).toBe(true)
   })
 
-  test('shrinks handoff SVG height using flow offsetHeight rather than stale scrollHeight', async () => {
+  test('updates handoff SVG height from scheduler totalHeight when toggling completed group', async () => {
     vi.spyOn(api, 'getPulse').mockResolvedValue(makeSnapshot())
     const wrapper = mountPulse()
     await flushPromises()
     await nextTick()
 
-    const inner = wrapper.get('.pulse-lanes-inner').element as HTMLElement
-    let flowHeight = 620
-    const staleScrollHeight = 620
-    Object.defineProperty(inner, 'clientWidth', { configurable: true, get: () => 1048 })
-    Object.defineProperty(inner, 'offsetHeight', { configurable: true, get: () => flowHeight })
-    Object.defineProperty(inner, 'scrollHeight', {
-      configurable: true,
-      get: () => staleScrollHeight,
-    })
+    const readSvgHeight = () => {
+      const style = wrapper.get('[data-pulse-handoff-svg]').attributes('style') ?? ''
+      return Number.parseFloat(style.match(/height:\s*([\d.]+)px/)?.[1] ?? '0')
+    }
+    const collapsedHeight = readSvgHeight()
+    expect(collapsedHeight).toBeGreaterThan(0)
 
-    const authorEl = wrapper.get('[data-lane-id="thr_author"]').element as HTMLElement
-    const reviewerEl = wrapper.get('[data-lane-id="thr_reviewer"]').element as HTMLElement
-    Object.defineProperty(authorEl, 'offsetTop', { configurable: true, get: () => 88 })
-    Object.defineProperty(authorEl, 'offsetHeight', { configurable: true, get: () => 38 })
-    Object.defineProperty(reviewerEl, 'offsetTop', { configurable: true, get: () => 126 })
-    Object.defineProperty(reviewerEl, 'offsetHeight', { configurable: true, get: () => 38 })
-
-    // Expand completed section at taller flow height -> SVG grows to 620px.
+    // Expand completed section -> adds 1 completed row (38px) to scheduler totalHeight.
     await wrapper.get('[data-pulse-completed-toggle]').trigger('click')
     await flushPromises()
     await nextTick()
-    expect(wrapper.get('[data-pulse-handoff-svg]').attributes('style')).toContain('height: 620px')
+    const expandedHeight = readSvgHeight()
+    expect(expandedHeight).toBe(collapsedHeight + 38)
 
-    // Collapse completed section -> flow offsetHeight shrinks to 260px while scrollHeight stays inflated at 620px.
-    flowHeight = 260
+    // Collapse completed section -> shrinks back to exact collapsed height.
     await wrapper.get('[data-pulse-completed-toggle]').trigger('click')
     await flushPromises()
     await nextTick()
-    const svg = wrapper.get('[data-pulse-handoff-svg]')
-    expect(svg.attributes('style')).toContain('height: 260px')
-    expect(svg.attributes('viewBox')).toBe('0 0 800 260')
+    expect(readSvgHeight()).toBe(collapsedHeight)
   })
 
   test('opens right inspector on span click and supports in-place approval, retry, trace and title jump', async () => {
@@ -617,7 +683,7 @@ describe('PulseView', () => {
     await nextTick()
 
     // Click attention span -> opens docked right inspector with inline AskBlock.
-    await wrapper.get('[data-span-id="3"]').trigger('click')
+    await wrapper.get('.dou-gantt__bar[data-task="3"]').trigger('click')
     await nextTick()
     const inspector = wrapper.get('[data-pulse-inspector]')
     expect(inspector.text()).toContain('接入推送渠道权限审批')
@@ -631,7 +697,7 @@ describe('PulseView', () => {
     expect(getPulseSpy.mock.calls.length).toBeGreaterThanOrEqual(2)
 
     // Click blocked lane span -> shows failed check & triggers retryTurn.
-    await wrapper.get('[data-span-id="99"]').trigger('click')
+    await wrapper.get('.dou-gantt__bar[data-task="99"]').trigger('click')
     await nextTick()
     expect(wrapper.get('[data-pulse-retry-card]').text()).toContain('native-windows')
     await wrapper.get('[data-pulse-retry]').trigger('click')
@@ -645,7 +711,7 @@ describe('PulseView', () => {
 
     // Reopen pulse, click inspector header title -> exits pulse to thread.
     openMain({ kind: 'pulse' })
-    await wrapper.get('[data-span-id="4"]').trigger('click')
+    await wrapper.get('.dou-gantt__bar[data-task="4"]').trigger('click')
     await nextTick()
     await wrapper.get('[data-pulse-inspector-title]').trigger('click')
     await flushPromises()
@@ -784,7 +850,7 @@ describe('PulseView', () => {
     expect(wrapper.find('[data-pulse-group="project:prj_2"]').exists()).toBe(true)
 
     // Open cross-project lane inspector and approve in place.
-    await wrapper.get('[data-span-id="201"]').trigger('click')
+    await wrapper.get('.dou-gantt__bar[data-task="201"]').trigger('click')
     await nextTick()
     const inspector = wrapper.get('[data-pulse-inspector]')
     expect(inspector.text()).toContain('DouUI')
@@ -1018,7 +1084,7 @@ describe('PulseView', () => {
     await nextTick()
 
     // Worker timed wait detected from open waiting span with note.
-    await wrapper.get('[data-span-id="301"]').trigger('click')
+    await wrapper.get('.dou-gantt__bar[data-task="301"]').trigger('click')
     await nextTick()
     expect(wrapper.get('[data-pulse-wait-card]').text()).toContain('等待构建镜像完成')
     await wrapper.get('[data-pulse-wake]').trigger('click')
@@ -1026,7 +1092,7 @@ describe('PulseView', () => {
     expect(wakeSpy).toHaveBeenCalledWith('thr_wait')
 
     // Worker set-aside detected before due from open aside span.
-    await wrapper.get('[data-span-id="302"]').trigger('click')
+    await wrapper.get('.dou-gantt__bar[data-task="302"]').trigger('click')
     await nextTick()
     expect(wrapper.get('[data-pulse-aside-card]').text()).toContain('等设计评审')
     await wrapper.get('[data-pulse-end-aside]').trigger('click')
@@ -1034,7 +1100,7 @@ describe('PulseView', () => {
     expect(asideSpy).toHaveBeenCalledWith('thr_aside')
 
     // Cross-project stopped lane shows resume card even without local ThreadView/allNeedsMe entry.
-    await wrapper.get('[data-span-id="303"]').trigger('click')
+    await wrapper.get('.dou-gantt__bar[data-task="303"]').trigger('click')
     await nextTick()
     expect(wrapper.get('[data-pulse-stopped-card]').text()).toContain('手动暂停')
     await wrapper.get('[data-pulse-resume]').trigger('click')
@@ -1042,7 +1108,7 @@ describe('PulseView', () => {
     expect(resumeSpy).toHaveBeenCalledWith('thr_stopped_cross')
 
     // Single failed CI check on a PR thread in review stage shows CI retry card.
-    await wrapper.get('[data-span-id="304"]').trigger('click')
+    await wrapper.get('.dou-gantt__bar[data-task="304"]').trigger('click')
     await nextTick()
     expect(wrapper.get('[data-pulse-retry-card]').text()).toContain('proto')
     await wrapper.get('[data-pulse-retry]').trigger('click')
@@ -1114,8 +1180,8 @@ describe('PulseView', () => {
     await flushPromises()
     await nextTick()
 
-    expect(wrapper.get('.pulse-canvas').attributes('style')).toContain('--pulse-lane-h: 38px')
-    expect(wrapper.get('.pulse-canvas').attributes('style')).toContain('--pulse-label-w: 312px')
+    expect(wrapper.get('.dou-gantt').attributes('style')).toContain('--dou-gantt-row-height: 38px')
+    expect(wrapper.get('.dou-gantt__table-pane').attributes('style')).toContain('width: 312px')
     expect(wrapper.find('[data-pulse-ribbon]').exists()).toBe(true)
   })
 
@@ -1125,23 +1191,14 @@ describe('PulseView', () => {
     await flushPromises()
     await nextTick()
 
-    const axisTrack = wrapper.get('.pulse-axis-track').element as HTMLElement
-    vi.spyOn(axisTrack, 'getBoundingClientRect').mockReturnValue({
-      left: 248,
-      top: 0,
-      right: 1048,
-      bottom: 32,
-      width: 800,
-      height: 32,
-      x: 248,
-      y: 0,
-      toJSON: () => ({}),
-    })
-
-    const span = wrapper.get('[data-span-id="2"]')
-    const readSpanLeft = () =>
-      Number.parseFloat(span.attributes('style')?.match(/left:\s*([\d.-]+)%/)?.[1] ?? 'NaN')
-    const initialLeft = readSpanLeft()
+    const chart = wrapper.get('.dou-gantt__chart').element as HTMLElement
+    const body = wrapper.get('.dou-gantt__body').element as HTMLElement
+    const readSpanScreenX = () => {
+      const style = wrapper.get('.dou-gantt__bar[data-task="2"]').attributes('style') ?? ''
+      const barX = Number.parseFloat(style.match(/left:\s*([\d.-]+)px/)?.[1] ?? 'NaN')
+      return barX - chart.scrollLeft
+    }
+    const initialSpanX = readSpanScreenX()
 
     // Simulate an active text selection existing elsewhere on the page before dragging.
     const removeAllRanges = vi.fn()
@@ -1150,8 +1207,6 @@ describe('PulseView', () => {
       removeAllRanges,
     } as unknown as Selection)
 
-    const laneTrack = wrapper.get('[data-lane-id="thr_needs"] .pulse-lane-track')
-      .element as HTMLElement
     const firstDown = new PointerEvent('pointerdown', {
       pointerId: 1,
       pointerType: 'mouse',
@@ -1161,23 +1216,19 @@ describe('PulseView', () => {
       bubbles: true,
       cancelable: true,
     })
-    laneTrack.dispatchEvent(firstDown)
+    body.dispatchEvent(firstDown)
     await nextTick()
 
-    expect(firstDown.defaultPrevented).toBe(true)
-    expect(removeAllRanges).toHaveBeenCalledTimes(1)
-    expect(wrapper.get('.pulse-canvas').classes()).toContain('is-panning')
-    expect(document.documentElement.hasAttribute('data-ariadne-dragging')).toBe(true)
-
-    // Native dragstart and selectstart must be blocked while dragging.
+    // Native dragstart and selectstart must be blocked immediately on pointerdown.
     const dragStart = new Event('dragstart', { bubbles: true, cancelable: true })
-    laneTrack.dispatchEvent(dragStart)
+    body.dispatchEvent(dragStart)
     expect(dragStart.defaultPrevented).toBe(true)
 
     const selectStart = new Event('selectstart', { bubbles: true, cancelable: true })
-    laneTrack.dispatchEvent(selectStart)
+    body.dispatchEvent(selectStart)
     expect(selectStart.defaultPrevented).toBe(true)
 
+    // Moving >= 3px activates panning, locks selection globally, and pans scrollLeft.
     window.dispatchEvent(
       new PointerEvent('pointermove', {
         pointerId: 1,
@@ -1187,8 +1238,11 @@ describe('PulseView', () => {
       }),
     )
     await nextTick()
-    const afterFirstLeft = readSpanLeft()
-    expect(afterFirstLeft).toBeGreaterThan(initialLeft)
+    expect(removeAllRanges).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('.dou-gantt').classes()).toContain('is-panning')
+    expect(document.documentElement.hasAttribute('data-ariadne-dragging')).toBe(true)
+    const afterFirstSpanX = readSpanScreenX()
+    expect(afterFirstSpanX).toBeGreaterThan(initialSpanX)
 
     window.dispatchEvent(
       new PointerEvent('pointerup', {
@@ -1200,20 +1254,21 @@ describe('PulseView', () => {
       }),
     )
     await nextTick()
-    expect(wrapper.get('.pulse-canvas').classes()).not.toContain('is-panning')
+    expect(wrapper.get('.dou-gantt').classes()).not.toContain('is-panning')
     expect(document.documentElement.hasAttribute('data-ariadne-dragging')).toBe(false)
 
     // Second consecutive drag immediately afterward continues panning smoothly.
-    const secondDown = new PointerEvent('pointerdown', {
-      pointerId: 1,
-      pointerType: 'mouse',
-      button: 0,
-      buttons: 1,
-      clientX: 620,
-      bubbles: true,
-      cancelable: true,
-    })
-    laneTrack.dispatchEvent(secondDown)
+    body.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        pointerId: 1,
+        pointerType: 'mouse',
+        button: 0,
+        buttons: 1,
+        clientX: 620,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
     window.dispatchEvent(
       new PointerEvent('pointermove', {
         pointerId: 1,
@@ -1223,25 +1278,26 @@ describe('PulseView', () => {
       }),
     )
     await nextTick()
-    const afterSecondLeft = readSpanLeft()
-    expect(afterSecondLeft).toBeGreaterThan(afterFirstLeft)
+    const afterSecondSpanX = readSpanScreenX()
+    expect(afterSecondSpanX).toBeGreaterThan(afterFirstSpanX)
 
-    // Window blur cleanly terminates the drag so a third drag still works.
-    window.dispatchEvent(new Event('blur'))
+    // Pointer cancel cleanly terminates the drag so a third drag still works.
+    window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, pointerType: 'mouse' }))
     await nextTick()
-    expect(wrapper.get('.pulse-canvas').classes()).not.toContain('is-panning')
+    expect(wrapper.get('.dou-gantt').classes()).not.toContain('is-panning')
     expect(document.documentElement.hasAttribute('data-ariadne-dragging')).toBe(false)
 
-    const thirdDown = new PointerEvent('pointerdown', {
-      pointerId: 1,
-      pointerType: 'mouse',
-      button: 0,
-      buttons: 1,
-      clientX: 740,
-      bubbles: true,
-      cancelable: true,
-    })
-    laneTrack.dispatchEvent(thirdDown)
+    body.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        pointerId: 1,
+        pointerType: 'mouse',
+        button: 0,
+        buttons: 1,
+        clientX: 740,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
     window.dispatchEvent(
       new PointerEvent('pointermove', {
         pointerId: 1,
@@ -1251,15 +1307,15 @@ describe('PulseView', () => {
       }),
     )
     await nextTick()
-    expect(readSpanLeft()).toBeLessThan(afterSecondLeft)
+    expect(readSpanScreenX()).toBeLessThan(afterSecondSpanX)
     window.dispatchEvent(
       new PointerEvent('pointerup', { pointerId: 1, pointerType: 'mouse', clientX: 660 }),
     )
     await nextTick()
 
-    // Dragging on the empty right-hand grid area below lanes also pans, while the left label side does not.
-    const lanesInner = wrapper.get('.pulse-lanes-inner').element as HTMLElement
-    lanesInner.dispatchEvent(
+    // Dragging on the left resource table pane does not pan the timeline.
+    const tablePane = wrapper.get('.dou-gantt__table-pane').element as HTMLElement
+    tablePane.dispatchEvent(
       new PointerEvent('pointerdown', {
         pointerId: 4,
         pointerType: 'mouse',
@@ -1270,37 +1326,16 @@ describe('PulseView', () => {
         cancelable: true,
       }),
     )
-    await nextTick()
-    expect(wrapper.get('.pulse-canvas').classes()).not.toContain('is-panning')
-
-    const beforeEmptyDragLeft = readSpanLeft()
-    lanesInner.dispatchEvent(
-      new PointerEvent('pointerdown', {
-        pointerId: 5,
-        pointerType: 'mouse',
-        button: 0,
-        buttons: 1,
-        clientX: 500,
-        bubbles: true,
-        cancelable: true,
-      }),
-    )
     window.dispatchEvent(
       new PointerEvent('pointermove', {
-        pointerId: 5,
+        pointerId: 4,
         pointerType: 'mouse',
         buttons: 1,
-        clientX: 600,
+        clientX: 200,
       }),
     )
     await nextTick()
-    expect(wrapper.get('.pulse-canvas').classes()).toContain('is-panning')
-    expect(readSpanLeft()).toBeGreaterThan(beforeEmptyDragLeft)
-    window.dispatchEvent(
-      new PointerEvent('pointerup', { pointerId: 5, pointerType: 'mouse', clientX: 600 }),
-    )
-    await nextTick()
-    expect(wrapper.get('.pulse-canvas').classes()).not.toContain('is-panning')
+    expect(wrapper.get('.dou-gantt').classes()).not.toContain('is-panning')
   })
 
   test('pans when dragging from a span bar without opening inspector, while short clicks still select the span', async () => {
@@ -1309,26 +1344,17 @@ describe('PulseView', () => {
     await flushPromises()
     await nextTick()
 
-    const axisTrack = wrapper.get('.pulse-axis-track').element as HTMLElement
-    vi.spyOn(axisTrack, 'getBoundingClientRect').mockReturnValue({
-      left: 248,
-      top: 0,
-      right: 1048,
-      bottom: 32,
-      width: 800,
-      height: 32,
-      x: 248,
-      y: 0,
-      toJSON: () => ({}),
-    })
-
-    const spanWrapper = wrapper.get('[data-span-id="2"]')
+    const chart = wrapper.get('.dou-gantt__chart').element as HTMLElement
+    const spanWrapper = wrapper.get('.dou-gantt__bar[data-task="2"]')
     const spanEl = spanWrapper.element as HTMLElement
-    const readSpanLeft = () =>
-      Number.parseFloat(spanWrapper.attributes('style')?.match(/left:\s*([\d.-]+)%/)?.[1] ?? 'NaN')
-    const initialLeft = readSpanLeft()
+    const readSpanScreenX = () => {
+      const style = spanWrapper.attributes('style') ?? ''
+      const barX = Number.parseFloat(style.match(/left:\s*([\d.-]+)px/)?.[1] ?? 'NaN')
+      return barX - chart.scrollLeft
+    }
+    const initialSpanX = readSpanScreenX()
 
-    // Drag starting directly on a span bar (>= 4px) pans the timeline and suppresses click.
+    // Drag starting directly on a span bar (>= 3px) pans the timeline and suppresses click.
     spanEl.dispatchEvent(
       new PointerEvent('pointerdown', {
         pointerId: 2,
@@ -1349,8 +1375,8 @@ describe('PulseView', () => {
       }),
     )
     await nextTick()
-    expect(wrapper.get('.pulse-canvas').classes()).toContain('is-panning')
-    expect(readSpanLeft()).toBeGreaterThan(initialLeft)
+    expect(wrapper.get('.dou-gantt').classes()).toContain('is-panning')
+    expect(readSpanScreenX()).toBeGreaterThan(initialSpanX)
 
     window.dispatchEvent(
       new PointerEvent('pointerup', {
@@ -1365,16 +1391,11 @@ describe('PulseView', () => {
     await nextTick()
     expect(wrapper.find('[data-pulse-inspector]').exists()).toBe(false)
 
-    // After the brief post-drag click suppression window, clicking a span selects it normally.
-    vi.useFakeTimers()
-    try {
-      vi.advanceTimersByTime(300)
-      await spanWrapper.trigger('click')
-      await nextTick()
-      expect(wrapper.find('[data-pulse-inspector]').exists()).toBe(true)
-    } finally {
-      vi.useRealTimers()
-    }
+    // After the post-pan click suppression clears, clicking a span selects it normally.
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await spanWrapper.trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-pulse-inspector]').exists()).toBe(true)
   })
 
   test('column divider pointer drag resizes label width and cleans up global dragging attribute', async () => {
@@ -1383,7 +1404,7 @@ describe('PulseView', () => {
     await flushPromises()
     await nextTick()
 
-    const divider = wrapper.get('[data-pulse-col-divider]').element as HTMLElement
+    const divider = wrapper.get('.dou-gantt__divider').element as HTMLElement
     const down = new PointerEvent('pointerdown', {
       pointerId: 3,
       pointerType: 'mouse',
@@ -1407,7 +1428,7 @@ describe('PulseView', () => {
       }),
     )
     await nextTick()
-    expect(wrapper.get('.pulse-canvas').attributes('style')).toContain('--pulse-label-w: 300px')
+    expect(wrapper.get('.dou-gantt__table-pane').attributes('style')).toContain('width: 300px')
 
     window.dispatchEvent(
       new PointerEvent('pointerup', {
@@ -1420,5 +1441,173 @@ describe('PulseView', () => {
     )
     await nextTick()
     expect(document.documentElement.hasAttribute('data-ariadne-dragging')).toBe(false)
+    expect(JSON.parse(localStorage.getItem('ariadne.pulse.prefs.v2') ?? '{}')).toEqual({
+      labelWidth: 300,
+    })
+  })
+
+  test('pauses live now progression while hovering the canvas without disabling follow mode', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    vi.spyOn(api, 'getPulse').mockResolvedValue(makeSnapshot())
+    const wrapper = mountPulse('wide')
+    await flushPromises()
+    await nextTick()
+
+    const readTodayLeft = () => {
+      const style = wrapper.get('.dou-gantt__body .dou-gantt__today').attributes('style') ?? ''
+      return Number.parseFloat(style.match(/left:\s*([\d.]+)px/)?.[1] ?? '0')
+    }
+    const beforeHover = readTodayLeft()
+
+    // Hovering freezes canvasNowMs so the today line stays stationary while follow stays active.
+    await wrapper.get('[data-pulse-canvas]').trigger('pointerenter')
+    vi.advanceTimersByTime(5_000)
+    await nextTick()
+    expect(readTodayLeft()).toBeCloseTo(beforeHover, 2)
+    expect(wrapper.get('[data-pulse-follow]').text()).toContain('实时跟随')
+
+    // Leaving resumes live now progression cleanly.
+    await wrapper.get('[data-pulse-canvas]').trigger('pointerleave')
+    await nextTick()
+    expect(readTodayLeft()).toBeGreaterThan(beforeHover)
+  })
+
+  test('supports keyboard span selection via Enter/Space and closes docked inspector on a single Escape', async () => {
+    vi.spyOn(api, 'getPulse').mockResolvedValue(makeSnapshot())
+    const wrapper = mountPulse('wide')
+    await flushPromises()
+    await nextTick()
+
+    const schedulerEl = wrapper.get('.dou-gantt')
+
+    // Arrow key focuses first bar; Enter selects it and opens the docked inspector.
+    await schedulerEl.trigger('keydown', { key: 'ArrowRight' })
+    await schedulerEl.trigger('keydown', { key: 'Enter' })
+    await nextTick()
+    expect(wrapper.find('[data-pulse-inspector]').exists()).toBe(true)
+
+    // A single Escape closes the docked inspector even when DouScheduler handles Escape first.
+    await schedulerEl.trigger('keydown', { key: 'Escape' })
+    await nextTick()
+    expect(wrapper.find('[data-pulse-inspector]').exists()).toBe(false)
+
+    // Space also selects the focused bar and opens the docked inspector; single Escape closes it.
+    await schedulerEl.trigger('keydown', { key: ' ' })
+    await nextTick()
+    expect(wrapper.find('[data-pulse-inspector]').exists()).toBe(true)
+    await schedulerEl.trigger('keydown', { key: 'Escape' })
+    await nextTick()
+    expect(wrapper.find('[data-pulse-inspector]').exists()).toBe(false)
+
+    // Clicking a span bar and pressing Escape once also closes the docked inspector.
+    await wrapper.get('.dou-gantt__bar[data-task="2"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-pulse-inspector]').exists()).toBe(true)
+    await schedulerEl.trigger('keydown', { key: 'Escape' })
+    await nextTick()
+    expect(wrapper.find('[data-pulse-inspector]').exists()).toBe(false)
+  })
+
+  test('positions filtered empty state below existing coordinator and completed rows without overlap', async () => {
+    const base = makeSnapshot()
+    const snap = makeSnapshot({
+      lanes: base.lanes.filter((l) => l.role === 'coordinator' || l.completed),
+      spans: base.spans.filter(
+        (s) => s.conversationId === 'crd_1' || s.conversationId === 'thr_done',
+      ),
+      markers: [],
+      handoffs: [],
+    })
+    vi.spyOn(api, 'getPulse').mockResolvedValue(snap)
+
+    const wrapper = mountPulse('wide')
+    await flushPromises()
+    await nextTick()
+
+    await selectFilter(wrapper, 'needs')
+    await nextTick()
+
+    expect(wrapper.find('[data-pulse-inline-empty]').exists()).toBe(true)
+    const readEmptyBox = () => {
+      const style = wrapper.get('.pulse-empty-layer').attributes('style') ?? ''
+      return {
+        top: Number.parseFloat(style.match(/top:\s*([\d.]+)px/)?.[1] ?? '0'),
+        left: Number.parseFloat(style.match(/left:\s*([\d.]+)px/)?.[1] ?? '0'),
+      }
+    }
+    // Header (56) + rail (30) + coordinator (38) + completed header (38) = 162px.
+    const collapsed = readEmptyBox()
+    expect(collapsed.top).toBeGreaterThanOrEqual(162)
+    expect(collapsed.left).toBe(248)
+
+    // Expanding the completed group shifts the empty layer down below the expanded completed lane.
+    await wrapper.get('[data-pulse-completed-toggle]').trigger('click')
+    await nextTick()
+    expect(readEmptyBox().top).toBeGreaterThan(collapsed.top)
+  })
+
+  test('does not loop getPulse when zoomed past 30-day retention in follow mode or panned out of range', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    const DAY = 24 * 60 * 60_000
+
+    const getPulse = vi.spyOn(api, 'getPulse').mockImplementation(async (req) => {
+      const base = makeSnapshot()
+      return {
+        ...base,
+        fromMs: req?.fromMs ?? base.fromMs,
+        toMs: req?.toMs ?? base.toMs,
+        serverNowMs: Date.now(),
+      }
+    })
+
+    const wrapper = mountPulse('wide')
+    await flushPromises()
+    await nextTick()
+    expect(getPulse).toHaveBeenCalledTimes(1)
+
+    // Simulate zooming out past 30d retention while still in follow mode.
+    const canvas = wrapper.findComponent({ name: 'PulseCanvas' })
+    canvas.vm.$emit('viewportChange', {
+      start: NOW - 60 * DAY,
+      end: NOW + 2 * DAY,
+      width: 1000,
+    })
+    vi.advanceTimersByTime(300)
+    await flushPromises()
+    expect(getPulse).toHaveBeenCalledTimes(2)
+    expect(getPulse.mock.calls[1]?.[0]?.fromMs).toBe(Date.now() - 30 * DAY)
+
+    // Subsequent live ticks while zoomed out past 30d must NOT refetch repeatedly.
+    for (let i = 1; i <= 5; i++) {
+      vi.advanceTimersByTime(1_000)
+      canvas.vm.$emit('viewportChange', {
+        start: NOW + i * 1_000 - 60 * DAY,
+        end: NOW + i * 1_000 + 2 * DAY,
+        width: 1000,
+      })
+      vi.advanceTimersByTime(300)
+      await flushPromises()
+    }
+    expect(getPulse).toHaveBeenCalledTimes(2)
+
+    // Panning completely into the future or before 30d retention does not refetch either.
+    canvas.vm.$emit('update:following', false)
+    canvas.vm.$emit('viewportChange', {
+      start: NOW + 10 * DAY,
+      end: NOW + 11 * DAY,
+      width: 1000,
+    })
+    vi.advanceTimersByTime(300)
+    await flushPromises()
+    canvas.vm.$emit('viewportChange', {
+      start: NOW - 50 * DAY,
+      end: NOW - 49 * DAY,
+      width: 1000,
+    })
+    vi.advanceTimersByTime(300)
+    await flushPromises()
+    expect(getPulse).toHaveBeenCalledTimes(2)
   })
 })

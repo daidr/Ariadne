@@ -6,6 +6,7 @@ import type {
   PulseSnapshot,
   PulseSpan,
 } from '@ariadne/core'
+import type { GanttViewport } from '@dou-ui/gantt'
 import { DouAlert, DouButton, DouEmpty, DouSpinner, DouSplitter } from 'dou-ui'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { api, ApiError } from '../api'
@@ -41,13 +42,12 @@ import {
   isNeedsLane,
   isPulseRelevantEvent,
   MAX_LABEL_COL_WIDTH,
+  MAX_RETENTION_MS,
   MIN_LABEL_COL_WIDTH,
   needsRefetch,
-  panViewport,
   resolveLaneAttentions,
   resolveLaneThreadSummary,
   WINDOW_DURATION_MS,
-  zoomViewport,
   type PulseFilter,
   type PulseNarrowTab,
   type PulseNodeMeta,
@@ -110,6 +110,8 @@ const selectedLaneId = ref<string | null>(null)
 const selectedSpanId = ref<number | null>(null)
 
 const nowMs = ref(currentServerNow())
+const canvasNowMs = ref(nowMs.value)
+const fitToken = ref(0)
 const viewport = ref<PulseViewport>(computeLiveViewport(nowMs.value, WINDOW_DURATION_MS['1h']))
 const snapshot = shallowRef<PulseSnapshot | null>(null)
 const loading = ref(true)
@@ -133,6 +135,14 @@ const drawerMode = computed<'docked' | 'right' | 'bottom'>(() => {
 
 watch(labelWidth, () => {
   writePrefs({ labelWidth: labelWidth.value })
+})
+
+watch(nowMs, (next) => {
+  if (!hovering.value) canvasNowMs.value = next
+})
+
+watch(hovering, (isHovering) => {
+  if (!isHovering) canvasNowMs.value = nowMs.value
 })
 
 const currentProjectName = computed(
@@ -353,7 +363,9 @@ const load = coalescedRefresh<never, void>(async () => {
     }
 
     if (!viewportSynced && following.value) {
+      canvasNowMs.value = nowMs.value
       viewport.value = computeLiveViewport(nowMs.value, WINDOW_DURATION_MS[windowKey.value])
+      fitToken.value += 1
       viewportSynced = true
     }
 
@@ -392,8 +404,10 @@ function resetAndLoad() {
   loading.value = true
   problem.value = null
   nowMs.value = currentServerNow()
+  canvasNowMs.value = nowMs.value
   following.value = true
   viewport.value = computeLiveViewport(nowMs.value, WINDOW_DURATION_MS[windowKey.value])
+  fitToken.value += 1
   void load()
 }
 
@@ -417,6 +431,7 @@ function schedulePanRefetchIfNeeded() {
       nowMs.value,
     )
   ) {
+    clearTimeout(panTimer)
     return
   }
   clearTimeout(panTimer)
@@ -442,39 +457,37 @@ watch(scope, (nextScope) => {
 
 watch(windowKey, (key) => {
   nowMs.value = Math.max(nowMs.value, currentServerNow())
+  canvasNowMs.value = nowMs.value
   following.value = true
   viewport.value = computeLiveViewport(nowMs.value, WINDOW_DURATION_MS[key])
+  fitToken.value += 1
   schedulePanRefetchIfNeeded()
 })
 
 function snapToNow() {
   nowMs.value = Math.max(nowMs.value, currentServerNow())
+  canvasNowMs.value = nowMs.value
   following.value = true
   viewport.value = computeLiveViewport(nowMs.value, WINDOW_DURATION_MS[windowKey.value])
+  fitToken.value += 1
   schedulePanRefetchIfNeeded()
 }
 
-function handleZoom(anchorRatio: number, factor: number) {
-  following.value = false
-  viewport.value = zoomViewport(
-    viewport.value.viewStart,
-    viewport.value.viewEnd,
-    anchorRatio,
-    factor,
-    nowMs.value,
-  )
-  schedulePanRefetchIfNeeded()
-}
-
-function handlePan(deltaMs: number) {
-  following.value = false
-  viewport.value = panViewport(
-    viewport.value.viewStart,
-    viewport.value.viewEnd,
-    deltaMs,
-    nowMs.value,
-  )
-  schedulePanRefetchIfNeeded()
+function handleViewportChange(vp: GanttViewport) {
+  if (vp.width <= 0 || vp.end <= vp.start) return
+  viewport.value = { viewStart: vp.start, viewEnd: vp.end }
+  const earliest = nowMs.value - MAX_RETENTION_MS
+  const fetchableStart = Math.max(vp.start, earliest)
+  const fetchableEnd = Math.min(vp.end, nowMs.value)
+  if (fetchableEnd <= fetchableStart) {
+    clearTimeout(panTimer)
+    return
+  }
+  if (!following.value || fetchableStart < fetchedFrom) {
+    schedulePanRefetchIfNeeded()
+  } else {
+    clearTimeout(panTimer)
+  }
 }
 
 function handleSelect(laneId: string, spanId: number | null) {
@@ -584,7 +597,7 @@ onMounted(() => {
     const nextNow = Math.max(nowMs.value + 1_000, currentServerNow())
     const delta = nextNow - nowMs.value
     nowMs.value = nextNow
-    if (following.value && !hovering.value && delta > 0) {
+    if (isNarrow.value && following.value && !hovering.value && delta > 0) {
       const len = viewport.value.viewEnd - viewport.value.viewStart
       viewport.value = computeLiveViewport(nextNow, len)
     }
@@ -700,6 +713,7 @@ onUnmounted(() => {
           <PulseCanvas
             v-model:show-completed="showCompleted"
             v-model:label-width="labelWidth"
+            v-model:following="following"
             :partitioned="partitioned"
             :spans-by-conversation="spansByConversation"
             :markers-by-conversation="markersByConversation"
@@ -707,18 +721,20 @@ onUnmounted(() => {
             :concurrency="snapshot.concurrency ?? emptyConcurrency"
             :all-spans="snapshot.spans"
             :last-returned-at="snapshot.lastReturnedAt"
-            :now-ms="nowMs"
+            :now-ms="canvasNowMs"
             :view-start="viewport.viewStart"
             :view-end="viewport.viewEnd"
+            :window-duration-ms="WINDOW_DURATION_MS[windowKey]"
+            :fit-token="fitToken"
             :selected-lane-id="selectedLaneId"
             :selected-span-id="selectedSpanId"
             :scope="scope"
             :threads="threadsById"
             :live-commands="state.live"
             @select="handleSelect"
+            @clear-selection="clearSelection"
             @open-lane="handleOpenLane"
-            @zoom="handleZoom"
-            @pan="handlePan"
+            @viewport-change="handleViewportChange"
             @reset-window="snapToNow"
             @hovering-change="hovering = $event"
           >
@@ -861,11 +877,7 @@ onUnmounted(() => {
 }
 
 .pulse-inline-empty {
-  position: relative;
-  z-index: 3;
   display: flex;
   justify-content: center;
-  padding: 36px 24px;
-  background: color-mix(in srgb, var(--dou-color-bg-canvas) 82%, transparent);
 }
 </style>

@@ -11,6 +11,7 @@ import { describe, expect, test } from 'vitest'
 import {
   buildAxisTicks,
   buildConcurrencyBars,
+  buildConcurrencyRailBins,
   buildPulseFeed,
   classifyHandoffTone,
   classifyMarkerTone,
@@ -148,6 +149,106 @@ describe('pulse viewport math', () => {
         NOW,
       ),
     ).toBe(true)
+  })
+
+  test('computeFetchBounds and needsRefetch clamp to 30-day retention and ignore out-of-range viewports', () => {
+    const earliest = NOW - MAX_RETENTION_MS
+    const DAY = 24 * HOUR
+
+    // Zoomed out past 30d retention: bounds clamp to [earliest, NOW] and do not refetch once fetched.
+    const wideBounds = computeFetchBounds(NOW - 60 * DAY, NOW + 2 * DAY, NOW)
+    expect(wideBounds).toEqual({ fromMs: earliest, toMs: NOW })
+    expect(needsRefetch(NOW - 60 * DAY, NOW + 2 * DAY, earliest, NOW, NOW)).toBe(false)
+    expect(needsRefetch(NOW - 60 * DAY, NOW + 2 * DAY, earliest + HOUR, NOW, NOW)).toBe(true)
+
+    // Panned completely before 30d retention: no intersection with fetchable range -> never refetches.
+    const ancientBounds = computeFetchBounds(NOW - 45 * DAY, NOW - 44 * DAY, NOW)
+    expect(ancientBounds.fromMs).toBe(earliest)
+    expect(ancientBounds.toMs).toBe(earliest)
+    expect(
+      needsRefetch(NOW - 45 * DAY, NOW - 44 * DAY, ancientBounds.fromMs, ancientBounds.toMs, NOW),
+    ).toBe(false)
+
+    // Panned completely into the future: fromMs never exceeds nowMs and never triggers refetches.
+    const futureBounds = computeFetchBounds(NOW + 5 * DAY, NOW + 6 * DAY, NOW)
+    expect(futureBounds).toEqual({ fromMs: NOW, toMs: NOW })
+    expect(
+      needsRefetch(NOW + 5 * DAY, NOW + 6 * DAY, futureBounds.fromMs, futureBounds.toMs, NOW),
+    ).toBe(false)
+    expect(needsRefetch(NOW + 5 * DAY, NOW + 6 * DAY, 0, 0, NOW)).toBe(false)
+  })
+
+  test('buildConcurrencyRailBins scales bin steps for multi-day and multi-year zooms without blowing up', () => {
+    const DAY = 24 * HOUR
+    const thirtyDayConcurrency: PulseConcurrency = {
+      slots: 3,
+      current: 1,
+      peak: 3,
+      points: [
+        { at: NOW - 30 * DAY, active: 1 },
+        { at: NOW - 15 * DAY, active: 3 },
+        { at: NOW - 2 * DAY, active: 2 },
+        { at: NOW - HOUR, active: 1 },
+      ],
+    }
+
+    // 30-day span uses >= 1d step and produces bounded, non-overlapping bins.
+    const monthBins = buildConcurrencyRailBins(
+      thirtyDayConcurrency,
+      [],
+      NOW - 30 * DAY,
+      NOW,
+      NOW,
+      48,
+    )
+    expect(monthBins.length).toBeGreaterThan(0)
+    expect(monthBins.length).toBeLessThanOrEqual(48)
+    expect(monthBins[0]!.end - monthBins[0]!.start).toBeGreaterThanOrEqual(DAY)
+
+    // 5000-day span (minimum DouScheduler zoom) with 30-day activity collapses to <= 2 wide bins.
+    const multiYearBins = buildConcurrencyRailBins(
+      thirtyDayConcurrency,
+      [],
+      NOW - 5000 * DAY,
+      NOW,
+      NOW,
+      56,
+    )
+    expect(multiYearBins.length).toBeGreaterThan(0)
+    expect(multiYearBins.length).toBeLessThanOrEqual(2)
+    expect(multiYearBins.some((b) => b.full)).toBe(true)
+
+    // Even if activity spanned all 5000 days, dynamic week-multiple ceiling caps bin count to ~targetBins.
+    const fullRangeConcurrency: PulseConcurrency = {
+      slots: 2,
+      current: 1,
+      peak: 2,
+      points: [
+        { at: NOW - 5000 * DAY, active: 2 },
+        { at: NOW - 2500 * DAY, active: 1 },
+      ],
+    }
+    const cappedBins = buildConcurrencyRailBins(
+      fullRangeConcurrency,
+      [],
+      NOW - 5000 * DAY,
+      NOW,
+      NOW,
+      56,
+    )
+    expect(cappedBins.length).toBeGreaterThan(0)
+    expect(cappedBins.length).toBeLessThanOrEqual(58)
+
+    // Viewport outside all active intervals returns empty without looping.
+    const outOfRange = buildConcurrencyRailBins(
+      thirtyDayConcurrency,
+      [],
+      NOW - 400 * DAY,
+      NOW - 350 * DAY,
+      NOW,
+      56,
+    )
+    expect(outOfRange).toEqual([])
   })
 })
 

@@ -20,6 +20,7 @@
     "@dou-ui/dashboard": "0.1.0-alpha.33",
     "@dou-ui/editor": "0.1.0-alpha.33",
     "@dou-ui/flow": "0.1.0-alpha.33",
+    "@dou-ui/gantt": "0.1.0-alpha.33",
     "@dou-ui/icons": "0.1.0-alpha.33",
     "@dou-ui/pivot": "0.1.0-alpha.33",
     "@dou-ui/sheet": "0.1.0-alpha.33",
