@@ -31,6 +31,8 @@ const props = defineProps<{
   canSend?: boolean
   sending?: boolean
   sent?: boolean
+  layout?: 'popover' | 'panel'
+  hideHeader?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -68,8 +70,14 @@ function enumControl(spec: PrototypeTweakSpec): EnumTweakControl {
 </script>
 
 <template>
-  <div class="tweaks-panel" data-dou-nodrag @pointerdown.stop @wheel.stop>
-    <div class="tweaks-header">
+  <div
+    class="tweaks-panel"
+    :class="{ 'is-panel': layout === 'panel' }"
+    data-dou-nodrag
+    @pointerdown.stop
+    @wheel.stop
+  >
+    <div v-if="!hideHeader" class="tweaks-header">
       <DouText weight="medium" size="sm" truncate class="tweaks-title">
         {{ t('artifact.prototype.tweaksTitle') }}
       </DouText>
@@ -241,6 +249,12 @@ function enumControl(spec: PrototypeTweakSpec): EnumTweakControl {
   max-width: 100%;
 }
 
+.tweaks-panel.is-panel {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
 .tweaks-header {
   display: flex;
   flex-shrink: 0;
@@ -265,6 +279,12 @@ function enumControl(spec: PrototypeTweakSpec): EnumTweakControl {
   max-height: 360px;
   overflow-y: auto;
   padding-right: 2px;
+}
+
+.tweaks-panel.is-panel .tweaks-body {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
 }
 
 .tweaks-section {

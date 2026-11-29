@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ArtifactCommentElement } from '@ariadne/core'
 import { useFlowEditor, type NodeViewProps } from '@dou-ui/flow'
-import { CloseIcon, MousePointerClickIcon, SlidersIcon } from '@dou-ui/icons'
+import { CloseIcon, MaximizeIcon, MousePointerClickIcon, SlidersIcon } from '@dou-ui/icons'
 import { DouButton, DouPopover, DouTag, DouText } from 'dou-ui'
 import { computed, inject, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { t } from '../i18n'
@@ -29,6 +29,7 @@ import {
   type PrototypeTweakSpec,
   type PrototypeTweakValues,
 } from './prototype-tweaks'
+import PrototypeFullscreen from './PrototypeFullscreen.vue'
 import PrototypeTweaksPanel from './PrototypeTweaksPanel.vue'
 
 const props = defineProps<NodeViewProps<PrototypeNodeData>>()
@@ -54,6 +55,8 @@ const iframeEl = useTemplateRef<HTMLIFrameElement>('iframeEl')
 
 const frameId = `proto-${props.node.id}-${Math.random().toString(36).slice(2, 8)}`
 const interacting = ref(false)
+const fullscreen = ref(false)
+const fullscreenInitialTweaksOpen = ref(false)
 const tweaksOpen = ref(false)
 
 // ---- load raw HTML from inline data.html or project file data.src ----
@@ -308,8 +311,23 @@ function exitInteract() {
   interacting.value = false
 }
 
+function enterFullscreen() {
+  const openTweaks = tweaksOpen.value
+  tweaksOpen.value = false
+  interacting.value = false
+  fullscreenInitialTweaksOpen.value = openTweaks
+  fullscreen.value = true
+}
+
+function exitFullscreen() {
+  fullscreen.value = false
+  fullscreenInitialTweaksOpen.value = false
+}
+
 function onWindowKeydown(event: KeyboardEvent) {
+  if (fullscreen.value) return
   if (event.key === 'Escape' && interacting.value) {
+    if (tweaksOpen.value) return
     event.preventDefault()
     event.stopPropagation()
     exitInteract()
@@ -317,7 +335,7 @@ function onWindowKeydown(event: KeyboardEvent) {
 }
 
 function onWindowPointerDown(event: PointerEvent) {
-  if (!interacting.value) return
+  if (!interacting.value || fullscreen.value) return
   const target = event.target as Node | null
   if (!target || !rootEl.value) return
   if (rootEl.value.contains(target)) return
@@ -394,6 +412,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  fullscreen.value = false
+  interacting.value = false
   window.removeEventListener('message', onWindowMessage)
   window.removeEventListener('keydown', onWindowKeydown, true)
   window.removeEventListener('pointerdown', onWindowPointerDown, true)
@@ -405,6 +425,14 @@ onBeforeUnmount(() => {
 })
 
 const displayTitle = computed(() => props.data.title || t('artifact.prototype.defaultTitle'))
+const fullscreenTitle = computed(() => {
+  if (isEmbedded.value) {
+    const parentTitle = (embeddedLayout.value.parent?.data as { title?: unknown } | undefined)
+      ?.title
+    if (typeof parentTitle === 'string' && parentTitle.trim()) return parentTitle.trim()
+  }
+  return displayTitle.value
+})
 const sizeLabel = computed(() => `${viewportWidth.value}×${viewportHeight.value}`)
 const titleTooltip = computed(() => `${displayTitle.value} (${sizeLabel.value})`)
 const showSend = computed(() => !!tweaksBridge)
@@ -422,6 +450,7 @@ watch(
       liveValues,
       modifiedCount,
       interacting,
+      fullscreen,
       tweaksOpen,
       showSend,
       canSend: canSendTweaks,
@@ -429,6 +458,8 @@ watch(
       sent: tweaksSent,
       enterInteract,
       exitInteract,
+      enterFullscreen,
+      exitFullscreen,
       onTweakChange,
       onTweakReset,
       onTweakSend,
@@ -539,6 +570,16 @@ const headerLayout = computed(() =>
           <DouButton
             size="xs"
             variant="ghost"
+            class="proto-action-btn proto-fullscreen-btn"
+            :aria-label="t('artifact.prototype.fullscreen')"
+            :title="t('artifact.prototype.fullscreen')"
+            @click.stop="enterFullscreen"
+          >
+            <MaximizeIcon />
+          </DouButton>
+          <DouButton
+            size="xs"
+            variant="ghost"
             class="proto-action-btn"
             :aria-label="t('artifact.prototype.exitInteract')"
             :title="t('artifact.prototype.exitInteract')"
@@ -547,20 +588,31 @@ const headerLayout = computed(() =>
             <CloseIcon />
           </DouButton>
         </template>
-        <DouButton
-          v-else
-          size="xs"
-          variant="ghost"
-          class="proto-action-btn"
-          :aria-label="t('artifact.prototype.interact')"
-          :title="t('artifact.prototype.doubleClickHint')"
-          @click.stop="enterInteract"
-        >
-          <template #leading><MousePointerClickIcon /></template>
-          <template v-if="!headerLayout.compactInteract">
-            {{ t('artifact.prototype.interact') }}
-          </template>
-        </DouButton>
+        <template v-else>
+          <DouButton
+            size="xs"
+            variant="ghost"
+            class="proto-action-btn"
+            :aria-label="t('artifact.prototype.interact')"
+            :title="t('artifact.prototype.doubleClickHint')"
+            @click.stop="enterInteract"
+          >
+            <template #leading><MousePointerClickIcon /></template>
+            <template v-if="!headerLayout.compactInteract">
+              {{ t('artifact.prototype.interact') }}
+            </template>
+          </DouButton>
+          <DouButton
+            size="xs"
+            variant="ghost"
+            class="proto-action-btn proto-fullscreen-btn"
+            :aria-label="t('artifact.prototype.fullscreen')"
+            :title="t('artifact.prototype.fullscreen')"
+            @click.stop="enterFullscreen"
+          >
+            <MaximizeIcon />
+          </DouButton>
+        </template>
       </div>
     </div>
 
@@ -596,6 +648,30 @@ const headerLayout = computed(() =>
         />
       </template>
     </div>
+
+    <PrototypeFullscreen
+      :open="fullscreen"
+      :node-id="node.id"
+      :title="fullscreenTitle"
+      :raw-html="rawHtml"
+      :loading="loading"
+      :load-error="loadError"
+      :viewport-width="viewportWidth"
+      :viewport-height="viewportHeight"
+      :tweak-specs="tweakSpecs"
+      :live-values="liveValues"
+      :modified-count="modifiedCount"
+      :readonly="readonly"
+      :show-send="showSend"
+      :can-send="canSendTweaks"
+      :sending="sendingTweaks"
+      :sent="tweaksSent"
+      :initial-tweaks-open="fullscreenInitialTweaksOpen"
+      @update:open="(val) => (val ? enterFullscreen() : exitFullscreen())"
+      @tweak-change="onTweakChange"
+      @tweak-reset="onTweakReset"
+      @tweak-send="onTweakSend"
+    />
   </div>
 </template>
 

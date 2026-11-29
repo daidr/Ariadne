@@ -169,6 +169,7 @@ export interface EmbeddedPrototypeController {
   liveValues: Readonly<Ref<PrototypeTweakValues>>
   modifiedCount: Readonly<Ref<number>>
   interacting: Readonly<Ref<boolean>>
+  fullscreen: Readonly<Ref<boolean>>
   tweaksOpen: Ref<boolean>
   showSend: Readonly<Ref<boolean>>
   canSend: Readonly<Ref<boolean>>
@@ -176,6 +177,8 @@ export interface EmbeddedPrototypeController {
   sent: Readonly<Ref<boolean>>
   enterInteract: () => void
   exitInteract: () => void
+  enterFullscreen: () => void
+  exitFullscreen: () => void
   onTweakChange: (next: PrototypeTweakValues) => void
   onTweakReset: () => void
   onTweakSend: () => Promise<void>

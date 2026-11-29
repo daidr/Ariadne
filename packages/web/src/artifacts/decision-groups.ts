@@ -234,10 +234,10 @@ export function resolveOptionEmbeddedHeaderLayout(
   const width = Number.isFinite(cardWidth) && cardWidth > 0 ? cardWidth : 512
   const { hasTweaks, interacting, hasRecommended } = options
   const recPenalty = hasRecommended ? 44 : 0
-  const showSize = !interacting && width >= (hasTweaks ? 560 : 480) + recPenalty
-  const compactModeTag = interacting && width < 560 + recPenalty
-  const compactTweaks = hasTweaks && (width < 430 + recPenalty || interacting)
-  const compactInteract = !interacting && width < (hasTweaks ? 430 : 370) + recPenalty
+  const showSize = !interacting && width >= (hasTweaks ? 576 : 500) + recPenalty
+  const compactModeTag = interacting && width < 580 + recPenalty
+  const compactTweaks = hasTweaks && (width < 454 + recPenalty || interacting)
+  const compactInteract = !interacting && width < (hasTweaks ? 454 : 394) + recPenalty
   return { showSize, compactTweaks, compactInteract, compactModeTag }
 }
 

@@ -79,11 +79,13 @@ describe('PrototypeNode header responsiveness', () => {
     expect(wrapper.get('.proto-title-text').attributes('title')).toBe(
       '移动端首页交互原型长标题验证 (390×844)',
     )
-    // At 280px, action buttons keep labels (not yet icon-only) and never collide with hidden size.
+    // At 280px, Tweaks and Interact buttons keep labels while Fullscreen stays compact icon-only.
     const buttons = wrapper.findAll('.proto-action-btn')
-    expect(buttons).toHaveLength(2)
+    expect(buttons).toHaveLength(3)
     expect(buttons[0]?.text()).toBeTruthy()
     expect(buttons[1]?.text()).toBeTruthy()
+    expect(buttons[2]?.classes()).toContain('proto-fullscreen-btn')
+    expect(buttons[2]?.text()).toBe('')
     wrapper.unmount()
   })
 
@@ -97,9 +99,10 @@ describe('PrototypeNode header responsiveness', () => {
 
     expect(wrapper.find('.proto-size').exists()).toBe(false)
     const buttons = wrapper.findAll('.proto-action-btn')
-    expect(buttons).toHaveLength(2)
+    expect(buttons).toHaveLength(3)
     expect(buttons[0]?.text()).toBe('')
     expect(buttons[1]?.text()).toBe('')
+    expect(buttons[2]?.text()).toBe('')
     wrapper.unmount()
   })
 
@@ -334,16 +337,18 @@ describe('OptionNode and embedded PrototypeNode header fusion', () => {
     expect(protoWrapper.classes()).toContain('is-flush')
     expect(protoWrapper.classes()).toContain('is-flush-bottom')
 
-    // OptionNode hosts the prototype's Tweaks and Interact buttons in its single header.
+    // OptionNode hosts the prototype's Tweaks, Interact, and Fullscreen buttons in its single header.
     const protoButtons = optionWrapper.findAll('.option-proto-btn')
-    expect(protoButtons).toHaveLength(2)
+    expect(protoButtons).toHaveLength(3)
+    expect(protoButtons[2]?.classes()).toContain('option-proto-fullscreen-btn')
     expect(optionWrapper.find('.option-pick').exists()).toBe(true)
 
-    // Clicking Interact in OptionNode switches PrototypeNode into interactive mode.
+    // Clicking Interact in OptionNode switches PrototypeNode into interactive mode and retains Fullscreen + Exit.
     await protoButtons[1]!.trigger('click')
     expect(protoWrapper.classes()).toContain('is-interacting')
     expect(protoWrapper.get('.proto-iframe').classes()).toContain('is-interactive')
     expect(optionWrapper.find('.option-proto-mode-tag').exists()).toBe(true)
+    expect(optionWrapper.find('.option-proto-fullscreen-btn').exists()).toBe(true)
 
     // Clicking Exit Interact in OptionNode exits interactive mode cleanly.
     const exitBtn = optionWrapper.findAll('.option-proto-btn').at(-1)
