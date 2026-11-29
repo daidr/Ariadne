@@ -32,6 +32,7 @@ type ModelProviderCapabilities struct {
 	StatefulSessions   bool           `json:"statefulSessions,omitempty"`
 	PreserveModelOrder bool           `json:"preserveModelOrder,omitempty"`
 	PreferDefaultModel bool           `json:"preferDefaultModel,omitempty"`
+	SupportsEnv        bool           `json:"supportsEnv,omitempty"`
 }
 
 type ModelProviderInfo struct {
@@ -56,6 +57,11 @@ func (info ModelProviderInfo) PreservesModelOrder() bool {
 // PrefersDefaultModel reports whether auto-discovered setups should pick "default" when offered.
 func (info ModelProviderInfo) PrefersDefaultModel() bool {
 	return info.Capabilities.PreferDefaultModel || info.Program
+}
+
+// SupportsEnv reports whether the program provider accepts custom environment variables.
+func (info ModelProviderInfo) SupportsEnv() bool {
+	return info.Program && info.Capabilities.SupportsEnv
 }
 
 var Efforts = []string{"low", "medium", "high", "xhigh", "max"}

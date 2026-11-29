@@ -14,9 +14,10 @@ import (
 func testProgramKinds() []sdk.ModelProviderInfo {
 	return []sdk.ModelProviderInfo{
 		{
-			Kind:    "claude-code",
-			Title:   sdk.LocalizedText{"zh-CN": "Claude Code", "en": "Claude Code"},
-			Program: true,
+			Kind:         "claude-code",
+			Title:        sdk.LocalizedText{"zh-CN": "Claude Code", "en": "Claude Code"},
+			Program:      true,
+			Capabilities: sdk.ModelProviderCapabilities{SupportsEnv: true},
 			Settings: sdk.SettingsSchema{
 				Type: "object",
 				Properties: map[string]sdk.SettingField{
@@ -221,6 +222,18 @@ func TestProviderEnvDisabledPluginPreservedAndKindSwitchIsolated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	acpKind := sdk.ModelProviderInfo{
+		Kind:         "acp",
+		Title:        sdk.LocalizedText{"zh-CN": "ACP agent", "en": "ACP agent"},
+		Program:      true,
+		Capabilities: sdk.ModelProviderCapabilities{SupportsEnv: true},
+		Settings: sdk.SettingsSchema{
+			Type: "object",
+			Properties: map[string]sdk.SettingField{
+				"command": {Type: "string", Default: "my-acp"},
+			},
+		},
+	}
 	codexKind := sdk.ModelProviderInfo{
 		Kind:    "codex",
 		Title:   sdk.LocalizedText{"zh-CN": "Codex", "en": "Codex"},
@@ -232,7 +245,7 @@ func TestProviderEnvDisabledPluginPreservedAndKindSwitchIsolated(t *testing.T) {
 			},
 		},
 	}
-	allKinds := append(testProgramKinds(), codexKind)
+	allKinds := append(testProgramKinds(), acpKind, codexKind)
 
 	// Initial save with a program provider that has secret env variables.
 	if _, err := store.UpdateModels(Object{
@@ -259,7 +272,7 @@ func TestProviderEnvDisabledPluginPreservedAndKindSwitchIsolated(t *testing.T) {
 	}
 
 	// 1. Saving while claude-code plugin is disabled preserves stored env even if request sends env=[].
-	disabledKinds := []sdk.ModelProviderInfo{testProgramKinds()[1], codexKind}
+	disabledKinds := []sdk.ModelProviderInfo{testProgramKinds()[1], acpKind, codexKind}
 	if _, err := store.UpdateModels(Object{
 		"providers": []any{
 			Object{
@@ -290,14 +303,14 @@ func TestProviderEnvDisabledPluginPreservedAndKindSwitchIsolated(t *testing.T) {
 		t.Fatalf("disabled plugin env lost: %#v", envMap)
 	}
 
-	// 2. Switching provider kind from claude-code to codex must NOT inherit old claude-code secrets.
+	// 2. Switching provider kind from claude-code to acp must NOT inherit old claude-code secrets.
 	if _, err := store.UpdateModels(Object{
 		"providers": []any{
 			Object{
 				"id":       "p-cc",
-				"kind":     "codex",
-				"name":     "Codex",
-				"settings": Object{"command": "codex"},
+				"kind":     "acp",
+				"name":     "ACP agent",
+				"settings": Object{"command": "my-acp"},
 				"env": []any{
 					Object{"name": "ANTHROPIC_AUTH_TOKEN", "value": ""},
 				},
@@ -318,11 +331,11 @@ func TestProviderEnvDisabledPluginPreservedAndKindSwitchIsolated(t *testing.T) {
 		"providers": []any{
 			Object{
 				"id":       "p-cc",
-				"kind":     "codex",
-				"name":     "Codex",
-				"settings": Object{"command": "codex"},
+				"kind":     "acp",
+				"name":     "ACP agent",
+				"settings": Object{"command": "my-acp"},
 				"env": []any{
-					Object{"name": "OPENAI_API_KEY", "value": "sk-codex-new"},
+					Object{"name": "ACP_API_KEY", "value": "sk-acp-new"},
 				},
 			},
 		},
@@ -340,11 +353,92 @@ func TestProviderEnvDisabledPluginPreservedAndKindSwitchIsolated(t *testing.T) {
 		t.Fatalf("ResolveModel after kind switch = %+v, err=%v", resolved, err)
 	}
 	envMap, _ = resolved.Settings["env"].(map[string]any)
-	if len(envMap) != 1 || envMap["OPENAI_API_KEY"] != "sk-codex-new" {
-		t.Fatalf("expected only codex env after kind switch, got %#v", envMap)
+	if len(envMap) != 1 || envMap["ACP_API_KEY"] != "sk-acp-new" {
+		t.Fatalf("expected only acp env after kind switch, got %#v", envMap)
 	}
 
-	// 3. Switching from program kind (codex) to non-program kind (anthropic) drops env even if env is sent.
+	// 3. Switching from env-capable program kind (acp) to env-disabled program kind (codex) drops env.
+	if _, err := store.UpdateModels(Object{
+		"providers": []any{
+			Object{
+				"id":       "p-cc",
+				"kind":     "codex",
+				"name":     "Codex",
+				"settings": Object{"command": "codex"},
+				"env": []any{
+					Object{"name": "CODEX_SHOULD_DROP", "value": "secret-codex-drop"},
+				},
+			},
+		},
+		"models": []any{
+			Object{"id": "m-cc", "provider": "p-cc", "model": "default"},
+		},
+		"roles": Object{
+			"thread": Object{"model": "m-cc", "effort": nil},
+		},
+	}, allKinds); err != nil {
+		t.Fatalf("switch to env-disabled program kind failed: %v", err)
+	}
+	public := store.PublicModels(allKinds)
+	publicEnv, _ := object(list(public["providers"])[0])["env"].([]string)
+	if len(publicEnv) != 0 {
+		t.Fatalf("expected codex provider to drop env, got %#v", publicEnv)
+	}
+	resolved, err = store.ResolveModel("thread", "", "", allKinds)
+	if err != nil || resolved == nil {
+		t.Fatalf("ResolveModel for codex = %+v, err=%v", resolved, err)
+	}
+	if _, exists := resolved.Settings["env"]; exists {
+		t.Fatalf("expected codex resolved settings to omit env, got %#v", resolved.Settings["env"])
+	}
+	draft, err := store.DraftProvider(Object{
+		"id":       "p-cc",
+		"kind":     "codex",
+		"settings": Object{"command": "codex"},
+		"env": []any{
+			Object{"name": "CODEX_DRAFT_DROP", "value": "draft-drop"},
+		},
+	}, allKinds)
+	if err != nil {
+		t.Fatalf("DraftProvider for codex failed: %v", err)
+	}
+	if _, exists := draft.Settings["env"]; exists {
+		t.Fatalf("expected codex draft settings to omit env, got %#v", draft.Settings["env"])
+	}
+	configured := secrets.ConfiguredValues(store.Current())
+	if slices.Contains(configured, "sk-acp-new") || slices.Contains(configured, "secret-codex-drop") {
+		t.Fatalf("codex provider must not retain env secrets: %#v", configured)
+	}
+
+	// 4. Legacy stored env on codex is hidden from PublicModels, ignored on ResolveModel/DraftProvider, and cleared on save.
+	if err := store.update(func(config Object) error {
+		providers := list(object(config["models"])["providers"])
+		object(providers[0])["env"] = Object{"LEGACY_CODEX_KEY": "legacy-secret"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	public = store.PublicModels(allKinds)
+	publicEnv, _ = object(list(public["providers"])[0])["env"].([]string)
+	if len(publicEnv) != 0 {
+		t.Fatalf("expected legacy codex env to stay hidden in PublicModels, got %#v", publicEnv)
+	}
+	resolved, err = store.ResolveModel("thread", "", "", allKinds)
+	if err != nil || resolved == nil {
+		t.Fatalf("ResolveModel with legacy codex env = %+v, err=%v", resolved, err)
+	}
+	if _, exists := resolved.Settings["env"]; exists {
+		t.Fatalf("expected legacy codex env to be ignored in ResolveModel, got %#v", resolved.Settings["env"])
+	}
+	draft, err = store.DraftProvider(Object{"id": "p-cc", "kind": "codex", "settings": Object{}}, allKinds)
+	if err != nil {
+		t.Fatalf("DraftProvider with legacy codex env failed: %v", err)
+	}
+	if _, exists := draft.Settings["env"]; exists {
+		t.Fatalf("expected legacy codex env to be ignored in DraftProvider, got %#v", draft.Settings["env"])
+	}
+
+	// 5. Switching from program kind to non-program kind (anthropic) drops env even if env is sent.
 	if _, err := store.UpdateModels(Object{
 		"providers": []any{
 			Object{
@@ -366,13 +460,13 @@ func TestProviderEnvDisabledPluginPreservedAndKindSwitchIsolated(t *testing.T) {
 	}, allKinds); err != nil {
 		t.Fatalf("switch to non-program kind failed: %v", err)
 	}
-	public := store.PublicModels(allKinds)
-	publicEnv, _ := object(list(public["providers"])[0])["env"].([]string)
+	public = store.PublicModels(allKinds)
+	publicEnv, _ = object(list(public["providers"])[0])["env"].([]string)
 	if len(publicEnv) != 0 {
 		t.Fatalf("expected non-program provider to drop env, got %#v", publicEnv)
 	}
-	configured := secrets.ConfiguredValues(store.Current())
-	if slices.Contains(configured, "sk-codex-new") || slices.Contains(configured, "secret-should-drop") {
+	configured = secrets.ConfiguredValues(store.Current())
+	if slices.Contains(configured, "legacy-secret") || slices.Contains(configured, "secret-should-drop") {
 		t.Fatalf("non-program provider must not retain env secrets: %#v", configured)
 	}
 }
