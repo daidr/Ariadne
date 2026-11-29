@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import type { ArtifactCommentElement } from '@ariadne/core'
-import type { NodeViewProps } from '@dou-ui/flow'
+import { useFlowEditor, type NodeViewProps } from '@dou-ui/flow'
 import { CloseIcon, MousePointerClickIcon, SlidersIcon } from '@dou-ui/icons'
 import { DouButton, DouPopover, DouTag, DouText } from 'dou-ui'
 import { computed, inject, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { t } from '../i18n'
-import { PROTOTYPE_TWEAKS_BRIDGE_KEY, registerPrototypeInspector } from './prototype-bridge'
+import {
+  PROTOTYPE_TWEAKS_BRIDGE_KEY,
+  isEmbeddedPrototypeNode,
+  registerEmbeddedPrototypeController,
+  registerPrototypeInspector,
+} from './prototype-bridge'
 import {
   PROTOTYPE_DEFAULT_VIEWPORT_HEIGHT,
   PROTOTYPE_DEFAULT_VIEWPORT_WIDTH,
@@ -27,6 +32,44 @@ import {
 import PrototypeTweaksPanel from './PrototypeTweaksPanel.vue'
 
 const props = defineProps<NodeViewProps<PrototypeNodeData>>()
+
+function tryUseFlowEditor() {
+  try {
+    return useFlowEditor()
+  } catch {
+    return null
+  }
+}
+
+const flowEditor = tryUseFlowEditor()
+const parentOption = computed(() => {
+  const doc = flowEditor?.doc.value
+  if (!doc || !isEmbeddedPrototypeNode(props.node, doc)) return null
+  return doc.nodes.find((n) => n.id === props.node.parent) ?? null
+})
+const isEmbedded = computed(() => parentOption.value !== null)
+const isFlush = computed(() => {
+  const parent = parentOption.value
+  if (!parent || typeof parent.width !== 'number' || typeof props.node.width !== 'number') {
+    return false
+  }
+  return (
+    Math.abs(props.node.x - parent.x) <= 2 &&
+    Math.abs(props.node.x + props.node.width - (parent.x + parent.width)) <= 2
+  )
+})
+const isFlushBottom = computed(() => {
+  const parent = parentOption.value
+  if (
+    !isFlush.value ||
+    !parent ||
+    typeof parent.height !== 'number' ||
+    typeof props.node.height !== 'number'
+  ) {
+    return false
+  }
+  return Math.abs(props.node.y + props.node.height - (parent.y + parent.height)) <= 2
+})
 
 const rootEl = useTemplateRef<HTMLElement>('rootEl')
 const iframeEl = useTemplateRef<HTMLIFrameElement>('iframeEl')
@@ -248,9 +291,16 @@ const viewportHeight = computed(() =>
     : PROTOTYPE_DEFAULT_VIEWPORT_HEIGHT,
 )
 
-const stageWidth = computed(() => Math.max((props.node.width ?? 480) - 2, 1))
+const headerHeight = computed(() => (isEmbedded.value ? 0 : PROTOTYPE_HEADER_HEIGHT))
+const borderInsetX = computed(() => (isEmbedded.value && isFlush.value ? 0 : 2))
+const borderInsetY = computed(() => {
+  if (!isEmbedded.value) return 2
+  if (!isFlush.value) return 2
+  return isFlushBottom.value ? 1 : 2
+})
+const stageWidth = computed(() => Math.max((props.node.width ?? 480) - borderInsetX.value, 1))
 const stageHeight = computed(() =>
-  Math.max((props.node.height ?? 336) - PROTOTYPE_HEADER_HEIGHT - 2, 1),
+  Math.max((props.node.height ?? 336) - headerHeight.value - borderInsetY.value, 1),
 )
 
 const scale = computed(() =>
@@ -293,7 +343,11 @@ function onWindowPointerDown(event: PointerEvent) {
   const target = event.target as Node | null
   if (!target || !rootEl.value) return
   if (rootEl.value.contains(target)) return
-  if (target instanceof Element && target.closest('.tweaks-panel')) return
+  if (target instanceof Element) {
+    if (target.closest('.tweaks-panel')) return
+    const host = target.closest('[data-proto-controls-for]')
+    if (host?.getAttribute('data-proto-controls-for') === props.node.id) return
+  }
   exitInteract()
 }
 
@@ -375,6 +429,37 @@ onBeforeUnmount(() => {
 const displayTitle = computed(() => props.data.title || t('artifact.prototype.defaultTitle'))
 const sizeLabel = computed(() => `${viewportWidth.value}×${viewportHeight.value}`)
 const titleTooltip = computed(() => `${displayTitle.value} (${sizeLabel.value})`)
+const showSend = computed(() => !!tweaksBridge)
+
+watch(
+  () => props.node.id,
+  (nodeId, _, onCleanup) => {
+    if (!flowEditor?.doc) return
+    const unregister = registerEmbeddedPrototypeController(flowEditor.doc, nodeId, {
+      nodeId,
+      viewportWidth,
+      viewportHeight,
+      sizeLabel,
+      tweakSpecs,
+      liveValues,
+      modifiedCount,
+      interacting,
+      tweaksOpen,
+      showSend,
+      canSend: canSendTweaks,
+      sending: sendingTweaks,
+      sent: tweaksSent,
+      enterInteract,
+      exitInteract,
+      onTweakChange,
+      onTweakReset,
+      onTweakSend,
+    })
+    onCleanup(unregister)
+  },
+  { immediate: true },
+)
+
 const cardWidth = computed(() =>
   typeof props.node.width === 'number' && props.node.width > 0
     ? props.node.width
@@ -389,8 +474,17 @@ const headerLayout = computed(() =>
 </script>
 
 <template>
-  <div ref="rootEl" class="proto-node" :class="{ 'is-interacting': interacting }">
-    <div class="proto-head">
+  <div
+    ref="rootEl"
+    class="proto-node"
+    :class="{
+      'is-interacting': interacting,
+      'is-embedded': isEmbedded,
+      'is-flush': isFlush,
+      'is-flush-bottom': isFlushBottom,
+    }"
+  >
+    <div v-if="!isEmbedded" class="proto-head">
       <div class="proto-title">
         <DouText weight="medium" size="sm" truncate class="proto-title-text" :title="titleTooltip">
           {{ displayTitle }}
@@ -537,6 +631,30 @@ const headerLayout = computed(() =>
   overflow: hidden;
   border-radius: calc(var(--dou-flow-editor-node-radius, var(--dou-radius-container)) - 1px);
   background: var(--dou-color-bg-surface);
+}
+
+.proto-node.is-embedded {
+  box-sizing: border-box;
+  border-radius: 0;
+  background: var(--dou-color-bg-canvas);
+}
+
+.proto-node.is-embedded.is-flush {
+  border-top: 1px solid var(--dou-color-border-subtle);
+}
+
+.proto-node.is-embedded.is-flush:not(.is-flush-bottom) {
+  border-bottom: 1px solid var(--dou-color-border-subtle);
+}
+
+.proto-node.is-embedded.is-flush-bottom {
+  border-radius: 0 0 calc(var(--dou-flow-editor-node-radius, var(--dou-radius-container)) - 1px)
+    calc(var(--dou-flow-editor-node-radius, var(--dou-radius-container)) - 1px);
+}
+
+.proto-node.is-embedded:not(.is-flush) {
+  border: 1px solid var(--dou-color-border-subtle);
+  border-radius: calc(var(--dou-flow-editor-node-radius, var(--dou-radius-container)) - 2px);
 }
 
 .proto-node.is-interacting::after {

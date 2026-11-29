@@ -593,6 +593,14 @@ func applyBoardItem(node, input args, resolvedImages map[string]boardPicture, re
 	if width <= 0 {
 		width = size[0]
 	}
+	if kind == "text" {
+		w, _ := boardTextSize(kind, text(data, "text"), width, max(asNumber(node["height"]), size[1]), widthSpecified)
+		node["width"] = w
+		if _, heightSpecified := input["height"].(float64); !heightSpecified {
+			delete(node, "height")
+		}
+		return nil
+	}
 	node["width"], node["height"] = boardTextSize(kind, text(data, "text"), width, max(asNumber(node["height"]), size[1]), widthSpecified)
 	return nil
 }
@@ -738,7 +746,11 @@ func bounds(node args) boardBox {
 		w = 160
 	}
 	if h <= 0 {
-		h = 90
+		if boardKind(node) == "text" {
+			h = boardTextNodeHeight(text(objectField(node, "data"), "text"), w)
+		} else {
+			h = 90
+		}
 	}
 	return boardBox{asNumber(node["x"]), asNumber(node["y"]), w, h}
 }

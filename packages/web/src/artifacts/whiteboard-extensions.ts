@@ -4,6 +4,7 @@ import { decisionGroupNode } from './decision-group-node'
 import { optionNode } from './option-node'
 import { pendingNode } from './pending-node'
 import { prototypeNode } from './prototype-node'
+import './whiteboard-nodes.css'
 
 /** Options the agent lays out for the user to compare and pick, prototypes, and placeholders. */
 const options = defineFlowExtension({

@@ -385,6 +385,19 @@ func prototypeCardSize(viewportWidth, viewportHeight int, targetWidth float64) (
 	return w, bodyH + prototypeHeaderHeight
 }
 
+// embeddedPrototypeHeight computes the height of a headerless prototype embedded flush inside an
+// option card, reserving 1px for the top divider (and 1px bottom divider when followed by more items).
+func embeddedPrototypeHeight(viewportWidth, viewportHeight int, stageWidth float64, flushBottom bool) float64 {
+	vw := float64(max(viewportWidth, 240))
+	vh := float64(max(viewportHeight, 240))
+	stageH := min(max(math.Round(stageWidth*vh/vw), 180.0), 620.0)
+	borderY := 2.0
+	if flushBottom {
+		borderY = 1.0
+	}
+	return stageH + borderY
+}
+
 func prototypeNodeData(proto boardPrototype, existing args) args {
 	data := objectField(existing, "data")
 	delete(data, "shape")

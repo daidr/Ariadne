@@ -387,6 +387,7 @@ func documentLead(content string) string {
 	}
 	return lead
 }
+
 type artifactMetadata struct {
 	preview        any
 	hasPrototype   bool
@@ -546,7 +547,11 @@ func artifactPreview(kind, content string) any {
 						}
 					}
 					if len(texts) < 6 {
-						for _, field := range []string{"text", "title", "label"} {
+						fields := []string{"text", "title", "label"}
+						if nodeType == "option" {
+							fields = []string{"title", "label", "text"}
+						}
+						for _, field := range fields {
 							if text, ok := data[field].(string); ok && projectsettings.Trim(text) != "" {
 								texts = append(texts, text)
 								break
@@ -645,6 +650,7 @@ func artifactPreview(kind, content string) any {
 	}
 	return object{"kind": "document", "excerpt": text, "lead": documentLead(shown)}
 }
+
 // LightweightArtifactContent trims bulky inline payloads that are not needed
 // when rendering a thumbnail (currently inline HTML inside whiteboard prototype
 // nodes). Original content is returned unchanged when nothing needs trimming.

@@ -1,18 +1,29 @@
 <script setup lang="ts">
 import { useFlowEditor, type NodeViewProps } from '@dou-ui/flow'
-import { CheckCircleIcon } from '@dou-ui/icons'
-import { DouButton, DouTag, DouText } from 'dou-ui'
+import { CheckCircleIcon, CloseIcon, MousePointerClickIcon, SlidersIcon } from '@dou-ui/icons'
+import { DouButton, DouPopover, DouTag, DouText } from 'dou-ui'
 import { computed } from 'vue'
 import { t } from '../i18n'
 import {
   optionGroupId,
   optionPickMode,
+  resolveOptionEmbeddedHeaderLayout,
   resolveOptionNoteLayout,
   type DecisionGroupData,
 } from './decision-groups'
 import type { OptionNodeData } from './option-node'
+import { embeddedPrototypeForOption, getEmbeddedPrototypeController } from './prototype-bridge'
+import {
+  PROTOTYPE_DEFAULT_VIEWPORT_HEIGHT,
+  PROTOTYPE_DEFAULT_VIEWPORT_WIDTH,
+  type PrototypeNodeData,
+} from './prototype-tweaks'
+import PrototypeTweaksPanel from './PrototypeTweaksPanel.vue'
 
-/** An option's frame: its title, optional recommendation badge, wrapped note, and pick action. */
+/**
+ * An option card: title, optional recommendation badge, wrapped note, optional fused embedded
+ * prototype controls, optional inline pure-text body, and pick action.
+ */
 const props = defineProps<NodeViewProps<OptionNodeData>>()
 const { doc, transact } = useFlowEditor()
 
@@ -34,8 +45,82 @@ const minChildOffset = computed<number | null>(() => {
   return Number.isFinite(minOffset) ? minOffset : null
 })
 
+const hasChildren = computed(() => minChildOffset.value !== null)
+const inlineText = computed(() => {
+  if (hasChildren.value) return ''
+  const raw = props.data.text
+  return typeof raw === 'string' && raw.trim() ? raw : ''
+})
+const hasInlineBody = computed(() => inlineText.value.length > 0)
+const inlineBodyStyle = computed(() =>
+  hasInlineBody.value && typeof props.node.height === 'number' && props.node.height > 0
+    ? { minHeight: `${Math.max(0, props.node.height - 2)}px` }
+    : undefined,
+)
+
 const noteLayout = computed(() =>
   resolveOptionNoteLayout(props.data.note, props.node.height ?? 280, minChildOffset.value),
+)
+
+const embeddedProto = computed(() => embeddedPrototypeForOption(doc.value, props.node.id))
+const protoCtrl = computed(() => getEmbeddedPrototypeController(doc, embeddedProto.value?.id))
+
+const embeddedControls = computed(() => {
+  const ctrl = protoCtrl.value
+  if (!ctrl) return null
+  return {
+    nodeId: ctrl.nodeId,
+    sizeLabel: ctrl.sizeLabel.value,
+    tweakSpecs: ctrl.tweakSpecs.value,
+    liveValues: ctrl.liveValues.value,
+    modifiedCount: ctrl.modifiedCount.value,
+    interacting: ctrl.interacting.value,
+    tweaksOpen: ctrl.tweaksOpen.value,
+    showSend: ctrl.showSend.value,
+    canSend: ctrl.canSend.value,
+    sending: ctrl.sending.value,
+    sent: ctrl.sent.value,
+    setTweaksOpen: (next: boolean) => {
+      ctrl.tweaksOpen.value = next
+    },
+    enterInteract: ctrl.enterInteract,
+    exitInteract: ctrl.exitInteract,
+    onTweakChange: ctrl.onTweakChange,
+    onTweakReset: ctrl.onTweakReset,
+    onTweakSend: ctrl.onTweakSend,
+  }
+})
+
+const protoSizeLabel = computed(() => {
+  if (embeddedControls.value) return embeddedControls.value.sizeLabel
+  const proto = embeddedProto.value
+  if (!proto) return ''
+  const data = proto.data as PrototypeNodeData | undefined
+  const vw =
+    typeof data?.viewportWidth === 'number' && data.viewportWidth > 0
+      ? data.viewportWidth
+      : PROTOTYPE_DEFAULT_VIEWPORT_WIDTH
+  const vh =
+    typeof data?.viewportHeight === 'number' && data.viewportHeight > 0
+      ? data.viewportHeight
+      : PROTOTYPE_DEFAULT_VIEWPORT_HEIGHT
+  return `${vw}×${vh}`
+})
+
+const titleTooltip = computed(() =>
+  protoSizeLabel.value ? `${props.data.title} (${protoSizeLabel.value})` : props.data.title,
+)
+
+const cardWidth = computed(() =>
+  typeof props.node.width === 'number' && props.node.width > 0 ? props.node.width : 512,
+)
+
+const embeddedHeaderLayout = computed(() =>
+  resolveOptionEmbeddedHeaderLayout(cardWidth.value, {
+    hasTweaks: (embeddedControls.value?.tweakSpecs.length ?? 0) > 0,
+    interacting: embeddedControls.value?.interacting ?? false,
+    hasRecommended: Boolean(props.data.recommended),
+  }),
 )
 
 function pick() {
@@ -64,7 +149,10 @@ function pick() {
       'is-chosen': data.chosen,
       'is-recommended': data.recommended && !data.chosen,
       'is-confirmed-dim': groupConfirmed && !data.chosen,
+      'has-inline-body': hasInlineBody,
+      'has-embedded-proto': Boolean(embeddedProto),
     }"
+    :style="inlineBodyStyle"
   >
     <div
       class="option-head"
@@ -75,7 +163,13 @@ function pick() {
     >
       <div v-if="noteLayout.mode === 'compact'" class="option-head-main">
         <div class="option-title">
-          <DouText weight="medium" size="sm" truncate class="option-title-text" :title="data.title">
+          <DouText
+            weight="medium"
+            size="sm"
+            truncate
+            class="option-title-text"
+            :title="titleTooltip"
+          >
             {{ data.title }}
           </DouText>
           <DouTag v-if="data.recommended" size="sm" tone="neutral" class="option-recommended-badge">
@@ -94,27 +188,130 @@ function pick() {
       </div>
 
       <div v-else class="option-title">
-        <DouText weight="medium" truncate class="option-title-text" :title="data.title">
+        <DouText weight="medium" truncate class="option-title-text" :title="titleTooltip">
           {{ data.title }}
         </DouText>
         <DouTag v-if="data.recommended" size="sm" tone="neutral" class="option-recommended-badge">
           {{ t('artifact.option.recommended') }}
         </DouTag>
+        <DouText
+          v-if="embeddedProto && embeddedHeaderLayout.showSize && protoSizeLabel"
+          variant="tertiary"
+          size="sm"
+          class="option-proto-size"
+          :title="protoSizeLabel"
+        >
+          {{ protoSizeLabel }}
+        </DouText>
       </div>
 
-      <DouButton
-        size="sm"
-        class="option-pick"
-        :variant="data.chosen ? 'soft' : 'ghost'"
-        :tone="data.chosen ? 'primary' : 'neutral'"
-        :disabled="readonly"
-        :aria-pressed="!!data.chosen"
-        @pointerdown.stop
-        @click.stop="pick"
-      >
-        <template v-if="data.chosen" #leading><CheckCircleIcon /></template>
-        {{ data.chosen ? t('artifact.option.chosen') : t('artifact.option.choose') }}
-      </DouButton>
+      <div class="option-actions" data-dou-nodrag @pointerdown.stop>
+        <div
+          v-if="embeddedControls"
+          class="option-proto-actions"
+          :data-proto-controls-for="embeddedControls.nodeId"
+        >
+          <DouPopover
+            v-if="embeddedControls.tweakSpecs.length > 0"
+            :open="embeddedControls.tweaksOpen"
+            placement="right-start"
+            width="auto"
+            :aria-label="t('artifact.prototype.tweaksTitle')"
+            @update:open="embeddedControls.setTweaksOpen"
+          >
+            <DouButton
+              size="xs"
+              class="option-proto-btn"
+              :variant="
+                embeddedControls.tweaksOpen || embeddedControls.modifiedCount > 0 ? 'soft' : 'ghost'
+              "
+              :tone="embeddedControls.modifiedCount > 0 ? 'primary' : 'neutral'"
+              :aria-label="t('artifact.prototype.tweaksTitle')"
+              :title="t('artifact.prototype.tweaksTitle')"
+              @click.stop
+            >
+              <template #leading><SlidersIcon /></template>
+              <template v-if="!embeddedHeaderLayout.compactTweaks">
+                {{ t('artifact.prototype.tweaks') }}
+              </template>
+              <span
+                v-if="embeddedControls.modifiedCount > 0"
+                class="option-proto-tweak-count"
+                :class="{ 'is-compact': embeddedHeaderLayout.compactTweaks }"
+              >
+                {{ embeddedControls.modifiedCount }}
+              </span>
+            </DouButton>
+            <template #content>
+              <PrototypeTweaksPanel
+                :specs="embeddedControls.tweakSpecs"
+                :values="embeddedControls.liveValues"
+                :readonly="readonly"
+                :show-send="embeddedControls.showSend"
+                :can-send="embeddedControls.canSend"
+                :sending="embeddedControls.sending"
+                :sent="embeddedControls.sent"
+                @change="embeddedControls.onTweakChange"
+                @reset="embeddedControls.onTweakReset"
+                @send="embeddedControls.onTweakSend"
+              />
+            </template>
+          </DouPopover>
+
+          <template v-if="embeddedControls.interacting">
+            <DouTag
+              size="sm"
+              tone="primary"
+              class="option-proto-mode-tag"
+              :title="t('artifact.prototype.interacting')"
+            >
+              {{
+                embeddedHeaderLayout.compactModeTag
+                  ? t('artifact.prototype.interactingShort')
+                  : t('artifact.prototype.interacting')
+              }}
+            </DouTag>
+            <DouButton
+              size="xs"
+              variant="ghost"
+              class="option-proto-btn"
+              :aria-label="t('artifact.prototype.exitInteract')"
+              :title="t('artifact.prototype.exitInteract')"
+              @click.stop="embeddedControls.exitInteract"
+            >
+              <CloseIcon />
+            </DouButton>
+          </template>
+          <DouButton
+            v-else
+            size="xs"
+            variant="ghost"
+            class="option-proto-btn"
+            :aria-label="t('artifact.prototype.interact')"
+            :title="t('artifact.prototype.doubleClickHint')"
+            @click.stop="embeddedControls.enterInteract"
+          >
+            <template #leading><MousePointerClickIcon /></template>
+            <template v-if="!embeddedHeaderLayout.compactInteract">
+              {{ t('artifact.prototype.interact') }}
+            </template>
+          </DouButton>
+          <span class="option-action-sep" aria-hidden="true" />
+        </div>
+
+        <DouButton
+          size="sm"
+          class="option-pick"
+          :variant="data.chosen ? 'soft' : 'ghost'"
+          :tone="data.chosen ? 'primary' : 'neutral'"
+          :disabled="readonly"
+          :aria-pressed="!!data.chosen"
+          @click.stop="pick"
+        >
+          <template v-if="data.chosen" #leading><CheckCircleIcon /></template>
+          {{ data.chosen ? t('artifact.option.chosen') : t('artifact.option.choose') }}
+        </DouButton>
+      </div>
     </div>
 
     <div v-if="noteLayout.mode === 'block'" class="option-note">
@@ -128,6 +325,10 @@ function pick() {
       >
         {{ data.note }}
       </DouText>
+    </div>
+
+    <div v-if="hasInlineBody" class="option-body">
+      <div class="option-body-text">{{ inlineText }}</div>
     </div>
   </div>
 </template>
@@ -144,9 +345,12 @@ function pick() {
   transition: opacity 0.15s ease;
 }
 
+.option.has-inline-body {
+  height: auto;
+}
+
 .option.is-chosen {
-  background: color-mix(in oklab, var(--dou-color-primary) 4%, transparent);
-  box-shadow: inset 0 0 0 2px var(--dou-color-primary);
+  background: color-mix(in oklab, var(--dou-color-primary) 3.5%, transparent);
 }
 
 .option.is-confirmed-dim {
@@ -208,6 +412,63 @@ function pick() {
   flex: none;
 }
 
+.option-proto-size {
+  flex: none;
+  white-space: nowrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.option-actions {
+  display: flex;
+  flex: none;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+}
+
+.option-proto-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.option-proto-btn {
+  flex: none;
+}
+
+.option-proto-tweak-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--dou-color-primary);
+  color: var(--dou-color-primary-on);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.option-proto-tweak-count.is-compact {
+  margin-left: 0;
+}
+
+.option-proto-mode-tag {
+  flex: none;
+}
+
+.option-action-sep {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  margin: 0 3px;
+  background: var(--dou-color-border);
+}
+
 .option-pick {
   flex: none;
   flex-shrink: 0;
@@ -234,6 +495,26 @@ function pick() {
 .option-note-text {
   min-width: 0;
   line-height: 1.45;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.option-body {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 12px 14px;
+  border-top: 1px solid var(--dou-color-border-subtle);
+}
+
+.option-body-text {
+  min-width: 0;
+  color: var(--dou-color-text);
+  font-size: var(--dou-font-size-md);
+  line-height: 1.6;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
 }

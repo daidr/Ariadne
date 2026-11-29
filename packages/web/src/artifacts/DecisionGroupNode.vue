@@ -167,9 +167,17 @@ function onKeydown(event: KeyboardEvent) {
   gap: 6px;
 }
 
+.decision-group.is-decision .decision-group-head {
+  padding: 4px 14px 0 10px;
+}
+
 .decision-group-title {
   flex: 1;
   min-width: 0;
+}
+
+.decision-group.is-decision .decision-group-title {
+  font-weight: 600;
 }
 
 .decision-group-badge {
@@ -197,7 +205,7 @@ function onKeydown(event: KeyboardEvent) {
 
 .decision-group-note {
   min-width: 0;
-  padding: 0 12px 6px 34px;
+  padding: 0 14px 6px 36px;
   overflow: hidden;
   line-height: 1.3;
 }

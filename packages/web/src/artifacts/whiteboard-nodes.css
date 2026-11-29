@@ -1,0 +1,113 @@
+/*
+ * Visual hierarchy for Ariadne's custom whiteboard nodes inside @dou-ui/flow:
+ * - Decision groups recede into subtle canvas sections.
+ * - Option cards lift to clean primary surface cards.
+ * - Embedded prototypes shed their outer shell to fuse flush into their option card.
+ * - Legacy Ariadne `text` nodes that stored an estimated fixed height expand naturally.
+ */
+
+.dou-flow-editor__node.is-container:has(> .decision-group.is-decision) {
+  border-radius: calc(var(--dou-flow-editor-node-radius, var(--dou-radius-container)) + 4px);
+  box-shadow: none;
+}
+
+.dou-flow-editor__node.is-container:has(> .decision-group.is-decision):not(.is-drop-target) {
+  background-color: color-mix(in oklab, var(--dou-color-text) 2.2%, transparent);
+}
+
+.dou-flow-editor__node.is-container:has(> .decision-group.is-decision):not(.is-selected):not(
+    .is-drop-target
+  ) {
+  border-color: color-mix(in oklab, var(--dou-color-border) 58%, transparent);
+}
+
+.dou-flow-editor__node.is-container:has(> .decision-group.is-decision):not(.is-selected):not(
+    .is-drop-target
+  ):hover {
+  border-color: var(--dou-color-border);
+}
+
+.dou-flow-editor__node.is-container:has(> .decision-group.is-decision).is-selected {
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--dou-flow-editor-selected) 14%, transparent);
+}
+
+.dou-flow-editor__node.is-container:has(> .option):not(.is-drop-target) {
+  background-color: color-mix(
+    in oklab,
+    var(--dou-color-bg-surface) calc(100% - 42% * var(--dou-scheme-dark, 0)),
+    var(--dou-color-bg-muted)
+  );
+}
+
+.dou-flow-editor__node.is-container:has(> .option):not(.is-selected):not(.is-dragging) {
+  box-shadow: var(--dou-shadow-sm);
+}
+
+.dou-flow-editor__node.is-container:has(> .option):not(.is-selected):not(.is-drop-target) {
+  border-color: var(--dou-color-border);
+}
+
+.dou-flow-editor__node.is-container:has(> .option):not(.is-selected):not(.is-drop-target):hover {
+  border-color: var(--dou-flow-editor-node-border-hover, var(--dou-color-border-strong));
+}
+
+.dou-flow-editor__node.is-container.is-selected:has(> .option:not(.is-chosen)) {
+  border-color: var(--dou-flow-editor-selected);
+  box-shadow:
+    0 0 0 3px color-mix(in oklab, var(--dou-flow-editor-selected) 14%, transparent),
+    var(--dou-shadow-sm);
+}
+
+.dou-flow-editor__node.is-container.is-dragging:not(.is-selected):has(> .option:not(.is-chosen)) {
+  box-shadow: var(--dou-shadow-md);
+}
+
+.dou-flow-editor__node.is-container:has(> .option.is-chosen):not(.is-drop-target) {
+  border-color: var(--dou-color-primary);
+  box-shadow:
+    0 0 0 1px var(--dou-color-primary),
+    var(--dou-shadow-sm);
+}
+
+.dou-flow-editor__node.is-container.is-selected:has(> .option.is-chosen) {
+  border-color: var(--dou-color-primary);
+  box-shadow:
+    0 0 0 1px var(--dou-color-primary),
+    0 0 0 4px color-mix(in oklab, var(--dou-flow-editor-selected) 16%, transparent),
+    var(--dou-shadow-sm);
+}
+
+.dou-flow-editor__node.is-container:has(> .option.has-inline-body) {
+  height: auto !important;
+}
+
+/* Embedded prototype sheds the standalone node frame to merge cleanly into its option card. */
+.dou-flow-editor__node:has(> .proto-node.is-embedded) {
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+.dou-flow-editor__node:has(> .proto-node.is-embedded.is-flush-bottom) {
+  border-radius: 0 0 calc(var(--dou-flow-editor-node-radius, var(--dou-radius-container)) - 1px)
+    calc(var(--dou-flow-editor-node-radius, var(--dou-radius-container)) - 1px);
+}
+
+.dou-flow-editor__node:has(> .proto-node.is-embedded:not(.is-flush)) {
+  border-radius: calc(var(--dou-flow-editor-node-radius, var(--dou-radius-container)) - 2px);
+}
+
+.dou-flow-editor__node.is-selected:has(> .proto-node.is-embedded) {
+  border: 0;
+  box-shadow: inset 0 0 0 1.5px var(--dou-flow-editor-selected);
+}
+
+.dou-flow-editor__node.is-dragging:has(> .proto-node.is-embedded) {
+  box-shadow: var(--dou-shadow-md);
+}
+
+/* Legacy Ariadne boards persisted a fixed `height` on `text` nodes; let them size naturally. */
+.dou-flow-editor__node.is-bare:has(> .dou-whiteboard-node.is-text) {
+  height: auto !important;
+}

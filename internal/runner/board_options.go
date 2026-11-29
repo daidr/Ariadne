@@ -491,33 +491,39 @@ func (board *whiteboard) placeSingleOption(option boardOption, pick string, grou
 		effectiveNote = option.note
 	}
 	inset := optionHeaderInset(effectiveNote, frameWidth)
+	hasMedia := option.prototype != nil || len(option.baselinePictures) > 0 || len(option.pictures) > 0
 	var inner []args
 	cursor := y + inset
+	hasBelowProto := len(option.baselinePictures) > 0 || len(option.pictures) > 0 || option.text != ""
 	if option.prototype != nil {
-		protoWidth := frameWidth - 2*padding
-		_, protoHeight := prototypeCardSize(option.prototype.viewportWidth, option.prototype.viewportHeight, protoWidth)
+		protoWidth := frameWidth - 2
+		protoHeight := embeddedPrototypeHeight(option.prototype.viewportWidth, option.prototype.viewportHeight, protoWidth, !hasBelowProto)
 		protoID := option.id + "-prototype"
 		protoData := prototypeNodeData(*option.prototype, nodes[protoID])
 		inner = append(inner, args{
 			"id":     protoID,
 			"type":   "prototype",
 			"parent": option.id,
-			"x":      x + padding,
+			"x":      x + 1,
 			"y":      cursor,
 			"width":  protoWidth,
 			"height": protoHeight,
 			"data":   protoData,
 		})
-		cursor += protoHeight + gap
+		if hasBelowProto {
+			cursor += protoHeight + padding
+		} else {
+			cursor += protoHeight
+		}
 	}
 	if len(option.baselinePictures) > 0 && len(option.pictures) > 0 {
 		colWidth := (frameWidth - 2*padding - gap) / 2
-		const labelHeight = 26.0
+		const labelHeight = 32.0
 		leftX := x + padding
 		rightX := x + padding + colWidth + gap
 		inner = append(inner,
-			args{"id": option.id + "-baseline-label", "type": "text", "parent": option.id, "x": leftX, "y": cursor, "width": colWidth, "height": labelHeight, "data": args{"text": "参考 / 改动前"}},
-			args{"id": option.id + "-actual-label", "type": "text", "parent": option.id, "x": rightX, "y": cursor, "width": colWidth, "height": labelHeight, "data": args{"text": "实机结果"}},
+			args{"id": option.id + "-baseline-label", "type": "text", "parent": option.id, "x": leftX, "y": cursor, "width": colWidth, "data": args{"text": "参考 / 改动前"}},
+			args{"id": option.id + "-actual-label", "type": "text", "parent": option.id, "x": rightX, "y": cursor, "width": colWidth, "data": args{"text": "实机结果"}},
 		)
 		leftCursor := cursor + labelHeight + 6
 		for i, picture := range option.baselinePictures {
@@ -565,19 +571,41 @@ func (board *whiteboard) placeSingleOption(option boardOption, pick string, grou
 			cursor += h + gap
 		}
 	}
+	inlineText := !hasMedia && option.text != ""
 	if option.text != "" {
-		textWidth := frameWidth - 2*padding
-		height := boardTextNodeHeight(option.text, textWidth)
-		inner = append(inner, args{"id": option.id + "-text", "type": "text", "parent": option.id, "x": x + padding, "y": cursor,
-			"width": textWidth, "height": height, "data": args{"text": option.text}})
-		cursor += height + gap
+		if inlineText {
+			cursor += optionBodyTextHeight(option.text, frameWidth)
+		} else {
+			textWidth := frameWidth - 2*padding
+			height := boardTextNodeHeight(option.text, textWidth)
+			inner = append(inner, args{"id": option.id + "-text", "type": "text", "parent": option.id, "x": x + padding, "y": cursor,
+				"width": textWidth, "data": args{"text": option.text}})
+			cursor += height + gap
+		}
 	}
-	if len(inner) > 0 {
+	trailingGap := len(option.baselinePictures) > 0 || len(option.pictures) > 0 || (hasMedia && option.text != "")
+	if trailingGap {
 		cursor -= gap
 	}
-	height := max(cursor-y+padding, 120.0, asNumber(existing["height"]))
+	bottomPad := padding
+	if (option.prototype != nil && !hasBelowProto) || inlineText {
+		bottomPad = 1.0
+	}
+	minHeight := 120.0
+	for _, node := range board.Nodes {
+		if text(node, "parent") == option.id && !mine[text(node, "id")] {
+			box := bounds(node)
+			minHeight = max(minHeight, box.y+box.h-y+padding)
+		}
+	}
+	height := max(cursor-y+bottomPad, minHeight)
 	fields := objectField(existing, "data")
 	fields["title"] = option.title
+	if inlineText {
+		fields["text"] = option.text
+	} else {
+		delete(fields, "text")
+	}
 	if option.hasNote {
 		if option.note == "" {
 			delete(fields, "note")

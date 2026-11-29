@@ -208,6 +208,179 @@ describe('OptionNode layered header and note layout', () => {
     expect(wrapper.find('.option-note').exists()).toBe(false)
     expect(wrapper.find('.option-head.has-block-note').exists()).toBe(false)
     expect(wrapper.find('.option-head.is-compact-note').exists()).toBe(false)
+    expect(wrapper.find('.option-body').exists()).toBe(false)
     wrapper.unmount()
+  })
+
+  test('renders inline pure-text body inside OptionNode without clipping and hides it when children exist', () => {
+    const option: FlowNode<OptionNodeData> = {
+      id: 'opt-inline',
+      type: 'option',
+      x: 0,
+      y: 0,
+      width: 360,
+      height: 240,
+      data: {
+        title: '方案 B：纯文本说明',
+        note: '适合快速审阅文案细节',
+        text: '第一段说明文字。\n第二段最后一行必须完整显示，不能被裁切。',
+      },
+    }
+
+    const wrapper = mountOption(option)
+    expect(wrapper.classes()).toContain('has-inline-body')
+    expect(wrapper.find('.option-note').exists()).toBe(true)
+    expect(wrapper.get('.option-body-text').text()).toBe(
+      '第一段说明文字。\n第二段最后一行必须完整显示，不能被裁切。',
+    )
+    expect(wrapper.attributes('style')).toContain('min-height: 238px')
+    wrapper.unmount()
+
+    // When a legacy or mixed child node is present, OptionNode suppresses the inline body to avoid duplicates.
+    const mixedChild: FlowNode = {
+      id: 'opt-inline-image-1',
+      type: 'image',
+      parent: 'opt-inline',
+      x: 16,
+      y: 88,
+      width: 328,
+      height: 160,
+      data: { src: '/api/files/fil_demo' },
+    }
+    const mixedWrapper = mountOption(option, [mixedChild])
+    expect(mixedWrapper.classes()).not.toContain('has-inline-body')
+    expect(mixedWrapper.find('.option-body').exists()).toBe(false)
+    mixedWrapper.unmount()
+  })
+})
+
+describe('OptionNode and embedded PrototypeNode header fusion', () => {
+  const sampleHtml = `<!doctype html><html><head>
+    <script type="application/json" data-ariadne-tweaks>
+      [{"key":"accent","label":"主色","kind":"color","default":"#2563eb"}]
+    </script>
+  </head><body><button>Demo</button></body></html>`
+
+  test('hides embedded prototype header and routes tweaks and interact controls through OptionNode', async () => {
+    const option: FlowNode<OptionNodeData> = {
+      id: 'opt-proto',
+      type: 'option',
+      x: 100,
+      y: 100,
+      width: 512,
+      height: 361,
+      data: {
+        title: '方案 A：融合原型卡片',
+        recommended: true,
+      },
+    }
+    const embedded: FlowNode<PrototypeNodeData> = {
+      id: 'opt-proto-prototype',
+      type: 'prototype',
+      parent: 'opt-proto',
+      x: 101,
+      y: 140,
+      width: 510,
+      height: 320,
+      data: {
+        title: '方案 A：融合原型卡片',
+        html: sampleHtml,
+        viewportWidth: 1280,
+        viewportHeight: 800,
+      },
+    }
+    mockDoc.value = { version: 1, nodes: [option, embedded], edges: [] }
+
+    const protoWrapper = mount(PrototypeNode, {
+      props: {
+        node: embedded,
+        data: embedded.data!,
+        ports: [],
+        selected: false,
+        readonly: false,
+        updateData: vi.fn(),
+      },
+    })
+    const optionWrapper = mount(OptionNode, {
+      props: {
+        node: option,
+        data: option.data!,
+        ports: [],
+        selected: false,
+        readonly: false,
+        updateData: vi.fn(),
+      },
+    })
+
+    // Embedded prototype sheds its duplicate 36px header and marks flush classes.
+    expect(protoWrapper.find('.proto-head').exists()).toBe(false)
+    expect(protoWrapper.classes()).toContain('is-embedded')
+    expect(protoWrapper.classes()).toContain('is-flush')
+    expect(protoWrapper.classes()).toContain('is-flush-bottom')
+
+    // OptionNode hosts the prototype's Tweaks and Interact buttons in its single header.
+    const protoButtons = optionWrapper.findAll('.option-proto-btn')
+    expect(protoButtons).toHaveLength(2)
+    expect(optionWrapper.find('.option-pick').exists()).toBe(true)
+
+    // Clicking Interact in OptionNode switches PrototypeNode into interactive mode.
+    await protoButtons[1]!.trigger('click')
+    expect(protoWrapper.classes()).toContain('is-interacting')
+    expect(protoWrapper.get('.proto-iframe').classes()).toContain('is-interactive')
+    expect(optionWrapper.find('.option-proto-mode-tag').exists()).toBe(true)
+
+    // Clicking Exit Interact in OptionNode exits interactive mode cleanly.
+    const exitBtn = optionWrapper.findAll('.option-proto-btn').at(-1)
+    await exitBtn!.trigger('click')
+    expect(protoWrapper.classes()).not.toContain('is-interacting')
+    expect(optionWrapper.find('.option-proto-mode-tag').exists()).toBe(false)
+
+    optionWrapper.unmount()
+    protoWrapper.unmount()
+  })
+
+  test('keeps non-flush framing for legacy padded embedded prototypes while still removing duplicate header', () => {
+    const option: FlowNode<OptionNodeData> = {
+      id: 'opt-legacy-proto',
+      type: 'option',
+      x: 100,
+      y: 100,
+      width: 512,
+      height: 392,
+      data: { title: '旧版内嵌原型' },
+    }
+    const legacyEmbedded: FlowNode<PrototypeNodeData> = {
+      id: 'opt-legacy-proto-prototype',
+      type: 'prototype',
+      parent: 'opt-legacy-proto',
+      x: 116,
+      y: 140,
+      width: 480,
+      height: 336,
+      data: {
+        title: '旧版内嵌原型',
+        html: sampleHtml,
+        viewportWidth: 1280,
+        viewportHeight: 800,
+      },
+    }
+    mockDoc.value = { version: 1, nodes: [option, legacyEmbedded], edges: [] }
+
+    const protoWrapper = mount(PrototypeNode, {
+      props: {
+        node: legacyEmbedded,
+        data: legacyEmbedded.data!,
+        ports: [],
+        selected: false,
+        readonly: false,
+        updateData: vi.fn(),
+      },
+    })
+
+    expect(protoWrapper.find('.proto-head').exists()).toBe(false)
+    expect(protoWrapper.classes()).toContain('is-embedded')
+    expect(protoWrapper.classes()).not.toContain('is-flush')
+    expect(protoWrapper.classes()).not.toContain('is-flush-bottom')
+    protoWrapper.unmount()
   })
 })

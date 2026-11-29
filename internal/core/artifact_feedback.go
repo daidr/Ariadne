@@ -714,7 +714,7 @@ func describeBoardChanges(previous, current []object) []any {
 			continue
 		}
 		words := node.obj("data").str("text")
-		if words == "" && kind == "option" {
+		if kind == "option" {
 			words = boardNodeName(node)
 		}
 		if words != "" {

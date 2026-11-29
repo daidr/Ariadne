@@ -204,10 +204,39 @@ export function resolveOptionNoteLayout(
   }
   const available =
     minChildOffset !== null
-      ? Math.max(OPTION_NOTE_LINE_HEIGHT, minChildOffset - 44)
+      ? Math.max(OPTION_NOTE_LINE_HEIGHT, minChildOffset - 46)
       : Math.max(OPTION_NOTE_LINE_HEIGHT, cardHeight - 48)
   return {
     mode: 'block',
     maxLines: Math.max(1, Math.floor(available / OPTION_NOTE_LINE_HEIGHT)),
   }
+}
+
+export interface OptionEmbeddedHeaderLayout {
+  /** Whether viewport dimensions (e.g. `1280×800`) fit inline beside the option title. */
+  showSize: boolean
+  /** Whether the embedded Tweaks button collapses its text label to icon-only (+ modified count). */
+  compactTweaks: boolean
+  /** Whether the embedded Interact button collapses its text label to icon-only. */
+  compactInteract: boolean
+  /** Whether the interacting status tag uses compact wording. */
+  compactModeTag: boolean
+}
+
+/**
+ * Resolves header chrome density when an option card hosts a fused embedded prototype,
+ * keeping the option title, pick button, and prototype controls aligned without crowding.
+ */
+export function resolveOptionEmbeddedHeaderLayout(
+  cardWidth: number,
+  options: { hasTweaks: boolean; interacting: boolean; hasRecommended: boolean },
+): OptionEmbeddedHeaderLayout {
+  const width = Number.isFinite(cardWidth) && cardWidth > 0 ? cardWidth : 512
+  const { hasTweaks, interacting, hasRecommended } = options
+  const recPenalty = hasRecommended ? 44 : 0
+  const showSize = !interacting && width >= (hasTweaks ? 560 : 480) + recPenalty
+  const compactModeTag = interacting && width < 560 + recPenalty
+  const compactTweaks = hasTweaks && (width < 430 + recPenalty || interacting)
+  const compactInteract = !interacting && width < (hasTweaks ? 430 : 370) + recPenalty
+  return { showSize, compactTweaks, compactInteract, compactModeTag }
 }

@@ -10,6 +10,7 @@ import { whiteboardBlock } from '@dou-ui/editor/flow'
 import { markdownToBlocks } from '@dou-ui/editor/markdown'
 import '@dou-ui/editor/style.css'
 import '@dou-ui/flow/style.css'
+import './whiteboard-nodes.css'
 import { useReducedMotion, type CommentAction, type CommentThread } from 'dou-ui'
 import {
   computed,

@@ -11,7 +11,13 @@ const (
 	boardTextLineHeight = 24.0 // 16px * 1.5 in @dou-ui/flow `.is-text > .dou-whiteboard-node__text`
 	boardTextPadX       = 16.0 // 8px left + 8px right
 	boardTextPadY       = 8.0  // 4px top + 4px bottom
-	boardTextSafetyPad  = 8.0  // cushion for cross-platform font metrics and descenders
+	boardTextSafetyPad  = 14.0 // cushion for cross-platform font metrics and descenders
+
+	optionBodyFontSize   = 14.0 // --dou-font-size-md in OptionNode.vue `.option-body-text`
+	optionBodyLineHeight = 23.0 // 14px * 1.6 = 22.4px rounded up for safety
+	optionBodyPadX       = 28.0 // 2px outer border + 24px horizontal padding + 2px cushion
+	optionBodyPadY       = 26.0 // 1px divider + 10px top + 14px bottom + 1px cushion
+	optionBodySafetyPad  = 12.0 // cushion for cross-platform font metrics and descenders
 )
 
 func isWideBoardRune(r rune) bool {
@@ -56,6 +62,12 @@ func boardTextNodeHeight(content string, width float64) float64 {
 	return math.Round(lines*boardTextLineHeight + boardTextPadY + boardTextSafetyPad)
 }
 
+func optionBodyTextHeight(content string, frameWidth float64) float64 {
+	inner := max(optionBodyFontSize, frameWidth-optionBodyPadX)
+	lines := boardLineCount(content, optionBodyFontSize, inner)
+	return math.Round(lines*optionBodyLineHeight + optionBodyPadY + optionBodySafetyPad)
+}
+
 func boardTextSize(kind, content string, w, h float64, fixedWidth bool) (float64, float64) {
 	padX, padY, roomy := 16.0, 12.0, 1.0
 	switch kind {
@@ -95,7 +107,7 @@ func boardLineCount(content string, font, width float64) float64 {
 	if width <= 0 {
 		width = max(font, 16)
 	}
-	limit := max(font, width/1.08)
+	limit := max(font, width/1.10)
 	var total float64
 	for para := range strings.SplitSeq(content, "\n") {
 		if para == "" {

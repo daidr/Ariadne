@@ -131,9 +131,28 @@ func TestWhiteboardPrototypeStandaloneEmbeddedAndLargeFileStorage(t *testing.T) 
 		t.Fatalf("expected large prototype to spill to project file storage, got data=%+v", lData)
 	}
 
+	optLive := byID["opt-live"]
 	embedded := byID["opt-live-prototype"]
-	if embedded == nil || text(embedded, "parent") != "opt-live" || text(embedded, "type") != "prototype" {
-		t.Fatalf("expected embedded prototype inside opt-live, got %+v", embedded)
+	if optLive == nil || embedded == nil || text(embedded, "parent") != "opt-live" || text(embedded, "type") != "prototype" {
+		t.Fatalf("expected embedded prototype inside opt-live, got opt=%+v proto=%+v", optLive, embedded)
+	}
+	// Embedded prototype sits flush inside the option card's 1px border without a duplicate 36px header.
+	wantProtoW := asNumber(optLive["width"]) - 2
+	wantProtoH := embeddedPrototypeHeight(1280, 800, wantProtoW, true)
+	if asNumber(embedded["x"]) != asNumber(optLive["x"])+1 || asNumber(embedded["width"]) != wantProtoW {
+		t.Fatalf("expected embedded prototype flush horizontally (x=%.1f, w=%.1f), got x=%.1f, w=%.1f",
+			asNumber(optLive["x"])+1, wantProtoW, asNumber(embedded["x"]), asNumber(embedded["width"]))
+	}
+	if asNumber(embedded["y"]) != asNumber(optLive["y"])+40 || asNumber(embedded["height"]) != wantProtoH {
+		t.Fatalf("expected embedded prototype headerless flush vertically (y=%.1f, h=%.1f), got y=%.1f, h=%.1f",
+			asNumber(optLive["y"])+40, wantProtoH, asNumber(embedded["y"]), asNumber(embedded["height"]))
+	}
+	if asNumber(optLive["y"])+asNumber(optLive["height"]) != asNumber(embedded["y"])+asNumber(embedded["height"])+1 {
+		t.Fatalf("expected embedded prototype flush to option bottom border (optBottom=%.1f, protoBottom=%.1f)",
+			asNumber(optLive["y"])+asNumber(optLive["height"]), asNumber(embedded["y"])+asNumber(embedded["height"]))
+	}
+	if problems := board.problems(); len(problems) > 0 {
+		t.Fatalf("expected zero layout problems with flush embedded prototype, got %v", problems)
 	}
 
 	// Verify read_artifact summarizes prototypes without dumping raw HTML bodies.

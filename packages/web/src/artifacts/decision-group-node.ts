@@ -18,11 +18,34 @@ export const decisionGroupNode = defineNodeType<DecisionGroupData>({
     const data = node.data
     const label = data?.label || draw.messages.group
     const prefix = data?.round ? `[R${data.round}] ` : ''
+    const isDecision =
+      (typeof data?.round === 'number' && data.round > 0) ||
+      data?.pick === 'one' ||
+      data?.pick === 'many' ||
+      data?.confirmed === true
+    const frame = isDecision
+      ? `<rect x="0.5" y="0.5" width="${Math.max(0, draw.width - 1)}" height="${Math.max(0, draw.height - 1)}" rx="15.5" fill="${draw.escape(draw.color('color-mix(in oklab, var(--dou-color-text) 2.2%, transparent)'))}" stroke="${draw.escape(draw.color('color-mix(in oklab, var(--dou-color-border) 58%, transparent)'))}" stroke-width="1"/>`
+      : drawCard(draw, ['is-container'].concat(data?.collapsed ? ['is-collapsed'] : []))
+    const noteMarkup =
+      data?.note && !data?.collapsed
+        ? draw.text(
+            data.note,
+            { x: 14, y: 38, width: Math.max(0, draw.width - 28), height: 22 },
+            {
+              size: 12,
+              weight: 400,
+              color: draw.color('var(--dou-color-text-tertiary)'),
+              valign: 'middle',
+              nowrap: true,
+              lineHeight: 20,
+            },
+          )
+        : ''
     return (
-      drawCard(draw, ['is-container'].concat(data?.collapsed ? ['is-collapsed'] : [])) +
+      frame +
       draw.text(
         `${prefix}${label}`,
-        { x: 12, y: 0, width: Math.max(0, draw.width - 24), height: 40 },
+        { x: 14, y: 0, width: Math.max(0, draw.width - 28), height: 40 },
         {
           size: Number.parseFloat(title.fontSize) || 13,
           weight: title.fontWeight,
@@ -31,7 +54,8 @@ export const decisionGroupNode = defineNodeType<DecisionGroupData>({
           nowrap: true,
           lineHeight: 40,
         },
-      )
+      ) +
+      noteMarkup
     )
   },
 })

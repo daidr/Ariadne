@@ -301,36 +301,44 @@ func TestWhiteboardOptionNoteInsetAndPureTextHeight(t *testing.T) {
 	byID := boardItems(board.Nodes)
 
 	optPlain := byID["opt-plain"]
-	textPlain := byID["opt-plain-text"]
 	optWithNote := byID["opt-with-note"]
-	textWithNote := byID["opt-with-note-text"]
-	if optPlain == nil || textPlain == nil || optWithNote == nil || textWithNote == nil {
-		t.Fatalf("expected option and text child nodes to exist")
+	if optPlain == nil || optWithNote == nil {
+		t.Fatalf("expected option nodes to exist")
+	}
+	if byID["opt-plain-text"] != nil || byID["opt-with-note-text"] != nil {
+		t.Fatalf("expected pure-text options to inline body into option.data.text instead of creating child text nodes")
+	}
+	if got := text(objectField(optPlain, "data"), "text"); got != longMixedText {
+		t.Fatalf("expected opt-plain data.text to hold pure-text body, got %q", got)
+	}
+	if got := text(objectField(optWithNote, "data"), "text"); got != longMixedText {
+		t.Fatalf("expected opt-with-note data.text to hold pure-text body, got %q", got)
 	}
 
-	// Without note, child starts at y + 40.
-	if got := asNumber(textPlain["y"]) - asNumber(optPlain["y"]); got != 40 {
-		t.Fatalf("expected plain option child inset 40, got %.1f", got)
+	// Plain inline-text option height reserves 40px header + inline body height + 1px bottom border.
+	wantBodyH := optionBodyTextHeight(longMixedText, asNumber(optPlain["width"]))
+	if got, want := asNumber(optPlain["height"]), 40+wantBodyH+1; got != want || wantBodyH < 150 {
+		t.Fatalf("expected plain inline-text option height %.1f (body %.1f >= 150), got %.1f", want, wantBodyH, got)
 	}
-	// With multi-line note, child starts well below 40 (at least 88 for a 2+ line note).
-	noteInset := asNumber(textWithNote["y"]) - asNumber(optWithNote["y"])
-	if noteInset < 88 {
-		t.Fatalf("expected option with multi-line note to reserve >= 88px header inset, got %.1f", noteInset)
+	// With multi-line note, option reserves >= 88px header inset above the inline body.
+	wantNoteInset := optionHeaderInset(longNote, asNumber(optWithNote["width"]))
+	if wantNoteInset < 88 {
+		t.Fatalf("expected multi-line note inset >= 88, got %.1f", wantNoteInset)
 	}
-	// Text node height must use 24px line height + padding cushion and fit inside its option frame.
-	wantTextH := boardTextNodeHeight(longMixedText, asNumber(textPlain["width"]))
-	if got := asNumber(textPlain["height"]); got != wantTextH || got < 160 {
-		t.Fatalf("expected generous pure-text height %.1f (>=160), got %.1f", wantTextH, got)
-	}
-	if asNumber(textPlain["y"])+asNumber(textPlain["height"])+16 > asNumber(optPlain["y"])+asNumber(optPlain["height"]) {
-		t.Fatalf("expected plain option card height (%.1f) to leave bottom padding below text child", asNumber(optPlain["height"]))
-	}
-	if asNumber(textWithNote["y"])+asNumber(textWithNote["height"])+16 > asNumber(optWithNote["y"])+asNumber(optWithNote["height"]) {
-		t.Fatalf("expected noted option card height (%.1f) to leave bottom padding below text child", asNumber(optWithNote["height"]))
+	if got, want := asNumber(optWithNote["height"]), wantNoteInset+wantBodyH+1; got != want {
+		t.Fatalf("expected noted inline-text option height %.1f, got %.1f", want, got)
 	}
 	// Layout problem checker should report zero issues.
 	if problems := board.problems(); len(problems) > 0 {
 		t.Fatalf("expected zero whiteboard layout problems, got: %v", problems)
+	}
+	// read_artifact summary should include inline option text.
+	summary, err := agent.readArtifact(ctx, args{"artifactId": artifactID})
+	if err != nil {
+		t.Fatalf("readArtifact failed: %v", err)
+	}
+	if !strings.Contains(summary, "第二段补充说明") {
+		t.Fatalf("expected readArtifact summary to include inline option text, got:\n%s", summary)
 	}
 
 	// Updating without passing note preserves existing note inset; clearing note resets inset to 40.
@@ -352,8 +360,12 @@ func TestWhiteboardOptionNoteInsetAndPureTextHeight(t *testing.T) {
 		t.Fatal(err)
 	}
 	uByID := boardItems(updatedBoard.Nodes)
-	if got := asNumber(uByID["opt-with-note-text"]["y"]) - asNumber(uByID["opt-with-note"]["y"]); got != noteInset {
-		t.Fatalf("expected preserved note inset %.1f, got %.1f", noteInset, got)
+	updatedBodyH := optionBodyTextHeight("更新后的正文", asNumber(uByID["opt-with-note"]["width"]))
+	if got, want := asNumber(uByID["opt-with-note"]["height"]), max(wantNoteInset+updatedBodyH+1, 120.0); got != want {
+		t.Fatalf("expected preserved note option height %.1f, got %.1f", want, got)
+	}
+	if got := text(objectField(uByID["opt-with-note"], "data"), "note"); got != longNote {
+		t.Fatalf("expected existing note to be preserved, got %q", got)
 	}
 
 	if _, err := agent.updateWhiteboard(ctx, args{
@@ -374,10 +386,39 @@ func TestWhiteboardOptionNoteInsetAndPureTextHeight(t *testing.T) {
 		t.Fatal(err)
 	}
 	cByID := boardItems(clearedBoard.Nodes)
-	if got := asNumber(cByID["opt-with-note-text"]["y"]) - asNumber(cByID["opt-with-note"]["y"]); got != 40 {
-		t.Fatalf("expected cleared note inset 40, got %.1f", got)
+	if got, want := asNumber(cByID["opt-with-note"]["height"]), max(40+updatedBodyH+1, 120.0); got != want {
+		t.Fatalf("expected cleared note option height %.1f, got %.1f", want, got)
 	}
 	if _, exists := objectField(cByID["opt-with-note"], "data")["note"]; exists {
 		t.Fatalf("expected empty note to be deleted from option data")
+	}
+
+	// Standalone free-floating text items should omit persisted height so they expand naturally in the canvas.
+	if _, err := agent.updateWhiteboard(ctx, args{
+		"artifactId": artifactID,
+		"reason":     "add standalone text note",
+		"items": []any{
+			args{"id": "free-note", "kind": "text", "text": longMixedText},
+		},
+	}); err != nil {
+		t.Fatalf("updateWhiteboard standalone text failed: %v", err)
+	}
+	freeArt, err := repo.GetArtifact(ctx, artifactID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var freeBoard whiteboard
+	if err := json.Unmarshal([]byte(freeArt.Content), &freeBoard); err != nil {
+		t.Fatal(err)
+	}
+	freeNode := boardItems(freeBoard.Nodes)["free-note"]
+	if freeNode == nil {
+		t.Fatalf("expected standalone text node free-note to exist")
+	}
+	if _, hasHeight := freeNode["height"]; hasHeight {
+		t.Fatalf("expected standalone text node to omit fixed height, got %v", freeNode["height"])
+	}
+	if got := bounds(freeNode).h; got < 100 {
+		t.Fatalf("expected bounds() to estimate natural height for text node without stored height, got %.1f", got)
 	}
 }

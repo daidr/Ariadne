@@ -95,7 +95,7 @@ func (board whiteboard) summary(positions bool) (items, connectors []args) {
 				item["confirmed"] = true
 			}
 		case "option":
-			for _, key := range []string{"title", "note", "chosen", "group", "recommended", "pick"} {
+			for _, key := range []string{"title", "note", "text", "chosen", "group", "recommended", "pick"} {
 				if value := data[key]; value != nil && value != false && value != "" {
 					item[key] = value
 				}
