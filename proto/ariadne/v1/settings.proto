@@ -251,6 +251,7 @@ message ModelKind {
   LocalizedText title = 2;
   SettingsSchema settings = 3;
   bool program = 4;
+  bool supports_env = 5;
 }
 
 message ModelProviderView {

@@ -138,7 +138,7 @@ func (store *Store) UpdateModels(input any, kinds []sdk.ModelProviderInfo, valid
 						return err
 					}
 				}
-				if info.Program {
+				if info.SupportsEnv() {
 					var beforeEnv Object
 					if before != nil && before["kind"] == kind {
 						beforeEnv = object(before["env"])
@@ -363,7 +363,11 @@ func (store *Store) PublicModels(kinds []sdk.ModelProviderInfo) Object {
 		provider["settings"] = settings
 		provider["secretsSet"] = set
 		provider["headers"] = names(object(request["headers"]))
-		provider["env"] = names(object(provider["env"]))
+		if !known || info.SupportsEnv() {
+			provider["env"] = names(object(provider["env"]))
+		} else {
+			provider["env"] = []string{}
+		}
 		provider["extraBody"] = fallback(request["extraBody"], Object{})
 		provider["timeoutSeconds"] = request["timeoutSeconds"]
 		providers = append(providers, provider)
@@ -421,7 +425,7 @@ func (store *Store) DraftProvider(input any, kinds []sdk.ModelProviderInfo, vali
 		headers = cloneMap(object(object(before["request"])["headers"]))
 	}
 	var env Object
-	if info.Program {
+	if info.SupportsEnv() {
 		if rawEnv, exists := given["env"]; exists && rawEnv != nil {
 			var beforeEnv Object
 			if before != nil && before["kind"] == kind {
@@ -443,12 +447,10 @@ func (store *Store) DraftProvider(input any, kinds []sdk.ModelProviderInfo, vali
 			hint = append(hint, value)
 		}
 	}
-	if info.Program {
-		if len(env) > 0 {
-			settings["env"] = env
-		} else if _, inSchema := info.Settings.Properties["env"]; !inSchema {
-			delete(settings, "env")
-		}
+	if info.SupportsEnv() && len(env) > 0 {
+		settings["env"] = env
+	} else if _, inSchema := info.Settings.Properties["env"]; !inSchema {
+		delete(settings, "env")
 	}
 	return DraftProvider{Info: info, Settings: settings, Headers: headers, Hint: strings.Join(hint, " ")}, nil
 }

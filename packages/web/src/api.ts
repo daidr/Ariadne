@@ -382,6 +382,8 @@ export interface ModelKind {
   settings: SettingsSchema
   /** An agent program: request headers, body fields and timeout do not apply. */
   program?: boolean
+  /** Accepts custom process environment variables. */
+  supportsEnv?: boolean
 }
 
 /** A source as the form sends it: secrets typed in, `null` to clear one. */

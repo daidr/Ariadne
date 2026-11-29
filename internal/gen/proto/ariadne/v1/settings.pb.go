@@ -2065,6 +2065,7 @@ type ModelKind struct {
 	Title         *LocalizedText         `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	Settings      *SettingsSchema        `protobuf:"bytes,3,opt,name=settings,proto3" json:"settings,omitempty"`
 	Program       bool                   `protobuf:"varint,4,opt,name=program,proto3" json:"program,omitempty"`
+	SupportsEnv   bool                   `protobuf:"varint,5,opt,name=supports_env,json=supportsEnv,proto3" json:"supports_env,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2123,6 +2124,13 @@ func (x *ModelKind) GetSettings() *SettingsSchema {
 func (x *ModelKind) GetProgram() bool {
 	if x != nil {
 		return x.Program
+	}
+	return false
+}
+
+func (x *ModelKind) GetSupportsEnv() bool {
+	if x != nil {
+		return x.SupportsEnv
 	}
 	return false
 }
@@ -5871,12 +5879,13 @@ const file_ariadne_v1_settings_proto_rawDesc = "" +
 	"\vcache_write\x18\x05 \x01(\x01H\x01R\n" +
 	"cacheWrite\x88\x01\x01B\r\n" +
 	"\v_cache_readB\x0e\n" +
-	"\f_cache_write\"\xa2\x01\n" +
+	"\f_cache_write\"\xc5\x01\n" +
 	"\tModelKind\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12/\n" +
 	"\x05title\x18\x02 \x01(\v2\x19.ariadne.v1.LocalizedTextR\x05title\x126\n" +
 	"\bsettings\x18\x03 \x01(\v2\x1a.ariadne.v1.SettingsSchemaR\bsettings\x12\x18\n" +
-	"\aprogram\x18\x04 \x01(\bR\aprogram\"\xc7\x02\n" +
+	"\aprogram\x18\x04 \x01(\bR\aprogram\x12!\n" +
+	"\fsupports_env\x18\x05 \x01(\bR\vsupportsEnv\"\xc7\x02\n" +
 	"\x11ModelProviderView\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x12\n" +

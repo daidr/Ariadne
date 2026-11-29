@@ -35,12 +35,14 @@ func TestConnectProviderEnvAndProjectModels(t *testing.T) {
 
 	var seenListEnv map[string]any
 	var seenCheckEnv map[string]any
+	var seenCodexCheckEnv map[string]any
 	modelReg := models.New()
 	if _, err := modelReg.Register(sdk.ModelProvider{
 		Info: sdk.ModelProviderInfo{
-			Kind:    "claude-code",
-			Title:   sdk.LocalizedText{"zh-CN": "Claude Code", "en": "Claude Code"},
-			Program: true,
+			Kind:         "claude-code",
+			Title:        sdk.LocalizedText{"zh-CN": "Claude Code", "en": "Claude Code"},
+			Program:      true,
+			Capabilities: sdk.ModelProviderCapabilities{SupportsEnv: true},
 			Settings: sdk.SettingsSchema{
 				Type: "object",
 				Properties: map[string]sdk.SettingField{
@@ -57,6 +59,28 @@ func TestConnectProviderEnvAndProjectModels(t *testing.T) {
 		},
 		Check: func(_ context.Context, cfg map[string]any) (sdk.LocalizedText, error) {
 			seenCheckEnv, _ = cfg["env"].(map[string]any)
+			return nil, nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := modelReg.Register(sdk.ModelProvider{
+		Info: sdk.ModelProviderInfo{
+			Kind:    "codex",
+			Title:   sdk.LocalizedText{"zh-CN": "Codex", "en": "Codex"},
+			Program: true,
+			Settings: sdk.SettingsSchema{
+				Type: "object",
+				Properties: map[string]sdk.SettingField{
+					"command": {Type: "string", Default: "codex"},
+				},
+			},
+		},
+		Stream: func(_ context.Context, _ map[string]any, _ sdk.Request) iter.Seq[sdk.Part] {
+			return func(yield func(sdk.Part) bool) { yield(sdk.Part{Type: "text", Text: "ok"}) }
+		},
+		Check: func(_ context.Context, cfg map[string]any) (sdk.LocalizedText, error) {
+			seenCodexCheckEnv, _ = cfg["env"].(map[string]any)
 			return nil, nil
 		},
 	}); err != nil {
@@ -92,10 +116,20 @@ func TestConnectProviderEnvAndProjectModels(t *testing.T) {
 					{Name: "ANTHROPIC_AUTH_TOKEN", Value: "secret-12345"},
 				},
 			},
+			{
+				Id:       "p-codex",
+				Kind:     "codex",
+				Name:     "Codex",
+				Settings: mustStruct(t, map[string]any{"command": "codex"}),
+				Env: []*ariadnev1.SecretPair{
+					{Name: "IGNORED_CODEX_ENV", Value: "must-drop"},
+				},
+			},
 		},
 		Models: []*ariadnev1.ModelEntry{
 			{Id: "m-default", Provider: "p-cc", Model: "default", Efforts: &ariadnev1.StringList{Values: []string{"low", "medium", "high"}}},
 			{Id: "m-special", Provider: "p-cc", Model: "sonnet", Efforts: &ariadnev1.StringList{Values: []string{"low", "medium", "high"}}},
+			{Id: "m-codex", Provider: "p-codex", Model: "default"},
 		},
 		Roles: &ariadnev1.ModelRoles{
 			Thread:      &ariadnev1.RoleConfig{Model: new("m-default"), Effort: new("high")},
@@ -115,8 +149,20 @@ func TestConnectProviderEnvAndProjectModels(t *testing.T) {
 	if !slices.Equal(saveResp.Msg.GetSettings().GetProviders()[0].GetEnv(), []string{"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"}) {
 		t.Fatalf("returned provider env names = %v", saveResp.Msg.GetSettings().GetProviders()[0].GetEnv())
 	}
+	if len(saveResp.Msg.GetSettings().GetProviders()[1].GetEnv()) != 0 {
+		t.Fatalf("codex provider env should be empty, got %v", saveResp.Msg.GetSettings().GetProviders()[1].GetEnv())
+	}
+	if !saveResp.Msg.GetSettings().GetKinds()[0].GetSupportsEnv() {
+		t.Fatalf("claude-code kind should advertise supports_env=true")
+	}
+	if saveResp.Msg.GetSettings().GetKinds()[1].GetSupportsEnv() {
+		t.Fatalf("codex kind should advertise supports_env=false")
+	}
 	if seenCheckEnv["ANTHROPIC_AUTH_TOKEN"] != "secret-12345" {
 		t.Fatalf("provider Check env = %#v", seenCheckEnv)
+	}
+	if len(seenCodexCheckEnv) != 0 {
+		t.Fatalf("codex Check should not receive env, got %#v", seenCodexCheckEnv)
 	}
 
 	// 2. ListProviderModels accepts draft env (merging saved secret + new draft entry).

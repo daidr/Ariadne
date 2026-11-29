@@ -159,6 +159,10 @@ func TestAgentCLIValidateSettingsAndForgetContract(t *testing.T) {
 		if !provider.Info.HasStatefulSessions() || !provider.Info.PreservesModelOrder() || !provider.Info.PrefersDefaultModel() {
 			t.Fatalf("provider %s missing expected capabilities: %+v", kind, provider.Info)
 		}
+		wantSupportsEnv := kind != "codex"
+		if provider.Info.SupportsEnv() != wantSupportsEnv {
+			t.Fatalf("provider %s SupportsEnv() = %v, want %v", kind, provider.Info.SupportsEnv(), wantSupportsEnv)
+		}
 		if provider.Forget == nil {
 			t.Fatalf("provider %s missing Forget hook", kind)
 		}
