@@ -270,7 +270,22 @@ describe('Domain 1 ConnectRPC mappers', () => {
     expect(req.roles.coordinator).toEqual({})
 
     const protoSettings = create(ModelSettingsSchema, {
-      kinds: [],
+      kinds: [
+        {
+          kind: 'claude-code',
+          title: { values: { 'zh-CN': 'Claude Code', en: 'Claude Code' } },
+          settings: { type: 'object', properties: {} },
+          program: true,
+          supportsEnv: true,
+        },
+        {
+          kind: 'codex',
+          title: { values: { 'zh-CN': 'Codex', en: 'Codex' } },
+          settings: { type: 'object', properties: {} },
+          program: true,
+          supportsEnv: false,
+        },
+      ],
       providers: [
         {
           id: 'p1',
@@ -300,6 +315,13 @@ describe('Domain 1 ConnectRPC mappers', () => {
       showCost: true,
     })
     const decoded = fromProtoModelSettings(protoSettings)
+    expect(decoded.kinds[0]).toMatchObject({
+      kind: 'claude-code',
+      program: true,
+      supportsEnv: true,
+    })
+    expect(decoded.kinds[1]).toMatchObject({ kind: 'codex', program: true })
+    expect(decoded.kinds[1]?.supportsEnv).toBeUndefined()
     expect(decoded.providers[0]?.headerItems).toEqual([{ name: 'X-Test', value: '', secret: true }])
     expect(decoded.models[0]).toEqual({
       id: 'm1',

@@ -368,6 +368,7 @@ function fromProtoModelKind(kind: ProtoModelKind): ModelKind {
     title: fromProtoLocalizedText(kind.title),
     settings: fromProtoSettingsSchema(kind.settings),
     ...(kind.program ? { program: true } : {}),
+    ...(kind.supportsEnv ? { supportsEnv: true } : {}),
   }
 }
 

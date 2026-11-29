@@ -1020,10 +1020,11 @@ func toProtoModelSettings(raw map[string]any) *ariadnev1.ModelSettings {
 	kinds := make([]*ariadnev1.ModelKind, 0, len(kindsRaw))
 	for _, kind := range kindsRaw {
 		kinds = append(kinds, &ariadnev1.ModelKind{
-			Kind:     kind.Kind,
-			Title:    toProtoLocalizedText(kind.Title),
-			Settings: toProtoSettingsSchema(kind.Settings),
-			Program:  kind.Program,
+			Kind:        kind.Kind,
+			Title:       toProtoLocalizedText(kind.Title),
+			Settings:    toProtoSettingsSchema(kind.Settings),
+			Program:     kind.Program,
+			SupportsEnv: kind.SupportsEnv(),
 		})
 	}
 	providersRaw, _ := raw["providers"].([]any)

@@ -46,12 +46,14 @@ func findProviders(ctx sdk.FindContext) []sdk.FoundProvider {
 }
 
 func ModelProvider(sessions *agentruntime.Sessions, dataDir string) sdk.ModelProvider {
+	capabilities := agentruntime.ProgramCapabilities()
+	capabilities.SupportsEnv = false
 	return sdk.ModelProvider{
 		Info: sdk.ModelProviderInfo{
 			Kind:         ProviderKind,
 			Title:        agentruntime.Localized("Codex", "Codex"),
 			Program:      true,
-			Capabilities: agentruntime.ProgramCapabilities(),
+			Capabilities: capabilities,
 			Settings: agentruntime.CommandSchema(
 				DefaultCommand,
 				agentruntime.Localized("用它已登录的账号", "Uses the account it is signed in with"),
@@ -80,9 +82,8 @@ func ModelProvider(sessions *agentruntime.Sessions, dataDir string) sdk.ModelPro
 		},
 		Models: func(ctx context.Context, settings map[string]any, _ sdk.ModelListOptions) ([]sdk.ListedModel, error) {
 			command := agentruntime.StringSetting(settings, "command")
-			env := agentruntime.EnvSetting(settings)
 			listed, err := agentruntime.WithModelTempDir(dataDir, func(directory string) ([]sdk.ListedModel, error) {
-				return ListModels(ctx, Settings{Command: command, Env: env}, directory)
+				return ListModels(ctx, Settings{Command: command}, directory)
 			})
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -93,7 +94,7 @@ func ModelProvider(sessions *agentruntime.Sessions, dataDir string) sdk.ModelPro
 			return []sdk.ListedModel{{ID: "default"}}, nil
 		},
 		Check: func(_ context.Context, settings map[string]any) (sdk.LocalizedText, error) {
-			return agentruntime.CheckCommandWithEnv(commandFor(settings), agentruntime.EnvSetting(settings))
+			return agentruntime.CheckCommand(commandFor(settings))
 		},
 		Find: findProviders,
 	}

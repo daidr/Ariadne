@@ -117,6 +117,7 @@ func ProgramCapabilities() sdk.ModelProviderCapabilities {
 		StatefulSessions:   true,
 		PreserveModelOrder: true,
 		PreferDefaultModel: true,
+		SupportsEnv:        true,
 	}
 }
 

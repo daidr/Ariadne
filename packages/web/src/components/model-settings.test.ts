@@ -595,11 +595,12 @@ describe('ModelSettings', () => {
     expect(updatesTab()?.find('.dou-badge__mark').exists()).toBe(false)
   })
 
-  test('edits and saves custom environment variables for program providers (Claude Code / Codex / ACP)', async () => {
+  test('edits and saves custom environment variables for env-capable program providers (Claude Code / ACP / Antigravity)', async () => {
     const programKind: ModelSettings['kinds'][number] = {
       kind: 'claude-code',
       title: { 'zh-CN': 'Claude Code', en: 'Claude Code' },
       program: true,
+      supportsEnv: true,
       settings: {
         type: 'object',
         properties: {
@@ -793,16 +794,30 @@ describe('ModelSettings', () => {
     ])
   })
 
-  test('clears stored env when switching provider kind so model listing and saving succeed', async () => {
+  test('clears stored env when switching provider kind and hides env UI for Codex', async () => {
     const claudeKind: ModelSettings['kinds'][number] = {
       kind: 'claude-code',
       title: { 'zh-CN': 'Claude Code', en: 'Claude Code' },
       program: true,
+      supportsEnv: true,
       settings: {
         type: 'object',
         properties: {
           command: { type: 'string', title: { 'zh-CN': '命令', en: 'Command' }, default: 'claude' },
         },
+      },
+    }
+    const acpKind: ModelSettings['kinds'][number] = {
+      kind: 'acp',
+      title: { 'zh-CN': 'ACP agent', en: 'ACP agent' },
+      program: true,
+      supportsEnv: true,
+      settings: {
+        type: 'object',
+        properties: {
+          command: { type: 'string', title: { 'zh-CN': '命令', en: 'Command' } },
+        },
+        required: ['command'],
       },
     }
     const codexKind: ModelSettings['kinds'][number] = {
@@ -817,7 +832,7 @@ describe('ModelSettings', () => {
       },
     }
     const initial: ModelSettings = {
-      kinds: [openaiKind, claudeKind, codexKind],
+      kinds: [openaiKind, claudeKind, acpKind, codexKind],
       providers: [
         {
           id: 'p-cc',
@@ -875,28 +890,46 @@ describe('ModelSettings', () => {
     wrappers.push(wrapper)
     await flushPromises()
 
+    expect(wrapper.text()).toContain('环境变量')
     expect(wrapper.findAll('input.pairs-name, .pairs-name input')).toHaveLength(1)
 
-    // Switch provider kind from claude-code to codex.
+    // Switch provider kind from claude-code to acp (env-capable program).
     const kindSelect = wrapper.findComponent({ name: 'DouSelect' })
-    await kindSelect.vm.$emit('update:modelValue', 'codex')
+    await kindSelect.vm.$emit('update:modelValue', 'acp')
     await flushPromises()
 
-    // Old stored env entries are cleared and the env section collapses cleanly.
+    // Old stored env entries are cleared and the env section collapses cleanly while staying available.
+    expect(wrapper.text()).toContain('环境变量')
     expect(wrapper.findAll('input.pairs-name, .pairs-name input')).toHaveLength(0)
 
-    // Listing models sends empty env rather than stale stored claude-code env keys.
     const autocomplete = wrapper.findComponent({ name: 'DouAutocomplete' })
     const fetchSuggestions = autocomplete.props('fetch') as (query: string) => Promise<unknown>
     await fetchSuggestions('')
-    expect(listModelsSpy).toHaveBeenCalledWith({
+    expect(listModelsSpy).toHaveBeenLastCalledWith({
       id: 'p-cc',
-      kind: 'codex',
+      kind: 'acp',
       settings: { command: 'claude' },
       env: [],
     })
 
-    // Saving also sends empty env for the switched provider.
+    // Switch provider kind to codex (program without custom env support).
+    await kindSelect.vm.$emit('update:modelValue', 'codex')
+    await flushPromises()
+
+    // Codex shows neither env vars nor HTTP request options.
+    expect(wrapper.text()).not.toContain('环境变量')
+    expect(wrapper.text()).not.toContain('请求')
+    expect(wrapper.findAll('input.pairs-name, .pairs-name input')).toHaveLength(0)
+
+    // Listing models for Codex omits env completely.
+    await fetchSuggestions('')
+    expect(listModelsSpy).toHaveBeenLastCalledWith({
+      id: 'p-cc',
+      kind: 'codex',
+      settings: { command: 'claude' },
+    })
+
+    // Saving sends empty env for Codex.
     const saveButton = wrapper.findAll('button').find((btn) => btn.text().trim() === '保存')
     expect(saveButton).toBeTruthy()
     await saveButton!.trigger('click')

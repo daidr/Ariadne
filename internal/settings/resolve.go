@@ -193,12 +193,14 @@ func resolveConfig(config Object, role, givenEffort, projectEffort string, chose
 		request["maxTokens"] = chosen["maxTokens"]
 	}
 	ownedSettings, _ := clone(effective(info, object(provider["settings"])))
-	if info.Program {
+	if info.SupportsEnv() {
 		if env := cloneMap(object(provider["env"])); len(env) > 0 {
 			ownedSettings["env"] = env
 		} else if _, inSchema := info.Settings.Properties["env"]; !inSchema {
 			delete(ownedSettings, "env")
 		}
+	} else if _, inSchema := info.Settings.Properties["env"]; !inSchema {
+		delete(ownedSettings, "env")
 	}
 	result := &ResolvedModel{Provider: info, Settings: ownedSettings, Model: text(chosen["model"]), Label: modelLabel(config, chosen), Images: chosen["images"] != false, Effort: effort, Request: request, acceptedEfforts: accepted}
 	if size, ok := number(chosen["contextTokens"]); ok && size != 0 {

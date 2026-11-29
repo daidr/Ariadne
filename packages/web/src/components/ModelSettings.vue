@@ -195,6 +195,7 @@ const problemOf = (model: DraftModel) =>
   problems.value.find((problem) => problem.model === model.id)?.problem ?? null
 
 const kindOf = (kind: string) => kinds.value.find((k) => k.kind === kind)
+const supportsEnv = (kind: string) => !!kindOf(kind)?.supportsEnv
 const kindOptions = computed(() =>
   kinds.value.map((kind) => ({ value: kind.kind, label: lt(kind.title) ?? kind.kind })),
 )
@@ -352,6 +353,7 @@ function load(settings: ModelSettings) {
   kinds.value = settings.kinds
   providers.value = settings.providers.map((provider) => {
     const extra = Object.keys(provider.extraBody).length
+    const kind = kindOf(provider.kind)
     return {
       id: provider.id,
       kind: provider.kind,
@@ -362,13 +364,14 @@ function load(settings: ModelSettings) {
       env: storedPairs(provider.env ?? []),
       extraBody: extra ? JSON.stringify(provider.extraBody, null, 2) : '',
       timeoutSeconds: provider.timeoutSeconds,
-      advanced: !!(
-        extra ||
-        (provider.headerItems?.length ?? 0) ||
-        provider.headers.length ||
-        provider.timeoutSeconds ||
-        (provider.env?.length ?? 0)
-      ),
+      advanced: kind?.program
+        ? !!(kind.supportsEnv && (provider.env?.length ?? 0))
+        : !!(
+            extra ||
+            (provider.headerItems?.length ?? 0) ||
+            provider.headers.length ||
+            provider.timeoutSeconds
+          ),
     }
   })
   models.value = settings.models.map((model) => ({
@@ -695,7 +698,7 @@ const listings = new Map<string, { key: string; models: Promise<ListedModel[]> }
 const listProblems = ref<Record<string, string>>({})
 
 function listed(provider: DraftProvider): Promise<ListedModel[]> {
-  const draftEnv = kindOf(provider.kind)?.program
+  const draftEnv = supportsEnv(provider.kind)
     ? provider.env
         .filter((pair) => pair.name.trim() && (pair.stored || pair.value !== ''))
         .map((pair) => ({ name: pair.name.trim(), value: pair.value }))
@@ -916,8 +919,7 @@ async function saveModels(): Promise<boolean> {
         name: provider.name,
         settings: provider.settings,
         headers: headersInput(provider.headers),
-        env:
-          !kindOf(provider.kind) || kindOf(provider.kind)?.program ? pairsInput(provider.env) : [],
+        env: !kindOf(provider.kind) || supportsEnv(provider.kind) ? pairsInput(provider.env) : [],
         extraBody: bodies[at]!,
         timeoutSeconds: provider.timeoutSeconds || null,
       })),
@@ -1209,7 +1211,7 @@ async function saveModels(): Promise<boolean> {
                   </div>
                 </div>
                 <DouButton
-                  v-if="kindOf(provider.kind)?.program"
+                  v-if="supportsEnv(provider.kind)"
                   size="sm"
                   variant="ghost"
                   class="settings-more"
@@ -1223,7 +1225,7 @@ async function saveModels(): Promise<boolean> {
                   {{ t('settings.env') }}
                 </DouButton>
                 <SecretPairs
-                  v-if="provider.advanced && kindOf(provider.kind)?.program"
+                  v-if="provider.advanced && supportsEnv(provider.kind)"
                   v-model="provider.env"
                 />
                 <DouButton
