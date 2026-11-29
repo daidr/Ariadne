@@ -45,11 +45,12 @@ message StringList {
   repeated string values = 1;
 }
 
-// SecretPair represents a named secret entry (header or env var).
+// SecretPair represents a named header or env var entry.
 // An empty value instructs the server to keep the existing stored value.
 message SecretPair {
   string name = 1;
   string value = 2;
+  optional bool secret = 3;
 }
 
 // SecretPairList wraps a repeated SecretPair so callers can distinguish omitted vs empty.
@@ -253,6 +254,12 @@ message ModelKind {
   bool program = 4;
 }
 
+message ProviderHeaderView {
+  string name = 1;
+  string value = 2;
+  bool secret = 3;
+}
+
 message ModelProviderView {
   string id = 1;
   string kind = 2;
@@ -263,6 +270,7 @@ message ModelProviderView {
   google.protobuf.Struct extra_body = 7;
   optional int32 timeout_seconds = 8;
   repeated string env = 9;
+  repeated ProviderHeaderView header_items = 10;
 }
 
 message ModelProviderInput {
@@ -357,6 +365,7 @@ message DraftModelProviderInput {
   string kind = 2;
   google.protobuf.Struct settings = 3;
   optional SecretPairList env = 4;
+  optional SecretPairList headers = 5;
 }
 
 message ListProviderModelsRequest {

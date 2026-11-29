@@ -18,7 +18,9 @@ import {
   DouTabs,
   DouText,
   DouTextarea,
+  toast,
   useBreakpoints,
+  useClipboard,
   type AutocompleteOption,
   type CascaderOption,
   type CascaderValue,
@@ -39,7 +41,7 @@ import {
   TerminalIcon,
   TrashIcon,
 } from '@dou-ui/icons'
-import { computed, ref, watch, type Component, type ComputedRef, type Ref } from 'vue'
+import { computed, nextTick, ref, watch, type Component, type ComputedRef, type Ref } from 'vue'
 import {
   api,
   ApiError,
@@ -68,6 +70,12 @@ import UpdatesSettings from './UpdatesSettings.vue'
 import SettingsFields from './SettingsFields.vue'
 import SettingsLabelHelp from './SettingsLabelHelp.vue'
 import SecretPairs, { pairsInput, storedPairs, type DraftPair } from './SecretPairs.vue'
+import ProviderHeaders, {
+  headersInput,
+  storedHeaders,
+  type DraftHeader,
+} from './ProviderHeaders.vue'
+import RequestVarPicker from './RequestVarPicker.vue'
 import { modelLabels } from '../model-label'
 import { resolveWorkspaceLayout, type WorkspaceLayoutMode } from '../workspace-layout'
 
@@ -88,7 +96,7 @@ interface DraftProvider {
   name: string
   settings: Record<string, unknown>
   secretsSet: string[]
-  headers: DraftPair[]
+  headers: DraftHeader[]
   env: DraftPair[]
   /** The extra body fields as JSON text, checked on save. */
   extraBody: string
@@ -350,12 +358,13 @@ function load(settings: ModelSettings) {
       name: provider.name,
       secretsSet: provider.secretsSet,
       settings: { ...provider.settings },
-      headers: storedPairs(provider.headers),
+      headers: storedHeaders(provider.headerItems, provider.headers),
       env: storedPairs(provider.env ?? []),
       extraBody: extra ? JSON.stringify(provider.extraBody, null, 2) : '',
       timeoutSeconds: provider.timeoutSeconds,
       advanced: !!(
         extra ||
+        (provider.headerItems?.length ?? 0) ||
         provider.headers.length ||
         provider.timeoutSeconds ||
         (provider.env?.length ?? 0)
@@ -469,6 +478,7 @@ async function reloadKinds() {
       if (!saved || saved.kind !== provider.kind) continue
       provider.settings = { ...saved.settings }
       provider.secretsSet = [...saved.secretsSet]
+      provider.headers = storedHeaders(saved.headerItems, saved.headers)
       provider.env = storedPairs(saved.env ?? [])
     }
     if (cleanBefore) {
@@ -556,8 +566,83 @@ function presetModel(model: DraftModel) {
 
 function removeProvider(id: string) {
   providers.value = providers.value.filter((provider) => provider.id !== id)
+  headerRefs.delete(id)
+  extraBodyRefs.delete(id)
+  extraBodySelection.delete(id)
   // Its models go with it.
   for (const model of models.value.filter((m) => m.provider === id)) removeModel(model.id)
+}
+
+const clipboard = useClipboard()
+const headerRefs = new Map<string, InstanceType<typeof ProviderHeaders>>()
+const extraBodyRefs = new Map<string, InstanceType<typeof DouTextarea>>()
+const extraBodySelection = new Map<string, { start: number; end: number }>()
+
+function setHeaderRef(providerId: string, el: unknown) {
+  if (el && typeof el === 'object' && 'insertVariable' in el) {
+    headerRefs.set(providerId, el as InstanceType<typeof ProviderHeaders>)
+  } else {
+    headerRefs.delete(providerId)
+  }
+}
+
+function setExtraBodyRef(providerId: string, el: unknown) {
+  if (el && typeof el === 'object' && 'textarea' in el) {
+    extraBodyRefs.set(providerId, el as InstanceType<typeof DouTextarea>)
+  } else {
+    extraBodyRefs.delete(providerId)
+  }
+}
+
+function rememberExtraBodySelection(providerId: string, event: Event) {
+  const target = event.target
+  if (!(target instanceof HTMLTextAreaElement)) return
+  const start = target.selectionStart ?? target.value.length
+  const end = target.selectionEnd ?? start
+  extraBodySelection.set(providerId, { start, end })
+}
+
+async function copyVariable(token: string) {
+  try {
+    await clipboard.copy(token)
+    toast.success(t('settings.variableCopied', { name: token }))
+  } catch {
+    toast.danger(t('thread.copyFailed'))
+  }
+}
+
+async function onPickHeaderVar(provider: DraftProvider, token: string) {
+  const inserted = (await headerRefs.get(provider.id)?.insertVariable(token)) ?? false
+  if (!inserted) await copyVariable(token)
+}
+
+async function onPickExtraBodyVar(provider: DraftProvider, token: string) {
+  const textarea = extraBodyRefs.get(provider.id)?.textarea ?? null
+  const tracked = extraBodySelection.get(provider.id)
+  const isFocused = !!textarea && document.activeElement === textarea
+  if (!isFocused && !tracked) {
+    await copyVariable(token)
+    return
+  }
+  const rawStart = isFocused
+    ? (textarea.selectionStart ?? provider.extraBody.length)
+    : tracked!.start
+  const rawEnd = isFocused ? (textarea.selectionEnd ?? rawStart) : tracked!.end
+  const start = Math.max(0, Math.min(rawStart, provider.extraBody.length))
+  const end = Math.max(start, Math.min(rawEnd, provider.extraBody.length))
+  provider.extraBody = provider.extraBody.slice(0, start) + token + provider.extraBody.slice(end)
+  const nextPos = start + token.length
+  extraBodySelection.set(provider.id, { start: nextPos, end: nextPos })
+  await nextTick()
+  const el = extraBodyRefs.get(provider.id)?.textarea
+  if (el) {
+    el.focus()
+    try {
+      el.setSelectionRange(nextPos, nextPos)
+    } catch {
+      // ignore on elements that do not allow setting selection
+    }
+  }
 }
 
 function addModel(provider: string) {
@@ -615,7 +700,19 @@ function listed(provider: DraftProvider): Promise<ListedModel[]> {
         .filter((pair) => pair.name.trim() && (pair.stored || pair.value !== ''))
         .map((pair) => ({ name: pair.name.trim(), value: pair.value }))
     : undefined
-  const key = JSON.stringify([provider.kind, provider.settings, provider.secretsSet, draftEnv])
+  const draftHeaders =
+    kindOf(provider.kind) && !kindOf(provider.kind)!.program
+      ? provider.headers
+          .filter((pair) => pair.name.trim() && (pair.storedSecret || pair.value !== ''))
+          .map((pair) => ({ name: pair.name.trim(), value: pair.value, secret: pair.secret }))
+      : undefined
+  const key = JSON.stringify([
+    provider.kind,
+    provider.settings,
+    provider.secretsSet,
+    draftEnv,
+    draftHeaders,
+  ])
   const known = listings.get(provider.id)
   if (known?.key === key) return known.models
   const asked = api
@@ -624,6 +721,7 @@ function listed(provider: DraftProvider): Promise<ListedModel[]> {
       kind: provider.kind,
       settings: provider.settings,
       ...(draftEnv !== undefined ? { env: draftEnv } : {}),
+      ...(draftHeaders !== undefined ? { headers: draftHeaders } : {}),
     })
     .then(
       (result) => {
@@ -817,7 +915,7 @@ async function saveModels(): Promise<boolean> {
         kind: provider.kind,
         name: provider.name,
         settings: provider.settings,
-        headers: pairsInput(provider.headers),
+        headers: headersInput(provider.headers),
         env:
           !kindOf(provider.kind) || kindOf(provider.kind)?.program ? pairsInput(provider.env) : [],
         extraBody: bodies[at]!,
@@ -1147,15 +1245,37 @@ async function saveModels(): Promise<boolean> {
                     provider.advanced && kindOf(provider.kind) && !kindOf(provider.kind)!.program
                   "
                 >
-                  <DouFormItem :label="t('settings.headers')">
-                    <SecretPairs v-model="provider.headers" />
+                  <DouFormItem class="settings-field-vars">
+                    <template #label>
+                      <span class="settings-var-label">
+                        <span>{{ t('settings.headers') }}</span>
+                        <RequestVarPicker @select="onPickHeaderVar(provider, $event)" />
+                      </span>
+                    </template>
+                    <ProviderHeaders
+                      :ref="(el) => setHeaderRef(provider.id, el)"
+                      v-model="provider.headers"
+                    />
                   </DouFormItem>
-                  <DouFormItem :label="t('settings.extraBody')">
+                  <DouFormItem class="settings-field-vars">
+                    <template #label>
+                      <span class="settings-var-label">
+                        <span>{{ t('settings.extraBody') }}</span>
+                        <RequestVarPicker @select="onPickExtraBodyVar(provider, $event)" />
+                      </span>
+                    </template>
                     <DouTextarea
+                      :ref="(el) => setExtraBodyRef(provider.id, el)"
                       v-model="provider.extraBody"
                       :autosize="{ minRows: 2, maxRows: 10 }"
                       placeholder='{ "temperature": 0.2 }'
                       class="settings-code"
+                      @focus="rememberExtraBodySelection(provider.id, $event)"
+                      @blur="rememberExtraBodySelection(provider.id, $event)"
+                      @click="rememberExtraBodySelection(provider.id, $event)"
+                      @keyup="rememberExtraBodySelection(provider.id, $event)"
+                      @select="rememberExtraBodySelection(provider.id, $event)"
+                      @input="rememberExtraBodySelection(provider.id, $event)"
                     />
                   </DouFormItem>
                   <DouFormItem :label="t('settings.timeoutSeconds')" class="settings-narrow">
@@ -1440,6 +1560,24 @@ async function saveModels(): Promise<boolean> {
 
 .settings-more {
   align-self: flex-start;
+}
+
+.settings-field-vars :deep(.dou-form-item__label) {
+  align-items: center;
+}
+
+.settings-field-vars :deep(.dou-form-item__label-text) {
+  flex: 1;
+  display: flex;
+  width: 100%;
+}
+
+.settings-var-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
 }
 
 .settings-code :deep(textarea),

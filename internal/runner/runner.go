@@ -27,6 +27,7 @@ import (
 	"github.com/daidr/Ariadne/internal/models"
 	"github.com/daidr/Ariadne/internal/modelstep"
 	"github.com/daidr/Ariadne/internal/realtime"
+	"github.com/daidr/Ariadne/internal/requestvars"
 	"github.com/daidr/Ariadne/internal/searches"
 	"github.com/daidr/Ariadne/internal/secrets"
 	"github.com/daidr/Ariadne/internal/settings"
@@ -361,7 +362,7 @@ func asNumber(value any) float64 {
 	return 0
 }
 
-func recordCall(model *settings.ResolvedModel, effort string) *trace.RecordedCall {
+func recordCall(model *settings.ResolvedModel, effort string, extraBody map[string]any) *trace.RecordedCall {
 	record := &trace.RecordedCall{
 		Provider:         model.Provider.Kind,
 		Model:            model.Model,
@@ -370,8 +371,8 @@ func recordCall(model *settings.ResolvedModel, effort string) *trace.RecordedCal
 		StatefulSessions: model.Provider.HasStatefulSessions(),
 		ReasoningScope:   model.Provider.Capabilities.ReasoningScope,
 		MaxTokens:        int64(asNumber(model.Request["maxTokens"])),
+		ExtraBody:        extraBody,
 	}
-	record.ExtraBody, _ = model.Request["extraBody"].(map[string]any)
 	if effort != "" {
 		record.Effort = new(effort)
 	}
@@ -383,17 +384,33 @@ func recordCall(model *settings.ResolvedModel, effort string) *trace.RecordedCal
 	return record
 }
 
-func requestFor(model *settings.ResolvedModel, conversation string) sdk.Request {
-	request := sdk.Request{Model: model.Model, Effort: model.Effort, Conversation: conversation, MaxTokens: int64(asNumber(model.Request["maxTokens"]))}
-	request.ExtraBody, _ = model.Request["extraBody"].(map[string]any)
-	if headers, ok := model.Request["headers"].(map[string]any); ok {
-		request.Headers = map[string]string{}
-		for key, value := range headers {
-			if header, ok := value.(string); ok {
-				request.Headers[key] = header
-			}
-		}
+func (turn *turn) requestRole(ctx context.Context) string {
+	if turn.isReviewThread(ctx) {
+		return "reviewer"
 	}
+	return turn.conversation.Role
+}
+
+func (turn *turn) requestVars(sessionID, role, model string) requestvars.Context {
+	return requestvars.Context{
+		SessionID:      sessionID,
+		ConversationID: turn.conversation.ID,
+		ProjectID:      turn.conversation.ProjectID,
+		TurnID:         turn.id,
+		Role:           role,
+		Model:          model,
+	}
+}
+
+func requestFor(model *settings.ResolvedModel, conversation string, vars requestvars.Context) sdk.Request {
+	if vars.Model == "" {
+		vars.Model = model.Model
+	}
+	request := sdk.Request{Model: model.Model, Effort: model.Effort, Conversation: conversation, MaxTokens: int64(asNumber(model.Request["maxTokens"]))}
+	if extra, ok := model.Request["extraBody"].(map[string]any); ok {
+		request.ExtraBody = requestvars.ExpandExtraBody(extra, vars)
+	}
+	request.Headers = requestvars.ExpandHeadersMap(model.Request["headers"], vars)
 	return request
 }
 
@@ -500,7 +517,8 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 		} else {
 			turn.trackThreadInput(entries)
 		}
-		record := recordCall(model, model.Effort)
+		request := requestFor(model, conversation.ID, turn.requestVars(conversation.ID, turn.requestRole(ctx), model.Model))
+		record := recordCall(model, model.Effort, request.ExtraBody)
 		called, err := json.Marshal(record)
 		if err != nil {
 			return err
@@ -508,7 +526,6 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 		stepInput := core.StepInput{System: prompt.system, Tools: prompt.tools, Call: string(called), Images: model.Images}
 		chat, title := trace.ModelInput(ctx, turn.Repository, conversation.ProjectID, record, model.Images)
 		messages := append([]transcript.Message{{Role: "system", Content: prompt.system}}, transcript.ToMessages(entries, title, chat)...)
-		request := requestFor(model, conversation.ID)
 		request.Tools = prompt.specs
 		retries := int(asNumber(limits["modelRetries"]))
 		options := modelstep.Options{
@@ -538,10 +555,10 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 					return domainerr.New("error.compactionLoop", map[string]any{"count": turn.staleCompactions})
 				}
 				budget := transcript.UserWordBudget(float64(threshold))
-				ask := requestFor(model, "")
+				ask := requestFor(model, "", turn.requestVars(requestvars.SummarySessionID(conversation.ID, turn.id), "summary", model.Model))
 				ask.Effort = ""
 				ask.Messages = turn.withImages(ctx, transcript.SummaryRequest(entries, *cut, title, conversation.Role, chat, float64(budget)))
-				encoded, err := json.Marshal(recordCall(model, ""))
+				encoded, err := json.Marshal(recordCall(model, "", ask.ExtraBody))
 				if err != nil {
 					return err
 				}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/daidr/Ariadne/internal/core"
 	"github.com/daidr/Ariadne/internal/modelstep"
+	"github.com/daidr/Ariadne/internal/requestvars"
 	"github.com/daidr/Ariadne/internal/settings"
 	"github.com/daidr/Ariadne/internal/textutil"
 	"github.com/daidr/Ariadne/internal/transcript"
@@ -68,11 +69,11 @@ func (turn *turn) research(ctx context.Context, id, question, system string, mod
 	if !ok {
 		return "", errors.New("the research model is unavailable")
 	}
-	call, err := json.Marshal(recordCall(model, model.Effort))
+	request := requestFor(model, turn.conversation.ID+"/research/"+id, turn.requestVars(requestvars.ResearchSessionID(turn.conversation.ID, id), "research", model.Model))
+	call, err := json.Marshal(recordCall(model, model.Effort, request.ExtraBody))
 	if err != nil {
 		return "", err
 	}
-	request := requestFor(model, turn.conversation.ID+"/research/"+id)
 	messages := []sdk.Message{{Role: "system", Content: system}, {Role: "user", Content: question}}
 	retries := int(asNumber(limits["modelRetries"]))
 	options := modelstep.Options{Retries: &retries, Timeout: time.Duration(asNumber(model.Request["timeoutSeconds"]) * float64(time.Second)), MaxOutputBytes: 512 << 10}

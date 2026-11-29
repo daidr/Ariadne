@@ -2,6 +2,7 @@ package settings
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -10,6 +11,68 @@ import (
 	"github.com/daidr/Ariadne/internal/textutil"
 	"github.com/daidr/Ariadne/sdk"
 )
+
+func stringSet(raw any) map[string]bool {
+	set := map[string]bool{}
+	for _, item := range list(raw) {
+		if name := text(item); name != "" {
+			set[name] = true
+		}
+	}
+	return set
+}
+
+func providerHeaders(raw any, before Object, beforePlain map[string]bool, at string) (Object, []any, error) {
+	if raw == nil {
+		return Object{}, nil, nil
+	}
+	items, ok := raw.([]any)
+	if !ok {
+		return nil, nil, bad(at)
+	}
+	out := Object{}
+	plainNames := []string{}
+	for _, entry := range items {
+		pair := object(entry)
+		field := textutil.Trim(text(pair["name"]))
+		if _, exists := out[field]; !headerName.MatchString(field) || exists {
+			return nil, nil, bad(at)
+		}
+		isSecret := true
+		if flag, has := pair["secret"].(bool); has {
+			isSecret = flag
+		}
+		value := text(pair["value"])
+		if value == "" {
+			// Never downgrade a previously secret header to plaintext without a new value.
+			if isSecret || beforePlain[field] {
+				value = text(before[field])
+			}
+		}
+		if value == "" {
+			return nil, nil, bad(at + "." + field)
+		}
+		out[field] = value
+		if !isSecret {
+			plainNames = append(plainNames, field)
+		}
+	}
+	if len(plainNames) == 0 {
+		return out, nil, nil
+	}
+	slices.Sort(plainNames)
+	plain := make([]any, 0, len(plainNames))
+	for _, name := range plainNames {
+		plain = append(plain, name)
+	}
+	return out, plain, nil
+}
+
+func requestWireState(raw any) Object {
+	req := cloneMap(object(raw))
+	delete(req, "plainHeaders")
+	return req
+}
 
 func providerInfo(kinds []sdk.ModelProviderInfo, kind string) (sdk.ModelProviderInfo, bool) {
 	for _, info := range kinds {
@@ -150,7 +213,8 @@ func (store *Store) UpdateModels(input any, kinds []sdk.ModelProviderInfo, valid
 					}
 				}
 			}
-			headers, err := secretPairs(given["headers"], headerName.MatchString, object(object(before["request"])["headers"]), at+".headers")
+			beforeRequest := object(before["request"])
+			headers, plainHeaders, err := providerHeaders(given["headers"], object(beforeRequest["headers"]), stringSet(beforeRequest["plainHeaders"]), at+".headers")
 			if err != nil {
 				return err
 			}
@@ -172,6 +236,9 @@ func (store *Store) UpdateModels(input any, kinds []sdk.ModelProviderInfo, valid
 			request := Object{}
 			if len(headers) > 0 {
 				request["headers"] = headers
+			}
+			if len(plainHeaders) > 0 {
+				request["plainHeaders"] = plainHeaders
 			}
 			if len(extra) > 0 {
 				request["extraBody"] = extra
@@ -311,8 +378,8 @@ func (store *Store) UpdateModels(input any, kinds []sdk.ModelProviderInfo, valid
 				registered[id] = true
 			}
 			before := findByID(previousProviders, id)
-			beforeData, _ := jsonutil.Encode([]any{before["kind"], before["settings"], before["request"], before["env"]})
-			afterData, _ := jsonutil.Encode([]any{provider["kind"], provider["settings"], provider["request"], provider["env"]})
+			beforeData, _ := jsonutil.Encode([]any{before["kind"], before["settings"], requestWireState(before["request"]), before["env"]})
+			afterData, _ := jsonutil.Encode([]any{provider["kind"], provider["settings"], requestWireState(provider["request"]), provider["env"]})
 			if string(beforeData) != string(afterData) {
 				changed[id] = true
 			}
@@ -362,7 +429,20 @@ func (store *Store) PublicModels(kinds []sdk.ModelProviderInfo) Object {
 		delete(provider, "request")
 		provider["settings"] = settings
 		provider["secretsSet"] = set
-		provider["headers"] = names(object(request["headers"]))
+		headerValues := object(request["headers"])
+		headerNames := names(headerValues)
+		plainSet := stringSet(request["plainHeaders"])
+		headerItems := make([]any, 0, len(headerNames))
+		for _, name := range headerNames {
+			isPlain := plainSet[name]
+			item := Object{"name": name, "secret": !isPlain, "value": ""}
+			if isPlain {
+				item["value"] = text(headerValues[name])
+			}
+			headerItems = append(headerItems, item)
+		}
+		provider["headers"] = headerNames
+		provider["headerItems"] = headerItems
 		provider["env"] = names(object(provider["env"]))
 		provider["extraBody"] = fallback(request["extraBody"], Object{})
 		provider["timeoutSeconds"] = request["timeoutSeconds"]
@@ -417,8 +497,20 @@ func (store *Store) DraftProvider(input any, kinds []sdk.ModelProviderInfo, vali
 		}
 	}
 	headers := Object{}
-	if before["kind"] == kind {
-		headers = cloneMap(object(object(before["request"])["headers"]))
+	if !info.Program {
+		if rawHeaders, exists := given["headers"]; exists && rawHeaders != nil {
+			var beforeHeaders Object
+			if before != nil && before["kind"] == kind {
+				beforeHeaders = object(object(before["request"])["headers"])
+			}
+			var err error
+			headers, err = secretPairs(rawHeaders, headerName.MatchString, beforeHeaders, "provider.headers")
+			if err != nil {
+				return DraftProvider{}, err
+			}
+		} else if before != nil && before["kind"] == kind {
+			headers = cloneMap(object(object(before["request"])["headers"]))
+		}
 	}
 	var env Object
 	if info.Program {

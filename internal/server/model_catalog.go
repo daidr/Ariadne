@@ -9,6 +9,7 @@ import (
 	"github.com/daidr/Ariadne/internal/domainerr"
 	"github.com/daidr/Ariadne/internal/modelcatalog"
 	"github.com/daidr/Ariadne/internal/process"
+	"github.com/daidr/Ariadne/internal/requestvars"
 	"github.com/daidr/Ariadne/internal/settings"
 	"github.com/daidr/Ariadne/internal/textutil"
 	"github.com/daidr/Ariadne/sdk"
@@ -89,12 +90,7 @@ func (api *API) listProviderModels(ctx context.Context, rawProvider any) ([]list
 	}
 	listCtx, cancel := context.WithTimeout(ctx, modelCatalogTimeout)
 	defer cancel()
-	headers := map[string]string{}
-	for key, value := range draft.Headers {
-		if value, ok := value.(string); ok {
-			headers[key] = value
-		}
-	}
+	headers := requestvars.ExpandHeadersMap(draft.Headers, requestvars.Context{})
 	listed, err := provider.Models(listCtx, draft.Settings, sdk.ModelListOptions{Headers: headers})
 	if err != nil {
 		return nil, false, domainerr.New("error.modelCheck", object{"detail": err.Error()})

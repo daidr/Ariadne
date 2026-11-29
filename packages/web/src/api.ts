@@ -408,13 +408,25 @@ export interface SourceKind extends ModelKind {
   summary: string | null
 }
 
+export interface ProviderHeaderInput {
+  name: string
+  value: string
+  secret?: boolean
+}
+
+export interface ProviderHeaderView {
+  name: string
+  value: string
+  secret: boolean
+}
+
 export interface ModelProviderInput {
   id: string
   kind: string
   name: string
   settings: Record<string, unknown>
   /** Sent with every request; an empty value keeps the stored one. */
-  headers?: { name: string; value: string }[]
+  headers?: ProviderHeaderInput[]
   /** Passed to local agent program providers; an empty value keeps the stored one. */
   env?: { name: string; value: string }[]
   extraBody?: Record<string, unknown>
@@ -790,8 +802,10 @@ export interface ModelSettings extends Omit<ModelSettingsInput, 'providers'> {
   kinds: ModelKind[]
   providers: (Omit<ModelProviderInput, 'headers' | 'env'> & {
     secretsSet: string[]
-    /** Names of the headers stored; their values stay on the server. */
+    /** Names of the headers stored; secret values stay on the server. */
     headers: string[]
+    /** Stored headers with visibility metadata; secret entries carry empty values. */
+    headerItems?: ProviderHeaderView[]
     /** Names of the environment variables stored; their values stay on the server. */
     env: string[]
     extraBody: Record<string, unknown>
@@ -1236,7 +1250,7 @@ export const api = {
   },
   /** The models a provider in the form can use; `null` when it cannot say. */
   listModels: async (
-    provider: Pick<ModelProviderInput, 'id' | 'kind' | 'settings' | 'env'>,
+    provider: Pick<ModelProviderInput, 'id' | 'kind' | 'settings' | 'env' | 'headers'>,
   ): Promise<{ models: ListedModel[] | null }> => {
     const response = await settingsClient.listProviderModels({
       provider: {
@@ -1247,6 +1261,17 @@ export const api = {
           ? {
               env: {
                 items: provider.env.map((pair) => ({ name: pair.name, value: pair.value })),
+              },
+            }
+          : {}),
+        ...(provider.headers !== undefined
+          ? {
+              headers: {
+                items: provider.headers.map((header) => ({
+                  name: header.name,
+                  value: header.value,
+                  ...(header.secret !== undefined ? { secret: header.secret } : {}),
+                })),
               },
             }
           : {}),

@@ -188,6 +188,7 @@ func resolveConfig(config Object, role, givenEffort, projectEffort string, chose
 	accepted := acceptedEfforts(chosen)
 	effort := resolveEffort(config, role, givenEffort, projectEffort, chosen, matchedGiven, matchedProject)
 	request, _ := clone(object(provider["request"]))
+	delete(request, "plainHeaders")
 	if truthy(chosen["maxTokens"]) {
 		request["maxTokens"] = chosen["maxTokens"]
 	}

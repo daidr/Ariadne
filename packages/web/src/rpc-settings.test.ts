@@ -300,6 +300,7 @@ describe('Domain 1 ConnectRPC mappers', () => {
       showCost: true,
     })
     const decoded = fromProtoModelSettings(protoSettings)
+    expect(decoded.providers[0]?.headerItems).toEqual([{ name: 'X-Test', value: '', secret: true }])
     expect(decoded.models[0]).toEqual({
       id: 'm1',
       provider: 'p1',
@@ -329,6 +330,54 @@ describe('Domain 1 ConnectRPC mappers', () => {
       }),
     )
     expect(decodedDefaultCoordinator.roles.coordinator).toEqual({ model: null, effort: 'default' })
+
+    const mixedHeadersProto = create(ModelSettingsSchema, {
+      providers: [
+        {
+          id: 'p2',
+          kind: 'anthropic',
+          name: 'Anthropic',
+          headers: ['X-Api-Key', 'X-Session-Id'],
+          headerItems: [
+            { name: 'X-Api-Key', value: '', secret: true },
+            { name: 'X-Session-Id', value: '{{session_id}}', secret: false },
+          ],
+        },
+      ],
+    })
+    const decodedMixed = fromProtoModelSettings(mixedHeadersProto)
+    expect(decodedMixed.providers[0]?.headerItems).toEqual([
+      { name: 'X-Api-Key', value: '', secret: true },
+      { name: 'X-Session-Id', value: '{{session_id}}', secret: false },
+    ])
+
+    const saveHeadersReq = toProtoSaveModelSettingsRequest({
+      providers: [
+        {
+          id: 'p2',
+          kind: 'anthropic',
+          name: 'Anthropic',
+          settings: {},
+          headers: [
+            { name: 'X-Session-Id', value: '{{session_id}}', secret: false },
+            { name: 'X-Api-Key', value: '', secret: true },
+          ],
+          extraBody: {},
+        },
+      ],
+      models: [],
+      roles: {
+        thread: { model: null, effort: null },
+        coordinator: { model: null, effort: null },
+        triage: { model: null, effort: null },
+        research: { model: null, effort: null },
+      },
+      showCost: false,
+    })
+    expect(saveHeadersReq.providers[0]?.headers).toEqual([
+      { name: 'X-Session-Id', value: '{{session_id}}', secret: false },
+      { name: 'X-Api-Key', value: '', secret: true },
+    ])
 
     const problems = fromProtoModelProblems([
       create(ModelProblemSchema, {
