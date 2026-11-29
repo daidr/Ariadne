@@ -46,24 +46,51 @@ const isCompactHeader = computed(() => !breakpoints.sm)
 const stageEl = useTemplateRef<HTMLElement>('stageEl')
 const iframeEl = useTemplateRef<HTMLIFrameElement>('iframeEl')
 
-const fullscreenFrameId = `proto-fs-${props.nodeId}-${Math.random().toString(36).slice(2, 8)}`
+let frameSeq = 0
+const activeFrameId = ref('')
 const tweaksOpen = ref(false)
+const pendingInitialTweaks = ref(false)
 const hasTweaks = computed(() => props.tweakSpecs.length > 0)
 
+function nextFrameId(nodeId: string): string {
+  frameSeq += 1
+  return `proto-fs-${nodeId || 'node'}-${frameSeq}-${Math.random().toString(36).slice(2, 8)}`
+}
+
 watch(
-  () => props.open,
-  (isOpen) => {
+  [() => props.open, () => props.nodeId],
+  ([isOpen]) => {
     if (isOpen) {
-      tweaksOpen.value = Boolean(props.initialTweaksOpen && hasTweaks.value && !isNarrow.value)
+      if (props.initialTweaksOpen && !isNarrow.value) {
+        if (hasTweaks.value) {
+          tweaksOpen.value = true
+          pendingInitialTweaks.value = false
+        } else {
+          tweaksOpen.value = false
+          pendingInitialTweaks.value = props.loading
+        }
+      } else {
+        tweaksOpen.value = false
+        pendingInitialTweaks.value = false
+      }
     } else {
       tweaksOpen.value = false
+      pendingInitialTweaks.value = false
     }
   },
   { immediate: true },
 )
 
-watch(hasTweaks, (available) => {
-  if (!available) tweaksOpen.value = false
+watch([hasTweaks, () => props.loading], ([available, isLoading]) => {
+  if (!available) {
+    tweaksOpen.value = false
+    if (!isLoading) pendingInitialTweaks.value = false
+    return
+  }
+  if (pendingInitialTweaks.value && props.open && !isNarrow.value) {
+    tweaksOpen.value = true
+    pendingInitialTweaks.value = false
+  }
 })
 
 // ---- sandboxed document & live tweaks sync ----
@@ -73,9 +100,9 @@ let lastDocKey = ''
 
 function postTweaks(values: PrototypeTweakValues) {
   const win = iframeEl.value?.contentWindow
-  if (!win || !Object.keys(values).length) return
+  if (!win || !activeFrameId.value || !Object.keys(values).length) return
   win.postMessage(
-    { type: 'ariadne:tweaks', frameId: fullscreenFrameId, values: { ...values } },
+    { type: 'ariadne:tweaks', frameId: activeFrameId.value, values: { ...values } },
     '*',
   )
 }
@@ -87,28 +114,27 @@ function syncSandboxedDoc(forceRebuild = false) {
   if (!props.rawHtml) {
     sandboxedDoc.value = ''
     lastDocKey = ''
+    activeFrameId.value = ''
     return
   }
-  const nextKey = `${props.rawHtml}\0${specsKey.value}`
+  const nextKey = `${props.nodeId}\0${props.rawHtml}\0${specsKey.value}`
   if (!forceRebuild && nextKey === lastDocKey && sandboxedDoc.value) {
     postTweaks(props.liveValues)
     return
   }
   lastDocKey = nextKey
+  const nextId = nextFrameId(props.nodeId)
+  activeFrameId.value = nextId
   const initial = effectiveTweakValues(props.tweakSpecs, props.liveValues)
-  sandboxedDoc.value = buildSandboxedPrototypeDoc(
-    props.rawHtml,
-    fullscreenFrameId,
-    props.tweakSpecs,
-    initial,
-  )
+  sandboxedDoc.value = buildSandboxedPrototypeDoc(props.rawHtml, nextId, props.tweakSpecs, initial)
 }
 
 watch(
-  [() => props.open, () => props.rawHtml, specsKey],
-  ([isOpen], prev) => {
+  [() => props.open, () => props.nodeId, () => props.rawHtml, specsKey],
+  ([isOpen, nodeId], prev) => {
     const wasOpen = prev?.[0] ?? false
-    if (isOpen) syncSandboxedDoc(!wasOpen)
+    const prevNodeId = prev?.[1] ?? ''
+    if (isOpen) syncSandboxedDoc(!wasOpen || nodeId !== prevNodeId)
   },
   { immediate: true },
 )
@@ -126,6 +152,11 @@ function onIframeLoad() {
   postTweaks(props.liveValues)
 }
 
+function toggleTweaks() {
+  pendingInitialTweaks.value = false
+  tweaksOpen.value = !tweaksOpen.value
+}
+
 function close() {
   emit('update:open', false)
 }
@@ -138,16 +169,17 @@ function onDialogClosed() {
   if (props.open) return
   sandboxedDoc.value = ''
   lastDocKey = ''
+  activeFrameId.value = ''
 }
 
 // ---- Esc key forwarded from inside the sandboxed iframe ----
 
 function onWindowMessage(event: MessageEvent) {
-  if (!props.open) return
+  if (!props.open || !activeFrameId.value) return
   const win = iframeEl.value?.contentWindow
   if (!win || event.source !== win) return
   const msg = event.data as Record<string, unknown> | null
-  if (!msg || typeof msg !== 'object' || msg.frameId !== fullscreenFrameId) return
+  if (!msg || typeof msg !== 'object' || msg.frameId !== activeFrameId.value) return
   if (msg.type === 'ariadne:escape') {
     if (isNarrow.value && tweaksOpen.value) {
       tweaksOpen.value = false
@@ -277,7 +309,7 @@ const titleTooltip = computed(() => `${props.title} (${sizeLabel.value})`)
             :aria-pressed="tweaksOpen"
             :aria-label="t('artifact.prototype.tweaksTitle')"
             :title="t('artifact.prototype.tweaksTitle')"
-            @click="tweaksOpen = !tweaksOpen"
+            @click="toggleTweaks"
           >
             <template #leading><SlidersIcon /></template>
             {{ t('artifact.prototype.tweaks') }}

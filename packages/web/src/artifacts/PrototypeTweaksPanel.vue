@@ -67,15 +67,23 @@ function formatRangeValue(spec: PrototypeTweakSpec, val: PrototypeTweakValue | u
 function enumControl(spec: PrototypeTweakSpec): EnumTweakControl {
   return resolveEnumTweakControl(spec.options)
 }
+
+function onRootPointerdown(event: PointerEvent) {
+  if (props.layout !== 'panel') event.stopPropagation()
+}
+
+function onRootWheel(event: WheelEvent) {
+  if (props.layout !== 'panel') event.stopPropagation()
+}
 </script>
 
 <template>
   <div
     class="tweaks-panel"
     :class="{ 'is-panel': layout === 'panel' }"
-    data-dou-nodrag
-    @pointerdown.stop
-    @wheel.stop
+    :data-dou-nodrag="layout === 'panel' ? undefined : ''"
+    @pointerdown="onRootPointerdown"
+    @wheel="onRootWheel"
   >
     <div v-if="!hideHeader" class="tweaks-header">
       <DouText weight="medium" size="sm" truncate class="tweaks-title">
@@ -151,6 +159,7 @@ function enumControl(spec: PrototypeTweakSpec): EnumTweakControl {
               </div>
               <DouSlider
                 size="sm"
+                data-dou-no-swipe
                 :model-value="Number(values[spec.key] ?? spec.default)"
                 :min="spec.min ?? 0"
                 :max="spec.max ?? 100"

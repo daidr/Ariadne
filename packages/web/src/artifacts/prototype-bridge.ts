@@ -26,7 +26,18 @@ export interface PrototypeTweaksSubmitOptions {
   prevSavedKey: string
 }
 
-export interface PrototypeTweaksFeedbackBridge {
+export interface PrototypePreviewStore {
+  /** Bumped whenever a cached preview is written, restored, or cleared for reactive sync. */
+  previewRevision: Readonly<Ref<number>>
+  /** Reads the local preview cache entry for a prototype node. */
+  getPreview: (nodeId: string) => PrototypeTweaksPreviewEntry | undefined
+  /** Stores or updates the local preview cache entry for a prototype node. */
+  setPreview: (nodeId: string, entry: PrototypeTweaksPreviewEntry) => void
+  /** Clears the local preview cache entry for a prototype node. */
+  clearPreview: (nodeId: string) => void
+}
+
+export interface PrototypeTweaksFeedbackBridge extends PrototypePreviewStore {
   /**
    * Commits final prototype tweak values silently to the whiteboard (through the persistent
    * whiteboard editor transaction rather than a volatile node instance) and sends them as
@@ -37,14 +48,21 @@ export interface PrototypeTweaksFeedbackBridge {
   sending: Readonly<Ref<boolean>>
   /** Node ID whose prototype tweaks are currently being submitted, if any. */
   sendingNodeId: Readonly<Ref<string | null>>
-  /** Bumped when rollback recovery restores a cached preview while nodes are already mounted. */
-  previewRevision: Readonly<Ref<number>>
-  /** Reads the room-level local preview cache entry for a prototype node. */
-  getPreview: (nodeId: string) => PrototypeTweaksPreviewEntry | undefined
-  /** Stores or updates the room-level local preview cache entry for a prototype node. */
-  setPreview: (nodeId: string, entry: PrototypeTweaksPreviewEntry) => void
-  /** Clears the room-level local preview cache entry for a prototype node. */
-  clearPreview: (nodeId: string) => void
+}
+
+export interface PrototypeFullscreenOpenOptions {
+  initialTweaksOpen?: boolean
+}
+
+export interface PrototypeFullscreenHost {
+  /** Node ID of the prototype currently shown in fullscreen for this whiteboard, or null. */
+  activeNodeId: Readonly<Ref<string | null>>
+  open: (nodeId: string, options?: PrototypeFullscreenOpenOptions) => void
+  close: () => void
+  /** Whiteboard-scoped preview cache used when no ArtifactEditor tweaks bridge is provided. */
+  fallbackPreview?: PrototypePreviewStore
+  /** Shared fetched HTML cache for `/api/files/...` prototype sources within the whiteboard. */
+  htmlCache?: Map<string, string>
 }
 
 export type PrototypeTweakDocRead =
@@ -126,6 +144,10 @@ export function rollbackDocPrototypeTweakValues(
 
 export const PROTOTYPE_TWEAKS_BRIDGE_KEY: InjectionKey<PrototypeTweaksFeedbackBridge> = Symbol(
   'ariadne:prototype-tweaks-bridge',
+)
+
+export const PROTOTYPE_FULLSCREEN_HOST_KEY: InjectionKey<PrototypeFullscreenHost> = Symbol(
+  'ariadne:prototype-fullscreen-host',
 )
 
 export type PrototypeInspector = (

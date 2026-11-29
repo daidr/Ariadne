@@ -16,7 +16,17 @@ import { collaboration } from '@dou-ui/flow/collaboration'
 import '@dou-ui/flow/style.css'
 import { CloseIcon, LocateFixedIcon } from '@dou-ui/icons'
 import { DouButton, DouText, type CommentAction, type CommentThread } from 'dou-ui'
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import {
+  computed,
+  inject,
+  nextTick,
+  onBeforeUnmount,
+  provide,
+  ref,
+  shallowRef,
+  useTemplateRef,
+  watch,
+} from 'vue'
 import { api } from '../api'
 import { t } from '../i18n'
 import { artifactFocusTarget, clearArtifactFocus } from './artifact-focus'
@@ -33,9 +43,19 @@ import {
   type DecisionGroupData,
   type DecisionGroupSummary,
 } from './decision-groups'
-import { inspectPrototypePoint, resolvePrototypeViewportPoint } from './prototype-bridge'
-import type { PrototypeTweakValues } from './prototype-tweaks'
+import {
+  PROTOTYPE_FULLSCREEN_HOST_KEY,
+  PROTOTYPE_TWEAKS_BRIDGE_KEY,
+  inspectPrototypePoint,
+  resolvePrototypeViewportPoint,
+  type PrototypeFullscreenOpenOptions,
+  type PrototypePreviewStore,
+  type PrototypeTweaksPreviewEntry,
+} from './prototype-bridge'
+import type { PrototypeNodeData, PrototypeTweakValues } from './prototype-tweaks'
+import PrototypeFullscreen from './PrototypeFullscreen.vue'
 import type { SharedArtifact } from './shared'
+import { usePrototypeState } from './use-prototype-state'
 import { whiteboardExtensions } from './whiteboard-extensions'
 
 /**
@@ -253,6 +273,79 @@ function setPrototypeTweakValues(
   return true
 }
 
+// ---- persistent prototype fullscreen host (survives @dou-ui/flow viewport culling) ----
+
+const tweaksBridge = inject(PROTOTYPE_TWEAKS_BRIDGE_KEY, null)
+const localPreviewMap = new Map<string, PrototypeTweaksPreviewEntry>()
+const localPreviewRevision = ref(0)
+const fallbackPreview: PrototypePreviewStore = {
+  previewRevision: localPreviewRevision,
+  getPreview: (nodeId) => localPreviewMap.get(nodeId),
+  setPreview: (nodeId, entry) => {
+    localPreviewMap.set(nodeId, {
+      specsKey: entry.specsKey,
+      savedKey: entry.savedKey,
+      liveValues: { ...entry.liveValues },
+    })
+    localPreviewRevision.value++
+  },
+  clearPreview: (nodeId) => {
+    if (localPreviewMap.delete(nodeId)) localPreviewRevision.value++
+  },
+}
+const prototypeHtmlCache = new Map<string, string>()
+
+const fullscreenNodeId = ref<string | null>(null)
+const fullscreenInitialTweaksOpen = ref(false)
+
+const fullscreenNode = computed<FlowNode<PrototypeNodeData> | null>(() => {
+  if (!ready.value || !fullscreenNodeId.value) return null
+  const node = board.value.nodes.find((candidate) => candidate.id === fullscreenNodeId.value)
+  if (!node || node.type !== 'prototype') return null
+  return node as FlowNode<PrototypeNodeData>
+})
+
+const fullscreenOpen = computed(() => fullscreenNode.value !== null)
+
+function openPrototypeFullscreen(nodeId: string, options?: PrototypeFullscreenOpenOptions) {
+  const exists = board.value.nodes.some(
+    (candidate) => candidate.id === nodeId && candidate.type === 'prototype',
+  )
+  if (!exists) return
+  fullscreenInitialTweaksOpen.value = Boolean(options?.initialTweaksOpen)
+  fullscreenNodeId.value = nodeId
+}
+
+function closePrototypeFullscreen() {
+  fullscreenNodeId.value = null
+  fullscreenInitialTweaksOpen.value = false
+}
+
+// Only close fullscreen when the backing node is removed from the board, never when
+// @dou-ui/flow unmounts a culled PrototypeNode view during resize or rotation.
+watch(fullscreenNode, (node) => {
+  if (!node && fullscreenNodeId.value !== null) {
+    closePrototypeFullscreen()
+  }
+})
+
+provide(PROTOTYPE_FULLSCREEN_HOST_KEY, {
+  activeNodeId: fullscreenNodeId,
+  open: openPrototypeFullscreen,
+  close: closePrototypeFullscreen,
+  fallbackPreview,
+  htmlCache: prototypeHtmlCache,
+})
+
+const fullscreenState = usePrototypeState({
+  node: fullscreenNode,
+  doc: board,
+  readonly: computed(() => props.readonly),
+  tweaksBridge,
+  fallbackPreview,
+  htmlCache: prototypeHtmlCache,
+})
+
 // ---- pictures of what the user marked, for the agent ----
 
 /** The board as the agent last heard about it. */
@@ -348,6 +441,29 @@ defineExpose({
         <CloseIcon />
       </DouButton>
     </div>
+    <PrototypeFullscreen
+      :open="fullscreenOpen"
+      :node-id="fullscreenNode?.id ?? ''"
+      :title="fullscreenState.fullscreenTitle.value"
+      :raw-html="fullscreenState.rawHtml.value"
+      :loading="fullscreenState.loading.value"
+      :load-error="fullscreenState.loadError.value"
+      :viewport-width="fullscreenState.viewportWidth.value"
+      :viewport-height="fullscreenState.viewportHeight.value"
+      :tweak-specs="fullscreenState.tweakSpecs.value"
+      :live-values="fullscreenState.liveValues.value"
+      :modified-count="fullscreenState.modifiedCount.value"
+      :readonly="readonly"
+      :show-send="fullscreenState.showSend.value"
+      :can-send="fullscreenState.canSendTweaks.value"
+      :sending="fullscreenState.sendingTweaks.value"
+      :sent="fullscreenState.tweaksSent.value"
+      :initial-tweaks-open="fullscreenInitialTweaksOpen"
+      @update:open="(val) => !val && closePrototypeFullscreen()"
+      @tweak-change="fullscreenState.onTweakChange"
+      @tweak-reset="fullscreenState.onTweakReset"
+      @tweak-send="fullscreenState.onTweakSend"
+    />
   </div>
 </template>
 
