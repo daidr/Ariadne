@@ -1547,11 +1547,32 @@ describe('ModelSettings', () => {
     const backButton = wrapper.find('.dou-page-header__back')
     expect(backButton.exists()).toBe(true)
 
-    // Clicking back returns to the master list.
+    // Clicking back returns to the master list without leaving selected highlight on either menu.
     await backButton.trigger('click')
     await flushPromises()
     expect(wrapper.find('.model-master').isVisible()).toBe(true)
     expect(wrapper.find('.model-detail').isVisible()).toBe(false)
+    expect(wrapper.findAll('.dou-menu__item.is-selected')).toHaveLength(0)
+    expect(wrapper.findAll('.model-master [aria-current="page"]')).toHaveLength(0)
+
+    // Drilling into roles and returning back also leaves zero selected items across both menus,
+    // and re-opening the same provider works cleanly.
+    await wrapper.find('[data-testid="roles-nav-item"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.model-detail').isVisible()).toBe(true)
+    await wrapper.find('.dou-page-header__back').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.model-master').isVisible()).toBe(true)
+    expect(wrapper.findAll('.dou-menu__item.is-selected')).toHaveLength(0)
+    expect(wrapper.findAll('.model-master [aria-current="page"]')).toHaveLength(0)
+
+    await wrapper.find('[data-provider-id="p-oa"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.model-detail').isVisible()).toBe(true)
+    expect(wrapper.find('.provider-title').text()).toBe('OpenAI')
+    await wrapper.find('.dou-page-header__back').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.dou-menu__item.is-selected')).toHaveLength(0)
 
     // Saving when a non-selected provider has a problem opens directly on that provider and pops a danger toast.
     const saveButton = wrapper.findAll('button').find((button) => button.text().trim() === '保存')
@@ -1950,5 +1971,190 @@ describe('ModelSettings', () => {
     expect(listModelsSpy).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: 'p-oa', kind: 'openai-compatible' }),
     )
+  })
+
+  test('removing a provider while search is active stays inside filtered results and clears search when no match remains', async () => {
+    const sevenProviders: ModelSettings = {
+      kinds: [openaiKind],
+      providers: Array.from({ length: 7 }, (_, index) => ({
+        id: `p-${index + 1}`,
+        kind: 'openai-compatible',
+        name: index === 2 ? 'Alpha One' : index === 4 ? 'Alpha Two' : `Provider ${index + 1}`,
+        secretsSet: [],
+        settings: {},
+        headers: [],
+        env: [],
+        extraBody: {},
+        timeoutSeconds: null,
+      })),
+      models: Array.from({ length: 7 }, (_, index) => ({
+        id: `m-${index + 1}`,
+        provider: `p-${index + 1}`,
+        model: `model-${index + 1}`,
+      })),
+      roles: {
+        thread: { model: 'm-1', effort: null },
+        coordinator: { model: null, effort: null },
+        triage: { model: null, effort: null },
+        research: { model: null, effort: null },
+      },
+      showCost: false,
+    }
+    vi.spyOn(api, 'getModelSettings').mockResolvedValue(sevenProviders)
+    vi.spyOn(api, 'getConcurrency').mockResolvedValue({ slots: 3, reserved: 0 })
+
+    const wrapper = mount(ModelSettingsDialog, {
+      props: { open: true, tab: 'models', layoutMode: 'wide' },
+      global: {
+        stubs: {
+          PluginSettings: true,
+          SearchSettings: true,
+          WorkSettings: true,
+          InputSettings: true,
+          NotificationSettings: true,
+          McpSettings: true,
+          DataTab: true,
+          UpdatesSettings: true,
+          teleport: true,
+        },
+      },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    const searchInput = () =>
+      wrapper.find<HTMLInputElement>('[data-testid="provider-search-input"]')
+    const removeProviderButton = () =>
+      wrapper
+        .find('.detail-page-header')
+        .findAll('button')
+        .find((button) => button.attributes('aria-label') === '删除')!
+
+    // Filter to [p-3 (Alpha One), p-5 (Alpha Two)] while p-4 is hidden.
+    await searchInput().setValue('Alpha')
+    await flushPromises()
+    expect(
+      wrapper.findAll('[data-provider-id]').map((el) => el.attributes('data-provider-id')),
+    ).toEqual(['p-3', 'p-5'])
+
+    // Select p-3 and delete it -> should select p-5 (adjacent filtered match), not hidden p-4.
+    await wrapper.find('[data-provider-id="p-3"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.provider-title').text()).toBe('Alpha One')
+
+    await removeProviderButton().trigger('click')
+    await flushPromises()
+    expect(searchInput().element.value).toBe('Alpha')
+    expect(
+      wrapper.findAll('[data-provider-id]').map((el) => el.attributes('data-provider-id')),
+    ).toEqual(['p-5'])
+    expect(wrapper.find('.provider-title').text()).toBe('Alpha Two')
+    expect(wrapper.find('.dou-menu__item.is-selected [data-provider-id="p-5"]').exists()).toBe(true)
+
+    // Delete p-5 (the last filtered match, 5 providers still remain so search box stays mounted) ->
+    // search clears automatically and selection falls back to adjacent remaining provider p-6.
+    await removeProviderButton().trigger('click')
+    await flushPromises()
+    expect(searchInput().element.value).toBe('')
+    expect(wrapper.findAll('[data-provider-id]')).toHaveLength(5)
+    expect(wrapper.find('.provider-title').text()).toBe('Provider 6')
+    expect(wrapper.find('.dou-menu__item.is-selected [data-provider-id="p-6"]').exists()).toBe(true)
+  })
+
+  test('reuses in-flight manual fetch and defers DouAutocomplete remount until blur so active typing is never interrupted', async () => {
+    const initial = makeModelSettings(true)
+    initial.models[0]!.model = ''
+    vi.spyOn(api, 'getModelSettings').mockResolvedValue(initial)
+    vi.spyOn(api, 'getConcurrency').mockResolvedValue({ slots: 3, reserved: 0 })
+
+    const deferreds: Array<{
+      resolve: (value: { models: Array<{ id: string; title?: string }> }) => void
+      reject: (cause: unknown) => void
+    }> = []
+    const listModelsSpy = vi.spyOn(api, 'listModels').mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          deferreds.push({ resolve, reject })
+        }),
+    )
+
+    const wrapper = mount(ModelSettingsDialog, {
+      attachTo: document.body,
+      props: { open: true, tab: 'models', layoutMode: 'wide' },
+      global: {
+        stubs: {
+          PluginSettings: true,
+          SearchSettings: true,
+          WorkSettings: true,
+          InputSettings: true,
+          NotificationSettings: true,
+          McpSettings: true,
+          DataTab: true,
+          UpdatesSettings: true,
+          teleport: true,
+        },
+      },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    // Click "拉取模型" while request stays in flight.
+    await wrapper.find('[data-testid="fetch-models-button"]').trigger('click')
+    expect(listModelsSpy).toHaveBeenCalledTimes(1)
+
+    // Focus the model input while the fetch is still pending — reuses the in-flight Promise (no duplicate request).
+    const inputWrapper = wrapper.find<HTMLInputElement>('.settings-model-input input')
+    const inputEl = inputWrapper.element
+    inputEl.focus()
+    await inputWrapper.trigger('focus')
+    await flushPromises()
+    expect(listModelsSpy).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(inputEl)
+
+    // Resolve the fetch while focused — must NOT remount the input or steal focus, and suggestions appear live.
+    deferreds[0]!.resolve({
+      models: [
+        { id: 'gpt-5.4', title: 'GPT-5.4' },
+        { id: 'gpt-5.4-mini', title: 'GPT-5.4 Mini' },
+      ],
+    })
+    await flushPromises()
+    expect(wrapper.find<HTMLInputElement>('.settings-model-input input').element).toBe(inputEl)
+    expect(document.activeElement).toBe(inputEl)
+    expect(wrapper.find('.dou-autocomplete__menu').text()).toContain('gpt-5.4')
+
+    // Blur applies the deferred listingKey sync cleanly while unfocused.
+    await inputWrapper.trigger('blur')
+    await flushPromises()
+    const remountedEl = wrapper.find<HTMLInputElement>('.settings-model-input input').element
+    expect(remountedEl).not.toBe(inputEl)
+
+    // Now test the failure path while focused: start another fetch, focus while pending, reject ->
+    // input stays mounted during typing, then after blur + refocus it retries api.listModels.
+    await wrapper.find('[data-testid="fetch-models-button"]').trigger('click')
+    expect(listModelsSpy).toHaveBeenCalledTimes(2)
+    const secondInput = wrapper.find<HTMLInputElement>('.settings-model-input input')
+    const secondEl = secondInput.element
+    secondEl.focus()
+    await secondInput.trigger('focus')
+    await flushPromises()
+    expect(listModelsSpy).toHaveBeenCalledTimes(2)
+
+    deferreds[1]!.reject(
+      new ApiError(502, { key: 'error.modelCheck', params: { detail: 'HTTP 401' } }),
+    )
+    await flushPromises()
+    expect(wrapper.find<HTMLInputElement>('.settings-model-input input').element).toBe(secondEl)
+    expect(document.activeElement).toBe(secondEl)
+
+    await secondInput.trigger('blur')
+    await flushPromises()
+    const afterFailureBlur = wrapper.find<HTMLInputElement>('.settings-model-input input')
+    expect(afterFailureBlur.element).not.toBe(secondEl)
+    await afterFailureBlur.trigger('focus')
+    await flushPromises()
+    expect(listModelsSpy).toHaveBeenCalledTimes(3)
+    deferreds[2]!.resolve({ models: [{ id: 'gpt-5.4', title: 'GPT-5.4' }] })
+    await flushPromises()
   })
 })

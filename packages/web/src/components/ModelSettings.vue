@@ -20,6 +20,7 @@ import {
   type AutocompleteOption,
   type CascaderOption,
   type CascaderValue,
+  type MenuKey,
   type MenuOption,
   type Tone,
 } from 'dou-ui'
@@ -252,9 +253,12 @@ const selectedProvider = computed<DraftProvider | null>(() => {
   return providers.value.find((provider) => provider.id === selectedSection.value) ?? null
 })
 const showingRoles = computed(() => selectedSection.value === 'roles' || !selectedProvider.value)
-const masterMenuValue = computed(() =>
-  isNarrow.value ? undefined : showingRoles.value ? 'roles' : selectedSection.value,
-)
+const masterMenuValue = computed<MenuKey | undefined>({
+  get: () => (isNarrow.value ? undefined : showingRoles.value ? 'roles' : selectedSection.value),
+  set: (value) => {
+    if (value !== undefined) selectSection(String(value))
+  },
+})
 
 const rolesMenuItems = computed<MenuOption[]>(() => [
   {
@@ -709,12 +713,29 @@ function presetModel(model: DraftModel) {
 
 function removeProvider(id: string) {
   const index = providers.value.findIndex((provider) => provider.id === id)
+  const filteredIndex = filteredProviders.value.findIndex((provider) => provider.id === id)
   providers.value = providers.value.filter((provider) => provider.id !== id)
   invalidateProviderListings(id)
   // Its models go with it.
   for (const model of models.value.filter((m) => m.provider === id)) removeModel(model.id)
+  if (!showProviderSearch.value) providerSearch.value = ''
   if (selectedSection.value === id) {
-    selectedSection.value = providers.value[index]?.id ?? providers.value[index - 1]?.id ?? 'roles'
+    if (showProviderSearch.value && providerSearch.value.trim()) {
+      const remaining = filteredProviders.value
+      if (remaining.length) {
+        selectedSection.value =
+          (filteredIndex >= 0
+            ? (remaining[filteredIndex]?.id ?? remaining[filteredIndex - 1]?.id)
+            : undefined) ?? remaining[0]!.id
+      } else {
+        providerSearch.value = ''
+        selectedSection.value =
+          providers.value[index]?.id ?? providers.value[index - 1]?.id ?? 'roles'
+      }
+    } else {
+      selectedSection.value =
+        providers.value[index]?.id ?? providers.value[index - 1]?.id ?? 'roles'
+    }
     if (isNarrow.value) narrowDetailOpen.value = false
   }
 }
@@ -801,6 +822,13 @@ function listed(provider: DraftProvider): Promise<ListedModel[]> {
   return asked
 }
 
+function bumpProviderListingVersion(providerId: string) {
+  providerListingVersions.value = {
+    ...providerListingVersions.value,
+    [providerId]: (providerListingVersions.value[providerId] ?? 0) + 1,
+  }
+}
+
 async function fetchProviderModels(provider: DraftProvider) {
   const currentKind = kindOf(provider.kind)
   if (!currentKind) return
@@ -809,7 +837,6 @@ async function fetchProviderModels(provider: DraftProvider) {
   const epoch = fetchEpoch
   const seq = (fetchSeq.get(providerId) ?? 0) + 1
   fetchSeq.set(providerId, seq)
-  listings.delete(providerId)
   delete listProblems.value[providerId]
   fetchingKeys.value = { ...fetchingKeys.value, [providerId]: key }
 
@@ -824,14 +851,28 @@ async function fetchProviderModels(provider: DraftProvider) {
   }
 
   try {
-    const result = await api.listModels(payload)
+    const rawRequest = api.listModels(payload)
+    const inFlight: Promise<ListedModel[]> = rawRequest.then(
+      (result) => {
+        if (!isCurrent()) {
+          if (listings.get(providerId)?.models === inFlight) listings.delete(providerId)
+          return []
+        }
+        return result.models ?? []
+      },
+      () => {
+        if (listings.get(providerId)?.models === inFlight) listings.delete(providerId)
+        return []
+      },
+    )
+    listings.set(providerId, { key, models: inFlight })
+    bumpProviderListingVersion(providerId)
+
+    const result = await rawRequest
     if (!isCurrent()) return
     const items = result.models ?? []
     listings.set(providerId, { key, models: Promise.resolve(items) })
-    providerListingVersions.value = {
-      ...providerListingVersions.value,
-      [providerId]: (providerListingVersions.value[providerId] ?? 0) + 1,
-    }
+    bumpProviderListingVersion(providerId)
     if (items.length) {
       toast.success(t('settings.fetchModelsOk', { count: items.length }))
     } else {
@@ -846,10 +887,7 @@ async function fetchProviderModels(provider: DraftProvider) {
           ? cause.message
           : String(cause)
     listProblems.value[providerId] = { key, message }
-    providerListingVersions.value = {
-      ...providerListingVersions.value,
-      [providerId]: (providerListingVersions.value[providerId] ?? 0) + 1,
-    }
+    bumpProviderListingVersion(providerId)
     reportError(message)
   } finally {
     if (
@@ -1190,12 +1228,7 @@ async function saveModels(): Promise<boolean> {
         >
           <template #start>
             <aside class="model-master">
-              <DouMenu
-                :items="rolesMenuItems"
-                :model-value="masterMenuValue"
-                class="model-nav-menu"
-                @select="selectSection('roles')"
-              >
+              <DouMenu v-model="masterMenuValue" :items="rolesMenuItems" class="model-nav-menu">
                 <template #label="{ item }">
                   <span class="model-menu-label" data-testid="roles-nav-item">
                     <span class="model-menu-title">{{ item.label }}</span>
@@ -1260,10 +1293,9 @@ async function saveModels(): Promise<boolean> {
                   />
                   <DouMenu
                     v-else
+                    v-model="masterMenuValue"
                     :items="providerMenuItems"
-                    :model-value="masterMenuValue"
                     class="model-nav-menu"
-                    @select="(key) => selectSection(String(key))"
                   >
                     <template #label="{ item }">
                       <span

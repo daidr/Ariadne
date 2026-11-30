@@ -27,7 +27,7 @@ import {
   type Tone,
 } from 'dou-ui'
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon, RefreshIcon, TrashIcon } from '@dou-ui/icons'
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { ModelKind, ModelProblem } from '../api'
 import { t, tm } from '../i18n'
 import ProviderHeaders from './ProviderHeaders.vue'
@@ -85,6 +85,42 @@ const advancedModel = computed<CollapseValue[]>({
 })
 
 const fetchSuggestions = (typed: string) => props.suggest(props.provider, typed)
+
+const focusedModels = ref<Record<string, boolean>>({})
+const frozenListingKeys = ref<Record<string, string>>({})
+
+function autocompleteListingKey(modelId: string): string {
+  return focusedModels.value[modelId]
+    ? (frozenListingKeys.value[modelId] ?? props.listingKey)
+    : props.listingKey
+}
+
+function onModelFocus(modelId: string) {
+  if (focusedModels.value[modelId]) return
+  focusedModels.value[modelId] = true
+  frozenListingKeys.value[modelId] = props.listingKey
+}
+
+function onModelBlur(modelId: string, event?: Event) {
+  const next = event && 'relatedTarget' in event ? (event as FocusEvent).relatedTarget : null
+  if (next instanceof Element && next.closest('.dou-autocomplete__menu')) return
+  if (!focusedModels.value[modelId]) return
+  delete focusedModels.value[modelId]
+  delete frozenListingKeys.value[modelId]
+}
+
+watch(
+  () => props.models.map((model) => model.id),
+  (ids) => {
+    const alive = new Set(ids)
+    for (const id of Object.keys(focusedModels.value)) {
+      if (!alive.has(id)) {
+        delete focusedModels.value[id]
+        delete frozenListingKeys.value[id]
+      }
+    }
+  },
+)
 
 const clipboard = useClipboard()
 const headerRef = ref<InstanceType<typeof ProviderHeaders> | null>(null)
@@ -242,9 +278,9 @@ function modelBrief(model: DraftModel) {
           >
             <div class="settings-model-body">
               <div class="settings-model-row" @focusout="describe(model)">
-                <!-- Remount when listing source refreshes until daidr/dou-ui#570 adds invalidate/refresh. -->
+                <!-- Remount when listing source refreshes (deferred while focused) until daidr/dou-ui#570 adds invalidate/refresh. -->
                 <DouAutocomplete
-                  :key="`${model.id}:${listingKey}`"
+                  :key="`${model.id}:${autocompleteListingKey(model.id)}`"
                   v-model="model.model"
                   class="settings-model-input"
                   :fetch="fetchSuggestions"
@@ -252,6 +288,10 @@ function modelBrief(model: DraftModel) {
                   :placeholder="t('settings.modelName')"
                   :aria-label="t('settings.modelName')"
                   spellcheck="false"
+                  @focus="onModelFocus(model.id)"
+                  @focusin="onModelFocus(model.id)"
+                  @blur="onModelBlur(model.id, $event)"
+                  @focusout="onModelBlur(model.id, $event)"
                   @select="describe(model)"
                 >
                   <template v-if="listProblem" #empty>
