@@ -1,12 +1,14 @@
 package runner
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/daidr/Ariadne/internal/background"
 	"github.com/daidr/Ariadne/internal/core"
@@ -380,4 +382,155 @@ func TestFormatToolTextOutputThresholdBoundaryAndCap(t *testing.T) {
 	if err != nil || !strings.Contains(tailHit, "HUGE_TAIL") {
 		t.Fatalf("search for tail marker on capped output failed: %q, %v", tailHit, err)
 	}
+}
+
+func TestToolOutputSearchClipsLongSingleLineAndCapsTotalBytes(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	home := t.TempDir()
+	active := &turn{
+		Runner:       &Runner{Home: home},
+		conversation: core.ConversationView{ID: "thr_search_cap", ProjectID: "prj_1", Role: "thread"},
+	}
+
+	t.Run("single-line >250 KiB JSON match past 200 KiB returns bounded context window", func(t *testing.T) {
+		prefixChunk := `{"idx":"pad","payload":"0123456789abcdefghijklmnopqrstuvwxyz0123456789"},`
+		prefix := `{"head":"START_MARKER_001","items":[` + strings.Repeat(prefixChunk, 3200) // ~227 KiB (> 200 KiB)
+		if len(prefix) <= 210<<10 {
+			t.Fatalf("bad fixture: expected prefix > 210 KiB, got %d", len(prefix))
+		}
+		needle := `{"target":"NEEDLE_AFTER_200K_9981","status":"found"}`
+		suffix := `,` + strings.Repeat(prefixChunk, 700) + `],"tail":"END_MARKER_999"}`
+		bigJSON := prefix + needle + suffix
+		if len(bigJSON) <= 250<<10 {
+			t.Fatalf("bad fixture: expected > 250 KiB single-line JSON, got %d", len(bigJSON))
+		}
+
+		formatted := active.formatToolTextOutput("browser", bigJSON, defaultToolOutputLimit)
+		if !formatted.truncated || formatted.savedName == "" {
+			t.Fatalf("expected >250 KiB JSON to spill to tool-output: %+v", formatted)
+		}
+
+		hit, err := active.searchFiles(ctx, args{"source": toolOutputSourceName, "path": formatted.savedName, "pattern": "NEEDLE_AFTER_200K_9981"})
+		if err != nil {
+			t.Fatalf("searchFiles failed: %v", err)
+		}
+		if !strings.Contains(hit, "NEEDLE_AFTER_200K_9981") || !strings.Contains(hit, `"status":"found"`) {
+			t.Fatalf("expected match past 200 KiB and surrounding context, got %q", hit)
+		}
+		prefixHeader := formatted.savedName + ":1:"
+		if !strings.HasPrefix(hit, prefixHeader) {
+			t.Fatalf("unexpected search prefix: %q", hit[:min(len(hit), 80)])
+		}
+		excerpt := strings.TrimPrefix(hit, prefixHeader)
+		if !strings.HasPrefix(excerpt, "…") || !strings.HasSuffix(excerpt, "…") {
+			t.Fatalf("expected ellipsis markers on both clipped ends, got prefix=%q suffix=%q", excerpt[:min(len(excerpt), 20)], excerpt[max(0, len(excerpt)-20):])
+		}
+		if units := outputUnits(excerpt); units > toolOutputSearchMaxLineUnits {
+			t.Fatalf("clipped search line exceeded %d UTF-16 units: got %d", toolOutputSearchMaxLineUnits, units)
+		}
+
+		// Match near start should clip only the trailing end.
+		headHit, err := active.searchFiles(ctx, args{"source": toolOutputSourceName, "path": formatted.savedName, "pattern": "START_MARKER_001"})
+		if err != nil {
+			t.Fatalf("head search failed: %v", err)
+		}
+		headExcerpt := strings.TrimPrefix(headHit, prefixHeader)
+		if strings.HasPrefix(headExcerpt, "…") || !strings.HasSuffix(headExcerpt, "…") {
+			t.Fatalf("expected only trailing ellipsis on head match, got start=%q end=%q", headExcerpt[:min(len(headExcerpt), 20)], headExcerpt[max(0, len(headExcerpt)-20):])
+		}
+		if units := outputUnits(headExcerpt); units > toolOutputSearchMaxLineUnits {
+			t.Fatalf("head search excerpt exceeded %d UTF-16 units: got %d", toolOutputSearchMaxLineUnits, units)
+		}
+
+		// Match near end should clip only the leading end.
+		tailHit, err := active.searchFiles(ctx, args{"source": toolOutputSourceName, "path": formatted.savedName, "pattern": "END_MARKER_999"})
+		if err != nil {
+			t.Fatalf("tail search failed: %v", err)
+		}
+		tailExcerpt := strings.TrimPrefix(tailHit, prefixHeader)
+		if !strings.HasPrefix(tailExcerpt, "…") || strings.HasSuffix(tailExcerpt, "…") {
+			t.Fatalf("expected only leading ellipsis on tail match, got start=%q end=%q", tailExcerpt[:min(len(tailExcerpt), 20)], tailExcerpt[max(0, len(tailExcerpt)-20):])
+		}
+		if units := outputUnits(tailExcerpt); units > toolOutputSearchMaxLineUnits {
+			t.Fatalf("tail search excerpt exceeded %d UTF-16 units: got %d", toolOutputSearchMaxLineUnits, units)
+		}
+
+		// Broad regex matching the entire 250+ KiB line must still stay capped.
+		broadHit, err := active.searchFiles(ctx, args{"source": toolOutputSourceName, "path": formatted.savedName, "pattern": `^\{.*\}$`})
+		if err != nil {
+			t.Fatalf("broad regex search failed: %v", err)
+		}
+		broadExcerpt := strings.TrimPrefix(broadHit, prefixHeader)
+		if units := outputUnits(broadExcerpt); units > toolOutputSearchMaxLineUnits {
+			t.Fatalf("broad match excerpt exceeded %d UTF-16 units: got %d", toolOutputSearchMaxLineUnits, units)
+		}
+	})
+
+	t.Run("multibyte and surrogate-pair single-line match clips on valid UTF-8 and UTF-16 budget", func(t *testing.T) {
+		unitLine := strings.Repeat("汉🚀", 1200) + "TARGET_EMOJI_命中" + strings.Repeat("字🎉", 1200)
+		saved := active.saveToolOutput("mcp", unitLine)
+		if saved == "" {
+			t.Fatal("failed to save multibyte tool output")
+		}
+		hit, err := active.searchFiles(ctx, args{"source": toolOutputSourceName, "path": saved, "pattern": "TARGET_EMOJI_命中"})
+		if err != nil {
+			t.Fatalf("multibyte search failed: %v", err)
+		}
+		excerpt := strings.TrimPrefix(hit, saved+":1:")
+		if !utf8.ValidString(excerpt) {
+			t.Fatal("clipped multibyte search excerpt is not valid UTF-8")
+		}
+		if !strings.Contains(excerpt, "TARGET_EMOJI_命中") {
+			t.Fatalf("clipped multibyte excerpt lost match: %q", excerpt)
+		}
+		if units := outputUnits(excerpt); units > toolOutputSearchMaxLineUnits {
+			t.Fatalf("multibyte search excerpt exceeded %d UTF-16 units: got %d", toolOutputSearchMaxLineUnits, units)
+		}
+	})
+
+	t.Run("cumulative output across many long matching lines stops at 50 KiB and sets More", func(t *testing.T) {
+		var manyLines strings.Builder
+		padding := strings.Repeat("x", 1500)
+		for i := 0; i < 45; i++ {
+			fmt.Fprintf(&manyLines, "MATCH_ROW_%03d %s\n", i, padding)
+		}
+		fileA := active.saveToolOutput("mcp", manyLines.String())
+		fileB := active.saveToolOutput("browser", manyLines.String())
+		if fileA == "" || fileB == "" {
+			t.Fatal("failed to save multi-line tool output files")
+		}
+
+		// Single-file search (45 * ~1.5 KiB = ~68 KiB > 50 KiB cap, below MaxFileMatches=50).
+		singleRes, err := active.searchFiles(ctx, args{"source": toolOutputSourceName, "path": fileA, "pattern": "MATCH_ROW_"})
+		if err != nil {
+			t.Fatalf("single-file capped search failed: %v", err)
+		}
+		const moreNotice = "\n[More matches exist. Narrow the search to see them.]"
+		if !strings.HasSuffix(singleRes, moreNotice) {
+			t.Fatalf("expected More notice when single-file search exceeds 50 KiB cap")
+		}
+		body := strings.TrimSuffix(singleRes, moreNotice)
+		if len(body) > toolOutputSearchMaxBytes {
+			t.Fatalf("single-file search body exceeded %d bytes cap: got %d", toolOutputSearchMaxBytes, len(body))
+		}
+
+		// Multi-file search across all saved files must also obey the 50 KiB cap.
+		view, err := active.toolOutputView()
+		if err != nil {
+			t.Fatal(err)
+		}
+		searchView := view.(sdk.SourceSearch)
+		rawRes, err := searchView.Search(ctx, "MATCH_ROW_", "", sdk.SearchOptions{})
+		if err != nil {
+			t.Fatalf("multi-file capped search failed: %v", err)
+		}
+		if !rawRes.More {
+			t.Fatal("expected rawRes.More=true when cumulative matches exceed 50 KiB")
+		}
+		joined := strings.Join(rawRes.Lines, "\n")
+		if len(joined) > toolOutputSearchMaxBytes {
+			t.Fatalf("multi-file search exceeded %d bytes cap: got %d", toolOutputSearchMaxBytes, len(joined))
+		}
+	})
 }

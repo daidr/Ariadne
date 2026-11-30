@@ -15,7 +15,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/daidr/Ariadne/sdk"
@@ -24,12 +23,14 @@ import (
 )
 
 const (
-	toolOutputSourceName    = "tool-output"
-	toolOutputDirName       = "tool-output"
-	toolOutputMaxAge        = 7 * 24 * time.Hour
-	toolOutputPruneInterval = time.Hour
-	defaultToolOutputLimit  = 30_000
-	maxSavedToolOutputBytes = 4 << 20 // 4 MiB
+	toolOutputSourceName         = "tool-output"
+	toolOutputDirName            = "tool-output"
+	toolOutputMaxAge             = 7 * 24 * time.Hour
+	toolOutputPruneInterval      = time.Hour
+	defaultToolOutputLimit       = 30_000
+	maxSavedToolOutputBytes      = 4 << 20   // 4 MiB
+	toolOutputSearchMaxLineUnits = 2000      // aligned with readFileMaxLineUnits
+	toolOutputSearchMaxBytes     = 50 * 1024 // 50 KiB (aligned with readFileMaxBytes)
 )
 
 var (
@@ -446,12 +447,14 @@ func (v *toolOutputView) Search(ctx context.Context, pattern, path string, optio
 		return empty, err
 	}
 	lines := []string{}
+	totalBytes := 0
 	more := false
+	budgetReached := false
 	for _, file := range listed.Files {
 		if err := ctx.Err(); err != nil {
 			return empty, err
 		}
-		if len(lines) >= sdk.MaxMatchLines {
+		if budgetReached || len(lines) >= sdk.MaxMatchLines {
 			more = true
 			break
 		}
@@ -471,22 +474,123 @@ func (v *toolOutputView) Search(ctx context.Context, pattern, path string, optio
 			if err := ctx.Err(); err != nil {
 				return empty, err
 			}
-			units := utf16.Encode([]rune(line))
-			matched, err := match.MatchRunes(utf16.Decode(units))
+			cleanLine := strings.TrimSuffix(line, "\r")
+			runes := []rune(cleanLine)
+			found, err := match.FindRunesMatch(runes)
 			if err != nil {
 				empty.Error = new(fmt.Sprintf("search expression failed: %s", err))
 				return empty, nil
 			}
-			if !matched {
+			if found == nil {
 				continue
 			}
 			if inFile >= sdk.MaxFileMatches || len(lines) >= sdk.MaxMatchLines {
 				more = true
 				break
 			}
-			lines = append(lines, file+":"+strconv.Itoa(i+1)+":"+strings.TrimSuffix(line, "\r"))
+			excerpt := clipToolOutputSearchLine(runes, found.RuneIndex, found.RuneLength, toolOutputSearchMaxLineUnits)
+			entry := file + ":" + strconv.Itoa(i+1) + ":" + excerpt
+			added := len(entry)
+			if len(lines) > 0 {
+				added++
+			}
+			if len(lines) > 0 && totalBytes+added > toolOutputSearchMaxBytes {
+				more = true
+				budgetReached = true
+				break
+			}
+			lines = append(lines, entry)
+			totalBytes += added
 			inFile++
 		}
 	}
 	return sdk.FileSearchResult{Lines: lines, More: more}, nil
+}
+
+func runeUTF16Units(r rune) int {
+	if r > 0xffff {
+		return 2
+	}
+	return 1
+}
+
+func clipToolOutputSearchLine(runes []rune, matchStart, matchLen, maxUnits int) string {
+	totalUnits := 0
+	for _, r := range runes {
+		totalUnits += runeUTF16Units(r)
+	}
+	if maxUnits <= 0 || totalUnits <= maxUnits {
+		return string(runes)
+	}
+
+	start := max(0, min(matchStart, len(runes)))
+	end := max(start, min(start+max(0, matchLen), len(runes)))
+	matchUnits := 0
+	for i := start; i < end; i++ {
+		matchUnits += runeUTF16Units(runes[i])
+	}
+
+	// Reserve up to 2 UTF-16 units for leading and trailing ellipsis markers.
+	contentBudget := max(1, maxUnits-2)
+	if matchUnits > contentBudget {
+		end = start
+		used := 0
+		for end < len(runes) {
+			u := runeUTF16Units(runes[end])
+			if used+u > contentBudget && end > start {
+				break
+			}
+			used += u
+			end++
+		}
+	} else {
+		extra := contentBudget - matchUnits
+		leftBudget := extra / 2
+		rightBudget := extra - leftBudget
+		leftUsed := 0
+		for start > 0 {
+			u := runeUTF16Units(runes[start-1])
+			if leftUsed+u > leftBudget {
+				break
+			}
+			leftUsed += u
+			start--
+		}
+		rightUsed := 0
+		for end < len(runes) {
+			u := runeUTF16Units(runes[end])
+			if rightUsed+u > rightBudget {
+				break
+			}
+			rightUsed += u
+			end++
+		}
+		used := matchUnits + leftUsed + rightUsed
+		for start > 0 {
+			u := runeUTF16Units(runes[start-1])
+			if used+u > contentBudget {
+				break
+			}
+			used += u
+			start--
+		}
+		for end < len(runes) {
+			u := runeUTF16Units(runes[end])
+			if used+u > contentBudget {
+				break
+			}
+			used += u
+			end++
+		}
+	}
+
+	var out strings.Builder
+	if start > 0 {
+		out.WriteString("…")
+	}
+	out.WriteString(string(runes[start:end]))
+	if end < len(runes) {
+		out.WriteString("…")
+	}
+	return out.String()
 }
