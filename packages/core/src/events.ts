@@ -817,6 +817,11 @@ export interface EventMap {
     usage: TokenUsage | null
     /** Hash of the call's `prompt.recorded` JSON, as in `StepInput.call`. */
     call: string
+    /**
+     * Present when compaction reused the active session's system prompt, tools,
+     * and message prefix cache; omitted for isolated tool-free summaries.
+     */
+    input?: StepInput
     timing: CallTiming
     /**
      * What the model thought while summarising, unsigned. It goes back with the notes:

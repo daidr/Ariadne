@@ -69,6 +69,10 @@ type Options struct {
 	Now       func() time.Time
 	// Lower limits are useful for embedding and tests; zero uses the hard cap.
 	MaxOutputBytes int
+	// PreservePrefix keeps the caller's tool definitions and cache preference on
+	// Summarise requests so stateless providers can reuse the conversation's warm
+	// prompt prefix cache.
+	PreservePrefix bool
 	summary        bool
 }
 

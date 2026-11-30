@@ -278,7 +278,8 @@ func TestRunnerExpandsSummaryRequestVariablesOnCompaction(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var summaryReq *sdk.Request
+	var warmSummaryReq *sdk.Request
+	var coldSummaryReq *sdk.Request
 	modelRegistry := models.New()
 	if _, err := modelRegistry.Register(sdk.ModelProvider{
 		Info: sdk.ModelProviderInfo{
@@ -286,9 +287,17 @@ func TestRunnerExpandsSummaryRequestVariablesOnCompaction(t *testing.T) {
 			Title: sdk.LocalizedText{"zh-CN": "Anthropic", "en": "Anthropic"},
 		},
 		Stream: func(_ context.Context, _ map[string]any, req sdk.Request) iter.Seq[sdk.Part] {
-			if req.Cache != nil && !*req.Cache && req.Conversation == "" {
+			if req.Conversation == "" {
 				copied := req
-				summaryReq = &copied
+				if req.Cache == nil || *req.Cache {
+					warmSummaryReq = &copied
+					// Force fallback to the isolated summary request by returning a tool call.
+					return func(yield func(sdk.Part) bool) {
+						yield(sdk.Part{Type: "tool-call", ID: "bad-call", Name: "update_todo", Arguments: `{"items":[]}`})
+						yield(sdk.Part{Type: "finish", Reason: "tool-calls"})
+					}
+				}
+				coldSummaryReq = &copied
 				return func(yield func(sdk.Part) bool) {
 					yield(sdk.Part{Type: "text", Text: "compacted summary"})
 					yield(sdk.Part{Type: "finish", Reason: "stop"})
@@ -364,20 +373,43 @@ func TestRunnerExpandsSummaryRequestVariablesOnCompaction(t *testing.T) {
 		t.Fatalf("Runner.Run: %v", err)
 	}
 
-	if summaryReq == nil {
-		t.Fatal("expected compaction summary request to run")
+	if warmSummaryReq == nil {
+		t.Fatal("expected warm compaction summary request to run first")
 	}
-	if summaryReq.Headers["x-role"] != "summary" {
-		t.Fatalf("summary x-role = %q, want summary", summaryReq.Headers["x-role"])
+	if warmSummaryReq.Headers["x-role"] != "summary" {
+		t.Fatalf("warm summary x-role = %q, want summary", warmSummaryReq.Headers["x-role"])
 	}
-	if summaryReq.Headers["x-conv"] != thread.ID {
-		t.Fatalf("summary x-conv = %q, want %q", summaryReq.Headers["x-conv"], thread.ID)
+	if warmSummaryReq.Headers["x-conv"] != thread.ID {
+		t.Fatalf("warm summary x-conv = %q, want %q", warmSummaryReq.Headers["x-conv"], thread.ID)
 	}
-	if !strings.HasPrefix(summaryReq.Headers["x-session-id"], thread.ID+"-summary-trn_") {
-		t.Fatalf("summary x-session-id = %q", summaryReq.Headers["x-session-id"])
+	if warmSummaryReq.Headers["x-session-id"] != thread.ID {
+		t.Fatalf("warm summary x-session-id = %q, want %q to reuse session cache affinity", warmSummaryReq.Headers["x-session-id"], thread.ID)
 	}
-	meta, _ := json.Marshal(summaryReq.ExtraBody)
-	if !strings.Contains(string(meta), summaryReq.Headers["x-session-id"]) {
-		t.Fatalf("summary extraBody missing derived session_id: %s", string(meta))
+	if len(warmSummaryReq.Tools) == 0 {
+		t.Fatal("expected warm summary request to preserve tool definitions")
+	}
+	warmMeta, _ := json.Marshal(warmSummaryReq.ExtraBody)
+	if !strings.Contains(string(warmMeta), `"session":"`+thread.ID+`"`) {
+		t.Fatalf("warm summary extraBody missing conversation session_id: %s", string(warmMeta))
+	}
+
+	if coldSummaryReq == nil {
+		t.Fatal("expected isolated fallback compaction summary request to run after warm tool-call rejection")
+	}
+	if coldSummaryReq.Headers["x-role"] != "summary" {
+		t.Fatalf("cold summary x-role = %q, want summary", coldSummaryReq.Headers["x-role"])
+	}
+	if coldSummaryReq.Headers["x-conv"] != thread.ID {
+		t.Fatalf("cold summary x-conv = %q, want %q", coldSummaryReq.Headers["x-conv"], thread.ID)
+	}
+	if !strings.HasPrefix(coldSummaryReq.Headers["x-session-id"], thread.ID+"-summary-trn_") {
+		t.Fatalf("cold summary x-session-id = %q", coldSummaryReq.Headers["x-session-id"])
+	}
+	if len(coldSummaryReq.Tools) != 0 {
+		t.Fatalf("expected cold fallback summary to clear tools, got %d", len(coldSummaryReq.Tools))
+	}
+	coldMeta, _ := json.Marshal(coldSummaryReq.ExtraBody)
+	if !strings.Contains(string(coldMeta), coldSummaryReq.Headers["x-session-id"]) {
+		t.Fatalf("cold summary extraBody missing derived session_id: %s", string(coldMeta))
 	}
 }

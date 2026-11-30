@@ -52,6 +52,7 @@ type Compaction struct {
 	SawSeq     int64
 	Usage      *TokenUsage
 	Call       string
+	Input      *StepInput
 	Timing     CallTiming
 	Reasoning  []sdk.Reasoning
 	State      string
@@ -256,7 +257,20 @@ func (repo *Repository) CompactConversation(ctx context.Context, id, turnID stri
 				reasoning = append(reasoning, object{"text": block.Text})
 			}
 		}
-		data := object{"conversationId": id, "summary": summary, "upTo": input.UpTo, "sawSeq": input.SawSeq, "usage": input.Usage, "call": keeper.keep(input.Call), "timing": input.Timing, "reasoning": reasoning, "state": input.State}
+		callHash := keeper.keep(input.Call)
+		data := object{"conversationId": id, "summary": summary, "upTo": input.UpTo, "sawSeq": input.SawSeq, "usage": input.Usage, "call": callHash, "timing": input.Timing, "reasoning": reasoning, "state": input.State}
+		if input.Input != nil {
+			inputCall := callHash
+			if input.Input.Call != "" {
+				inputCall = keeper.keep(input.Input.Call)
+			}
+			data["input"] = object{
+				"system": keeper.keep(input.Input.System),
+				"tools":  keeper.keep(input.Input.Tools),
+				"call":   inputCall,
+				"images": input.Input.Images,
+			}
+		}
 		if input.UserTokens != 0 {
 			data["userTokens"] = input.UserTokens
 		}
