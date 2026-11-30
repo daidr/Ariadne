@@ -151,13 +151,20 @@ describe('ModelSettings', () => {
     await wrapper.find('[data-testid="reenable-anthropic"]').trigger('click')
     await flushPromises()
 
-    // Switch back to Models tab: both baseUrl and apiKey secret state should be hydrated.
+    // Switch back to Models tab and select Anthropic: both baseUrl and apiKey secret state should be hydrated.
     await wrapper.setProps({ tab: 'models' })
+    await flushPromises()
+    await wrapper.find('[data-provider-id="p-anth"]').trigger('click')
     await flushPromises()
     const clearSecretButtons = wrapper
       .findAll('button')
       .filter((button) => button.text().includes('清除'))
-    expect(clearSecretButtons.length).toBeGreaterThanOrEqual(2)
+    expect(clearSecretButtons.length).toBeGreaterThanOrEqual(1)
+    expect(
+      wrapper
+        .findAll<HTMLInputElement>('input')
+        .some((input) => input.element.value === 'https://proxy.anthropic.example'),
+    ).toBe(true)
 
     const saveButton = wrapper.findAll('button').find((button) => button.text().trim() === '保存')
     expect(saveButton).toBeTruthy()
@@ -215,6 +222,8 @@ describe('ModelSettings', () => {
     wrappers.push(wrapper)
 
     await wrapper.setProps({ open: true })
+    await flushPromises()
+    await wrapper.find('[data-testid="roles-nav-item"]').trigger('click')
     await flushPromises()
 
     // Fallback field is no longer rendered.
@@ -297,6 +306,8 @@ describe('ModelSettings', () => {
 
     await wrapper.setProps({ open: true })
     await flushPromises()
+    await wrapper.find('[data-testid="roles-nav-item"]').trigger('click')
+    await flushPromises()
 
     const cascaders = () => wrapper.findAllComponents({ name: 'DouCascader' })
 
@@ -313,6 +324,8 @@ describe('ModelSettings', () => {
 
     // Reopen and switch thread model to one without low effort: coordinator falls back to default effort.
     await wrapper.setProps({ open: true })
+    await flushPromises()
+    await wrapper.find('[data-testid="roles-nav-item"]').trigger('click')
     await flushPromises()
     await cascaders()[0]!.vm.$emit('update:modelValue', ['m-medhigh', 'high'])
     await flushPromises()
@@ -338,6 +351,8 @@ describe('ModelSettings', () => {
 
     // Reopen and pick an explicit model with default effort -> saves effort: null.
     await wrapper.setProps({ open: true })
+    await flushPromises()
+    await wrapper.find('[data-testid="roles-nav-item"]').trigger('click')
     await flushPromises()
     await cascaders()[1]!.vm.$emit('update:modelValue', ['m-medhigh', ''])
     await flushPromises()
@@ -381,6 +396,7 @@ describe('ModelSettings', () => {
     const dialog = () => wrapper.findComponent({ name: 'DouDialog' })
     const tabBar = () => wrapper.findComponent({ name: 'DouTabs' })
 
+    expect(dialog().props('width')).toBe(920)
     expect(dialog().props('fullscreen')).toBe(false)
     expect(tabBar().props('placement')).toBe('start')
     expect(tabBar().props('height')).toBe(560)
@@ -469,6 +485,12 @@ describe('ModelSettings', () => {
       maxTokens: 32768,
       price: { currency: 'USD', input: 2, output: 10, cacheRead: 0.1 },
     }
+    initial.models.push({
+      id: 'm-oa-mini',
+      provider: 'p-oa',
+      model: 'gpt-5-mini',
+      contextTokens: 128000,
+    })
     vi.spyOn(api, 'getModelSettings').mockResolvedValue(initial)
     vi.spyOn(api, 'getConcurrency').mockResolvedValue({ slots: 3, reserved: 0 })
 
@@ -508,16 +530,24 @@ describe('ModelSettings', () => {
     expect(detail.findAll('.settings-number')).toHaveLength(6)
     expect(detail.text()).toContain('价格（每 1M token）')
 
-    const scopeId = detail.element.getAttributeNames().find((name) => name.startsWith('data-v-'))
-    expect(scopeId).toBeTruthy()
+    const dialogScopeId = wrapper
+      .find('.model-workbench')
+      .element.getAttributeNames()
+      .find((name) => name.startsWith('data-v-'))
+    expect(dialogScopeId).toBeTruthy()
 
     const dialogPanel = wrapper.find('[role="dialog"]')
     expect(dialogPanel.exists()).toBe(true)
-    expect(dialogPanel.attributes(scopeId!)).toBe('')
+    expect(dialogPanel.attributes(dialogScopeId!)).toBe('')
+
+    const detailScopeId = detail.element
+      .getAttributeNames()
+      .find((name) => name.startsWith('data-v-'))
+    expect(detailScopeId).toBeTruthy()
 
     const currencySelect = detail.find('.settings-currency[role="combobox"]')
     expect(currencySelect.exists()).toBe(true)
-    expect(currencySelect.attributes(scopeId!)).toBe('')
+    expect(currencySelect.attributes(detailScopeId!)).toBe('')
     expect(currencySelect.attributes('aria-label')).toBe('币种')
     expect(currencySelect.attributes('aria-labelledby')).toBeUndefined()
 
@@ -772,15 +802,20 @@ describe('ModelSettings', () => {
     wrappers.push(wrapper)
     await flushPromises()
 
-    const cards = wrapper.findAll('.dou-card')
-    expect(cards).toHaveLength(2)
-    const disabledCard = cards[1]!
+    const providerItems = wrapper.findAll('.model-provider-item')
+    expect(providerItems).toHaveLength(2)
+    expect(providerItems[1]!.text()).toContain('已停用')
+    await providerItems[1]!.trigger('click')
+    await flushPromises()
+
+    const detailPane = wrapper.find('.model-detail')
     // Disabled program provider hides both env and HTTP request settings.
-    expect(disabledCard.text()).not.toContain('环境变量')
-    expect(disabledCard.text()).not.toContain('请求参数')
-    expect(disabledCard.text()).not.toContain('请求头')
-    expect(disabledCard.text()).not.toContain('额外请求字段')
-    expect(disabledCard.text()).not.toContain('超时')
+    expect(detailPane.text()).toContain('提供方已停用')
+    expect(detailPane.text()).not.toContain('环境变量')
+    expect(detailPane.text()).not.toContain('请求参数')
+    expect(detailPane.text()).not.toContain('请求头')
+    expect(detailPane.text()).not.toContain('额外请求字段')
+    expect(detailPane.text()).not.toContain('超时')
 
     // Saving keeps stored env keys for the disabled provider instead of sending [].
     const saveButton = wrapper.findAll('button').find((btn) => btn.text().trim() === '保存')
@@ -1309,5 +1344,203 @@ describe('ModelSettings', () => {
       settings: { baseUrl: 'https://api.example.test/v1' },
       headers: [{ name: 'X-Session-Id', value: '{{session_id}}', secret: false }],
     })
+  })
+
+  test('always shows provider name field, shows search only at 5+ providers, and jumps from roles chips', async () => {
+    const initial: ModelSettings = {
+      kinds: [openaiKind, anthropicKind],
+      providers: [1, 2, 3, 4].map((index) => ({
+        id: `p-${index}`,
+        kind: index % 2 === 0 ? 'anthropic' : 'openai-compatible',
+        name: `Provider ${index}`,
+        settings: { baseUrl: `https://api-${index}.example.test/v1` },
+        secretsSet: ['apiKey'],
+        headers: [],
+        env: [],
+        extraBody: {},
+        timeoutSeconds: null,
+      })),
+      models: [
+        { id: 'm-1', provider: 'p-1', model: 'gpt-5', contextTokens: 200000 },
+        { id: 'm-2', provider: 'p-2', model: 'claude-sonnet', contextTokens: 200000 },
+        { id: 'm-3', provider: 'p-3', model: 'deepseek-r1', contextTokens: 128000 },
+        { id: 'm-4', provider: 'p-4', model: 'claude-opus', contextTokens: 200000 },
+      ],
+      roles: {
+        thread: { model: 'm-1', effort: null },
+        coordinator: { model: null, effort: null },
+        triage: { model: null, effort: null },
+        research: { model: null, effort: null },
+      },
+      showCost: false,
+    }
+    vi.spyOn(api, 'getModelSettings').mockResolvedValue(initial)
+    vi.spyOn(api, 'getConcurrency').mockResolvedValue({ slots: 3, reserved: 0 })
+
+    const wrapper = mount(ModelSettingsDialog, {
+      props: { open: true, tab: 'models', layoutMode: 'wide' },
+      global: {
+        stubs: {
+          PluginSettings: true,
+          SearchSettings: true,
+          WorkSettings: true,
+          InputSettings: true,
+          NotificationSettings: true,
+          McpSettings: true,
+          DataTab: true,
+          UpdatesSettings: true,
+          teleport: true,
+        },
+      },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    // Always displays the provider name input even when a single kind is selected.
+    expect(wrapper.find('.model-detail').text()).toContain('名称')
+    // Search bar stays hidden below 5 providers.
+    expect(wrapper.find('[data-testid="provider-search-input"]').exists()).toBe(false)
+
+    // Adding a 5th provider selects it and reveals the search bar.
+    await wrapper.find('[data-testid="add-provider-button"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.model-provider-item')).toHaveLength(5)
+    const searchInput = wrapper.find<HTMLInputElement>('[data-testid="provider-search-input"]')
+    expect(searchInput.exists()).toBe(true)
+
+    // Filtering matches by model name as well as provider name.
+    await searchInput.setValue('deepseek')
+    await flushPromises()
+    const filteredItems = wrapper.findAll('.model-provider-item')
+    expect(filteredItems).toHaveLength(1)
+    expect(filteredItems[0]!.attributes('data-provider-id')).toBe('p-3')
+
+    // Navigating to Defaults & roles and clicking a configured model chip jumps to its provider.
+    await searchInput.setValue('')
+    await flushPromises()
+    await wrapper.find('[data-testid="roles-nav-item"]').trigger('click')
+    await flushPromises()
+    const chip = wrapper
+      .findAll('.roles-model-chip')
+      .find((item) => item.text().includes('claude-opus'))
+    expect(chip).toBeTruthy()
+    await chip!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.provider-title').text()).toBe('Provider 4')
+  })
+
+  test('supports quick fetch models button with cache reuse and inline error reporting', async () => {
+    const initial = makeModelSettings(true)
+    vi.spyOn(api, 'getModelSettings').mockResolvedValue(initial)
+    vi.spyOn(api, 'getConcurrency').mockResolvedValue({ slots: 3, reserved: 0 })
+    const listModelsSpy = vi.spyOn(api, 'listModels').mockResolvedValueOnce({
+      models: [
+        { id: 'gpt-5', title: 'GPT-5' },
+        { id: 'gpt-5-mini', title: 'GPT-5 Mini' },
+      ],
+    })
+    const toastSuccess = vi.spyOn(toast, 'success')
+
+    const wrapper = mount(ModelSettingsDialog, {
+      props: { open: true, tab: 'models', layoutMode: 'wide' },
+      global: {
+        stubs: {
+          PluginSettings: true,
+          SearchSettings: true,
+          WorkSettings: true,
+          InputSettings: true,
+          NotificationSettings: true,
+          McpSettings: true,
+          DataTab: true,
+          UpdatesSettings: true,
+          teleport: true,
+        },
+      },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    await wrapper.find('[data-testid="fetch-models-button"]').trigger('click')
+    await flushPromises()
+    expect(listModelsSpy).toHaveBeenCalledTimes(1)
+    expect(toastSuccess).toHaveBeenCalledWith('已拉取 2 个可用模型')
+
+    // Subsequent autocomplete fetch reuses the freshly fetched cache without another RPC.
+    const autocomplete = wrapper.findComponent({ name: 'DouAutocomplete' })
+    const suggest = autocomplete.props('fetch') as (query: string) => Promise<{ value: string }[]>
+    const options = await suggest('mini')
+    expect(options).toEqual([{ value: 'gpt-5-mini', description: 'GPT-5 Mini' }])
+    expect(listModelsSpy).toHaveBeenCalledTimes(1)
+
+    // Failing fetch displays inline danger alert and marks provider item in sidebar.
+    listModelsSpy.mockRejectedValueOnce(new Error('HTTP 401 unauthorized'))
+    await wrapper.find('[data-testid="fetch-models-button"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.model-detail').text()).toContain('HTTP 401 unauthorized')
+    expect(wrapper.find('[data-provider-id="p-oa"]').text()).toContain('拉取模型失败')
+  })
+
+  test('uses list-to-detail drill-down on narrow viewports and auto-selects provider with save problems', async () => {
+    const initial = makeModelSettings(true)
+    vi.spyOn(api, 'getModelSettings').mockResolvedValue(initial)
+    vi.spyOn(api, 'getConcurrency').mockResolvedValue({ slots: 3, reserved: 0 })
+    vi.spyOn(api, 'saveConcurrency').mockResolvedValue({ slots: 3, reserved: 0 })
+    vi.spyOn(api, 'saveModelSettings').mockResolvedValue({
+      ...initial,
+      problems: [
+        {
+          model: 'm-anth',
+          provider: 'p-anth',
+          problem: { key: 'error.modelCheck', params: { detail: 'HTTP 401' } },
+        },
+      ],
+    })
+
+    const wrapper = mount(ModelSettingsDialog, {
+      attachTo: document.body,
+      props: { open: true, tab: 'models', layoutMode: 'narrow' },
+      global: {
+        stubs: {
+          PluginSettings: true,
+          SearchSettings: true,
+          WorkSettings: true,
+          InputSettings: true,
+          NotificationSettings: true,
+          McpSettings: true,
+          DataTab: true,
+          UpdatesSettings: true,
+          teleport: true,
+        },
+      },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    // Starts on master list in narrow mode.
+    expect(wrapper.find('.model-master').isVisible()).toBe(true)
+    expect(wrapper.find('.model-detail').isVisible()).toBe(false)
+
+    // Clicking a provider opens detail with back button.
+    await wrapper.find('[data-provider-id="p-oa"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.model-master').isVisible()).toBe(false)
+    expect(wrapper.find('.model-detail').isVisible()).toBe(true)
+    expect(wrapper.find('[data-testid="narrow-back-button"]').exists()).toBe(true)
+
+    // Clicking back returns to the master list.
+    await wrapper.find('[data-testid="narrow-back-button"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.model-master').isVisible()).toBe(true)
+    expect(wrapper.find('.model-detail').isVisible()).toBe(false)
+
+    // Saving when a non-selected provider has a problem opens directly on that provider.
+    const saveButton = wrapper.findAll('button').find((button) => button.text().trim() === '保存')
+    expect(saveButton).toBeTruthy()
+    await saveButton!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.model-detail').isVisible()).toBe(true)
+    expect(wrapper.find('.provider-title').text()).toBe('Claude')
+    expect(wrapper.find('.model-detail').text()).toContain('HTTP 401')
   })
 })
