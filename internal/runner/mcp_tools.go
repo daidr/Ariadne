@@ -217,13 +217,17 @@ func (turn *turn) callMCP(ctx context.Context, config mcp.ServerConfig, name, ma
 	if err != nil {
 		return "", nil, errors.New(mcp.Redact(err.Error(), secrets))
 	}
+	return turn.formatMCPResult(ctx, project.ID, result, secrets, turn.toolOutputLimit())
+}
+
+func (turn *turn) formatMCPResult(ctx context.Context, projectID string, result mcp.ToolResult, secrets []string, limit int) (string, []any, error) {
 	var output strings.Builder
 	var attachments []any
-	store := files.Store{Events: turn.Repository.Store}
+	var store *files.Store
+	if turn != nil && turn.Runner != nil && turn.Repository != nil && turn.Repository.Store != nil {
+		store = &files.Store{Events: turn.Repository.Store}
+	}
 	for _, raw := range result.Content {
-		if output.Len() >= 50000 {
-			break
-		}
 		var part struct {
 			Type, Text, MIMEType, Data, Name, URI string
 			Resource                              struct{ URI, Text string }
@@ -233,20 +237,20 @@ func (turn *turn) callMCP(ctx context.Context, config mcp.ServerConfig, name, ma
 		}
 		switch part.Type {
 		case "text":
-			output.WriteString(textutil.HeadUnits(mcp.Redact(part.Text, secrets), 50000))
+			output.WriteString(mcp.Redact(part.Text, secrets))
 		case "image":
-			if len(attachments) < 2 && len(part.Data) <= base64.StdEncoding.EncodedLen(files.MaxImageBytes) && files.IsImage(part.MIMEType) {
+			if store != nil && len(attachments) < 2 && len(part.Data) <= base64.StdEncoding.EncodedLen(files.MaxImageBytes) && files.IsImage(part.MIMEType) {
 				if decoded, err := base64.StdEncoding.DecodeString(part.Data); err == nil {
-					if stored, err := store.Save(ctx, project.ID, part.MIMEType, decoded, false); err == nil {
+					if stored, err := store.Save(ctx, projectID, part.MIMEType, decoded, false); err == nil {
 						attachments = append(attachments, args{"fileId": stored.ID, "name": "image", "mime": stored.MIME, "size": stored.Size})
 						output.WriteString("[Image attached]")
 					}
 				}
 			}
 		case "resource":
-			output.WriteString(textutil.HeadUnits(mcp.Redact(part.Resource.URI+"\n"+part.Resource.Text, secrets), 50000))
+			output.WriteString(mcp.Redact(part.Resource.URI+"\n"+part.Resource.Text, secrets))
 		case "resource_link":
-			output.WriteString(textutil.HeadUnits(mcp.Redact(part.Name+" "+part.URI, secrets), 50000))
+			output.WriteString(mcp.Redact(part.Name+" "+part.URI, secrets))
 		case "audio":
 			output.WriteString("[Audio returned]")
 		}
@@ -254,11 +258,14 @@ func (turn *turn) callMCP(ctx context.Context, config mcp.ServerConfig, name, ma
 	}
 	content := strings.TrimSpace(output.String())
 	if content == "" {
-		content = textutil.HeadUnits(mcp.Redact(string(result.StructuredContent), secrets), 50000)
+		content = mcp.Redact(string(result.StructuredContent), secrets)
 	}
-	block := transcript.Fenced("tool output", content, "")
+	content = transcript.Defang(content)
+	formatted := turn.formatToolTextOutput("mcp", content, limit)
+	block := transcript.Fenced("tool output", formatted.excerpt, "")
+	rendered := block.Text + formatted.footer
 	if result.IsError {
-		return "The external tool reported an error.\n" + block.Text, attachments, errors.New("the external tool reported an error")
+		return "The external tool reported an error.\n" + rendered, attachments, errors.New("the external tool reported an error")
 	}
-	return block.Text, attachments, nil
+	return rendered, attachments, nil
 }

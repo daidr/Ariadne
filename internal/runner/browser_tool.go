@@ -40,22 +40,28 @@ func (turn *turn) browserTool() tool {
 		if err != nil {
 			return "", nil, err
 		}
-		output := transcript.Fenced("browser_output", transcript.Defang(result.Text), "").Text
-		if len(result.Data) == 0 {
-			return output, nil, nil
-		}
-		store := files.Store{Events: turn.Repository.Store}
-		saved, err := store.Save(ctx, conversation.ProjectID, result.MIME, result.Data, false)
-		if err != nil {
-			return "", nil, err
-		}
-		name := "screenshot.png"
-		if saved.MIME == "image/jpeg" {
-			name = "screenshot.jpg"
-		}
-		return output + "\nScreenshot file ID: " + saved.ID, []any{args{"fileId": saved.ID, "name": name, "mime": saved.MIME, "size": saved.Size}}, nil
+		return turn.formatBrowserResult(ctx, conversation.ProjectID, result, turn.toolOutputLimit())
 	}
 	return entry
+}
+
+func (turn *turn) formatBrowserResult(ctx context.Context, projectID string, result browser.Result, limit int) (string, []any, error) {
+	defanged := transcript.Defang(result.Text)
+	formatted := turn.formatToolTextOutput("browser", defanged, limit)
+	output := transcript.Fenced("browser_output", formatted.excerpt, "").Text + formatted.footer
+	if len(result.Data) == 0 {
+		return output, nil, nil
+	}
+	store := files.Store{Events: turn.Repository.Store}
+	saved, err := store.Save(ctx, projectID, result.MIME, result.Data, false)
+	if err != nil {
+		return "", nil, err
+	}
+	name := "screenshot.png"
+	if saved.MIME == "image/jpeg" {
+		name = "screenshot.jpg"
+	}
+	return output + "\nScreenshot file ID: " + saved.ID, []any{args{"fileId": saved.ID, "name": name, "mime": saved.MIME, "size": saved.Size}}, nil
 }
 
 func browserAction(input args, actions []string) (browser.Action, error) {

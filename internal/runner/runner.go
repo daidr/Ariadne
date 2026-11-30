@@ -491,8 +491,12 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 		if !slices.Contains(project.Settings.Tools, "fetch") {
 			tools = append(tools, turn.fetchTool())
 		}
-		if turn.Browser != nil && !slices.Contains(project.Settings.Tools, "browser") {
+		hasBrowser := turn.Browser != nil && !slices.Contains(project.Settings.Tools, "browser")
+		if hasBrowser {
 			tools = append(tools, turn.browserTool())
+		}
+		if !hasToolNamed(tools, "read_file") && turn.canStoreToolOutput() && (len(turn.external) > 0 || hasBrowser) {
+			tools = append(tools, turn.toolOutputReadFileTool(), turn.toolOutputSearchTool())
 		}
 		if conversation.Role == "thread" && !slices.Contains(project.Settings.Tools, "research") {
 			tools = append(tools, turn.researchTool(tools, model, limits))
@@ -952,6 +956,15 @@ func (turn *turn) executeStep(ctx context.Context, tools []tool, calls []sdk.Too
 		result.effect = repeatWait
 	}
 	return result, nil
+}
+
+func hasToolNamed(tools []tool, name string) bool {
+	for _, entry := range tools {
+		if entry.spec.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func namesOfTools(tools []tool) []sdk.Tool {

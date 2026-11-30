@@ -493,6 +493,9 @@ func (turn *turn) source(ctx context.Context, input args) (sdk.SourceView, error
 	conversation := turn.conversation
 	name := text(input, "source")
 	if name == "" && text(input, "reference") != "" {
+		if turn.Workspaces == nil {
+			return nil, errors.New(`no workspace file source is configured; pass source="tool-output" to read saved tool outputs`)
+		}
 		return turn.Workspaces.ReferenceView(ctx, conversation.ProjectID, text(input, "reference"), conversation.ID)
 	}
 	var sourceID string
@@ -517,6 +520,9 @@ func (turn *turn) source(ctx context.Context, input args) (sdk.SourceView, error
 			}
 			return turn.Workspaces.ReferenceView(ctx, conversation.ProjectID, name, conversation.ID)
 		}
+	}
+	if turn.Workspaces == nil {
+		return nil, errors.New(`no workspace file source is configured; pass source="tool-output" to read saved tool outputs`)
 	}
 	if conversation.Role == "thread" {
 		owner := conversation.ID

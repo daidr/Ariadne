@@ -15,7 +15,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/daidr/Ariadne/sdk"
@@ -24,14 +23,20 @@ import (
 )
 
 const (
-	toolOutputSourceName       = "tool-output"
-	toolOutputDirName          = "tool-output"
-	toolOutputMaxAge           = 7 * 24 * time.Hour
-	toolOutputPruneInterval    = time.Hour
-	maxSavedCommandOutputBytes = 4 << 20 // 4 MiB
+	toolOutputSourceName         = "tool-output"
+	toolOutputDirName            = "tool-output"
+	toolOutputMaxAge             = 7 * 24 * time.Hour
+	toolOutputPruneInterval      = time.Hour
+	defaultToolOutputLimit       = 30_000
+	maxSavedToolOutputBytes      = 4 << 20   // 4 MiB
+	toolOutputSearchMaxLineUnits = 2000      // aligned with readFileMaxLineUnits
+	toolOutputSearchMaxBytes     = 50 * 1024 // 50 KiB (aligned with readFileMaxBytes)
 )
 
-var lastToolOutputPrune atomic.Int64
+var (
+	lastToolOutputPrune    atomic.Int64
+	safeToolOutputPrefixes = []string{"cmd-", "mcp-", "browser-", "tool-"}
+)
 
 func safeToolOutputSegment(value string) bool {
 	if value == "" || len(value) > 128 {
@@ -47,10 +52,17 @@ func safeToolOutputSegment(value string) bool {
 }
 
 func isSafeToolOutputFile(name string) bool {
-	if len(name) < len("cmd-a.txt") || len(name) > 128 {
+	if len(name) > 128 || !strings.HasSuffix(name, ".txt") {
 		return false
 	}
-	if !strings.HasPrefix(name, "cmd-") || !strings.HasSuffix(name, ".txt") {
+	prefixOK := false
+	for _, prefix := range safeToolOutputPrefixes {
+		if strings.HasPrefix(name, prefix) && len(name) > len(prefix)+len(".txt") {
+			prefixOK = true
+			break
+		}
+	}
+	if !prefixOK {
 		return false
 	}
 	for _, r := range name {
@@ -72,6 +84,24 @@ func (turn *turn) toolOutputDir() (string, error) {
 	return filepath.Join(turn.Home, toolOutputDirName, turn.conversation.ID), nil
 }
 
+func (turn *turn) canStoreToolOutput() bool {
+	_, err := turn.toolOutputDir()
+	return err == nil
+}
+
+func (turn *turn) toolOutputLimit() int {
+	limit := defaultToolOutputLimit
+	if turn != nil && turn.Runner != nil && turn.Settings != nil {
+		config := turn.Settings.TurnSettings(turn.conversation.ProjectID)
+		if limits, ok := config["limits"].(map[string]any); ok {
+			if configured := int(asNumber(limits["commandOutput"])); configured > 0 {
+				limit = configured
+			}
+		}
+	}
+	return min(max(2000, limit), maxToolResultChars-512)
+}
+
 func (turn *turn) toolOutputView() (sdk.SourceView, error) {
 	dir, err := turn.toolOutputDir()
 	if err != nil {
@@ -80,7 +110,7 @@ func (turn *turn) toolOutputView() (sdk.SourceView, error) {
 	return &toolOutputView{dir: dir, convID: turn.conversation.ID}, nil
 }
 
-func (turn *turn) saveCommandOutput(result sdk.ExecResult) string {
+func (turn *turn) saveToolOutput(prefix, content string) string {
 	dir, err := turn.toolOutputDir()
 	if err != nil {
 		return ""
@@ -88,6 +118,33 @@ func (turn *turn) saveCommandOutput(result sdk.ExecResult) string {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return ""
 	}
+	cleanPrefix := "tool"
+	switch prefix {
+	case "cmd", "mcp", "browser", "tool":
+		cleanPrefix = prefix
+	}
+	payload := capSavedToolOutput(content, maxSavedToolOutputBytes)
+	var suffix [4]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return ""
+	}
+	name := fmt.Sprintf("%s-%d-%s.txt", cleanPrefix, time.Now().UnixMilli(), hex.EncodeToString(suffix[:]))
+	target := filepath.Join(dir, name)
+	file, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return ""
+	}
+	_, writeErr := io.WriteString(file, payload)
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		_ = os.Remove(target)
+		return ""
+	}
+	maybePruneToolOutputs(filepath.Join(turn.Home, toolOutputDirName), time.Now())
+	return name
+}
+
+func (turn *turn) saveCommandOutput(result sdk.ExecResult) string {
 	var full strings.Builder
 	fmt.Fprintf(&full, "Exit code %d\n", result.ExitCode)
 	if result.Stdout != "" {
@@ -104,28 +161,56 @@ func (turn *turn) saveCommandOutput(result sdk.ExecResult) string {
 			full.WriteByte('\n')
 		}
 	}
-	payload := capSavedCommandOutput(full.String(), maxSavedCommandOutputBytes)
-	var suffix [4]byte
-	if _, err := rand.Read(suffix[:]); err != nil {
-		return ""
-	}
-	name := fmt.Sprintf("cmd-%d-%s.txt", time.Now().UnixMilli(), hex.EncodeToString(suffix[:]))
-	target := filepath.Join(dir, name)
-	file, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return ""
-	}
-	_, writeErr := io.WriteString(file, payload)
-	closeErr := file.Close()
-	if writeErr != nil || closeErr != nil {
-		_ = os.Remove(target)
-		return ""
-	}
-	maybePruneToolOutputs(filepath.Join(turn.Home, toolOutputDirName), time.Now())
-	return name
+	return turn.saveToolOutput("cmd", full.String())
 }
 
-func capSavedCommandOutput(text string, limit int) string {
+func toolOutputTruncationFooter(totalLines, totalBytes int, savedName string) string {
+	if savedName != "" {
+		return fmt.Sprintf("\n[Output truncated: total %d lines, %d bytes. Full output saved: use read_file(source=%q, path=%q, offset=1) or search(source=%q, path=%q, pattern=\"...\").]",
+			totalLines, totalBytes, toolOutputSourceName, savedName, toolOutputSourceName, savedName)
+	}
+	return fmt.Sprintf("\n[Output truncated: total %d lines, %d bytes.]", totalLines, totalBytes)
+}
+
+type formattedToolOutput struct {
+	excerpt   string
+	footer    string
+	savedName string
+	truncated bool
+}
+
+func (turn *turn) formatToolTextOutput(prefix, content string, limit int) formattedToolOutput {
+	if limit <= 0 || outputUnits(content) <= limit {
+		return formattedToolOutput{excerpt: content}
+	}
+	savedName := turn.saveToolOutput(prefix, content)
+	return formatTextOutputWithSaved(content, limit, savedName)
+}
+
+func formatTextOutputWithSaved(content string, limit int, savedName string) formattedToolOutput {
+	if limit <= 0 || outputUnits(content) <= limit {
+		return formattedToolOutput{excerpt: content}
+	}
+	totalLines := countOutputLines(content)
+	totalBytes := len(content)
+	footer := toolOutputTruncationFooter(totalLines, totalBytes, savedName)
+	if outputUnits(footer) > limit/2 {
+		footer = ""
+	}
+	budget := max(0, limit-outputUnits(footer))
+	excerpt, cut := commandExcerptWithStatus(content, budget)
+	if !cut {
+		return formattedToolOutput{excerpt: content}
+	}
+	return formattedToolOutput{
+		excerpt:   excerpt,
+		footer:    footer,
+		savedName: savedName,
+		truncated: true,
+	}
+}
+
+func capSavedToolOutput(text string, limit int) string {
 	if len(text) <= limit {
 		return text
 	}
@@ -362,19 +447,21 @@ func (v *toolOutputView) Search(ctx context.Context, pattern, path string, optio
 		return empty, err
 	}
 	lines := []string{}
+	totalBytes := 0
 	more := false
+	budgetReached := false
 	for _, file := range listed.Files {
 		if err := ctx.Err(); err != nil {
 			return empty, err
 		}
-		if len(lines) >= sdk.MaxMatchLines {
+		if budgetReached || len(lines) >= sdk.MaxMatchLines {
 			more = true
 			break
 		}
 		if !keep(file + ":") {
 			continue
 		}
-		data, err := v.ReadBytes(ctx, file, maxSavedCommandOutputBytes)
+		data, err := v.ReadBytes(ctx, file, maxSavedToolOutputBytes)
 		if err != nil || bytes.IndexByte(data, 0) >= 0 {
 			continue
 		}
@@ -387,22 +474,123 @@ func (v *toolOutputView) Search(ctx context.Context, pattern, path string, optio
 			if err := ctx.Err(); err != nil {
 				return empty, err
 			}
-			units := utf16.Encode([]rune(line))
-			matched, err := match.MatchRunes(utf16.Decode(units))
+			cleanLine := strings.TrimSuffix(line, "\r")
+			runes := []rune(cleanLine)
+			found, err := match.FindRunesMatch(runes)
 			if err != nil {
 				empty.Error = new(fmt.Sprintf("search expression failed: %s", err))
 				return empty, nil
 			}
-			if !matched {
+			if found == nil {
 				continue
 			}
 			if inFile >= sdk.MaxFileMatches || len(lines) >= sdk.MaxMatchLines {
 				more = true
 				break
 			}
-			lines = append(lines, file+":"+strconv.Itoa(i+1)+":"+strings.TrimSuffix(line, "\r"))
+			excerpt := clipToolOutputSearchLine(runes, found.RuneIndex, found.RuneLength, toolOutputSearchMaxLineUnits)
+			entry := file + ":" + strconv.Itoa(i+1) + ":" + excerpt
+			added := len(entry)
+			if len(lines) > 0 {
+				added++
+			}
+			if len(lines) > 0 && totalBytes+added > toolOutputSearchMaxBytes {
+				more = true
+				budgetReached = true
+				break
+			}
+			lines = append(lines, entry)
+			totalBytes += added
 			inFile++
 		}
 	}
 	return sdk.FileSearchResult{Lines: lines, More: more}, nil
+}
+
+func runeUTF16Units(r rune) int {
+	if r > 0xffff {
+		return 2
+	}
+	return 1
+}
+
+func clipToolOutputSearchLine(runes []rune, matchStart, matchLen, maxUnits int) string {
+	totalUnits := 0
+	for _, r := range runes {
+		totalUnits += runeUTF16Units(r)
+	}
+	if maxUnits <= 0 || totalUnits <= maxUnits {
+		return string(runes)
+	}
+
+	start := max(0, min(matchStart, len(runes)))
+	end := max(start, min(start+max(0, matchLen), len(runes)))
+	matchUnits := 0
+	for i := start; i < end; i++ {
+		matchUnits += runeUTF16Units(runes[i])
+	}
+
+	// Reserve up to 2 UTF-16 units for leading and trailing ellipsis markers.
+	contentBudget := max(1, maxUnits-2)
+	if matchUnits > contentBudget {
+		end = start
+		used := 0
+		for end < len(runes) {
+			u := runeUTF16Units(runes[end])
+			if used+u > contentBudget && end > start {
+				break
+			}
+			used += u
+			end++
+		}
+	} else {
+		extra := contentBudget - matchUnits
+		leftBudget := extra / 2
+		rightBudget := extra - leftBudget
+		leftUsed := 0
+		for start > 0 {
+			u := runeUTF16Units(runes[start-1])
+			if leftUsed+u > leftBudget {
+				break
+			}
+			leftUsed += u
+			start--
+		}
+		rightUsed := 0
+		for end < len(runes) {
+			u := runeUTF16Units(runes[end])
+			if rightUsed+u > rightBudget {
+				break
+			}
+			rightUsed += u
+			end++
+		}
+		used := matchUnits + leftUsed + rightUsed
+		for start > 0 {
+			u := runeUTF16Units(runes[start-1])
+			if used+u > contentBudget {
+				break
+			}
+			used += u
+			start--
+		}
+		for end < len(runes) {
+			u := runeUTF16Units(runes[end])
+			if used+u > contentBudget {
+				break
+			}
+			used += u
+			end++
+		}
+	}
+
+	var out strings.Builder
+	if start > 0 {
+		out.WriteString("…")
+	}
+	out.WriteString(string(runes[start:end]))
+	if end < len(runes) {
+		out.WriteString("…")
+	}
+	return out.String()
 }

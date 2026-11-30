@@ -397,12 +397,7 @@ func formatCommandOutput(result background.Execution, limit int, setup, savedNam
 	if stdoutUnits+stderrUnits+1 > limit {
 		totalLines := countOutputLines(stdout) + countOutputLines(stderr)
 		totalBytes := len(stdout) + len(stderr)
-		if savedName != "" {
-			footer = fmt.Sprintf("\n[Output truncated: total %d lines, %d bytes. Full output saved: use read_file(source=%q, path=%q, offset=1) or search(source=%q, path=%q, pattern=\"...\").]",
-				totalLines, totalBytes, toolOutputSourceName, savedName, toolOutputSourceName, savedName)
-		} else {
-			footer = fmt.Sprintf("\n[Output truncated: total %d lines, %d bytes.]", totalLines, totalBytes)
-		}
+		footer = toolOutputTruncationFooter(totalLines, totalBytes, savedName)
 		if outputUnits(footer) > limit/2 {
 			footer = ""
 		}
@@ -483,7 +478,12 @@ func commandExcerptWithStatus(output string, limit int) (string, bool) {
 		return output, false
 	}
 	omittedLines := strings.Count(output[origHeadLen:len(output)-origTailLen], "\n")
-	notice := fmt.Sprintf("\n[… output truncated: %d lines / %d bytes omitted …]\n", omittedLines, omittedBytes)
+	var notice string
+	if omittedLines > 0 {
+		notice = fmt.Sprintf("\n[… output truncated: %d lines / %d bytes omitted …]\n", omittedLines, omittedBytes)
+	} else {
+		notice = fmt.Sprintf("\n[… output truncated: %d bytes omitted …]\n", omittedBytes)
+	}
 	if outputUnits(notice) > maxDetailedNotice {
 		notice = fallbackNotice
 	}
