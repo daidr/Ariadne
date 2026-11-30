@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { api, type StatusBarItemView, type StatusBarSettings } from '../api'
 import { locale } from '../i18n'
 import { openSettingsKey } from '../open-settings'
+import { pluginsChanged } from '../plugin-config'
 import { state } from '../store'
 import ConversationStatusBar from './ConversationStatusBar.vue'
 import StatusBarSettingsView from './StatusBarSettings.vue'
@@ -297,6 +298,106 @@ describe('StatusBarSettings component', () => {
     expect(ok).toBe(true)
     expect(saveSpy).toHaveBeenCalledTimes(1)
     expect(saveSpy.mock.calls[0]![0].entries.some((e) => e.id === 'plugin:gone')).toBe(false)
+    expect(vm.dirty).toBe(false)
+  })
+
+  test('disabling an unsaved plugin clears its entry without marking clean settings dirty', async () => {
+    const initial = makeSettings()
+    const afterDisable = makeSettings({
+      entries: defaultBuiltinEntries(),
+      providers: [],
+    })
+    const getSpy = vi
+      .spyOn(api, 'getStatusBarSettings')
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce(afterDisable)
+
+    const wrapper = mount(StatusBarSettingsView, { attachTo: document.body })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    const vm = wrapper.vm as unknown as { dirty: boolean }
+    expect(vm.dirty).toBe(false)
+    expect(wrapper.find('[data-status-bar-entry="plugin:quota"]').exists()).toBe(true)
+
+    pluginsChanged()
+    await flushPromises()
+
+    expect(getSpy).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-status-bar-entry="plugin:quota"]').exists()).toBe(false)
+    expect(vm.dirty).toBe(false)
+  })
+
+  test('plugin reload while dirty drops invalidated unsaved entries, preserves draft removals, and appends new plugins', async () => {
+    const initial = makeSettings({
+      entries: [
+        ...defaultBuiltinEntries(),
+        { id: 'plugin:quota', enabled: true, scope: 'all', align: 'right' },
+        { id: 'plugin:gone', enabled: true, scope: 'thread', align: 'right' },
+      ],
+    })
+    const afterPluginChange = makeSettings({
+      entries: [
+        ...defaultBuiltinEntries(),
+        { id: 'plugin:gone', enabled: true, scope: 'thread', align: 'right' },
+        { id: 'plugin:fresh', enabled: true, scope: 'all', align: 'right' },
+      ],
+      providers: [
+        {
+          kind: 'fresh',
+          title: { 'zh-CN': '新插件', en: 'Fresh Plugin' },
+          settings: { type: 'object', properties: {} },
+          scope: 'all',
+          cacheScope: 'global',
+          minIntervalSec: 30,
+          usesNetwork: false,
+          supportsCheck: false,
+          values: {},
+          secretsSet: [],
+          ready: true,
+        },
+      ],
+    })
+    vi.spyOn(api, 'getStatusBarSettings')
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce(afterPluginChange)
+    const saveSpy = vi.spyOn(api, 'saveStatusBarSettings').mockImplementation(async (input) => ({
+      enabled: input.enabled,
+      entries: input.entries,
+      providers: afterPluginChange.providers,
+    }))
+
+    const wrapper = mount(StatusBarSettingsView, { attachTo: document.body })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    const vm = wrapper.vm as unknown as { dirty: boolean; save: () => Promise<boolean> }
+    expect(vm.dirty).toBe(false)
+
+    // Remove the saved-but-unloaded entry in draft.
+    await wrapper
+      .find('[data-status-bar-entry="plugin:gone"] button[aria-label="移除"]')
+      .trigger('click')
+    await flushPromises()
+    expect(vm.dirty).toBe(true)
+
+    // Simulate disabling unsaved plugin:quota and enabling plugin:fresh on the Plugins tab.
+    pluginsChanged()
+    await flushPromises()
+
+    // Invalidated unsaved plugin:quota must be removed; draft removal of plugin:gone must not be undone; plugin:fresh must be appended.
+    expect(wrapper.find('[data-status-bar-entry="plugin:quota"]').exists()).toBe(false)
+    expect(wrapper.find('[data-status-bar-entry="plugin:gone"]').exists()).toBe(false)
+    expect(wrapper.find('[data-status-bar-entry="plugin:fresh"]').exists()).toBe(true)
+    expect(vm.dirty).toBe(true)
+
+    const ok = await vm.save()
+    expect(ok).toBe(true)
+    expect(saveSpy).toHaveBeenCalledTimes(1)
+    const savedIds = saveSpy.mock.calls[0]![0].entries.map((entry) => entry.id)
+    expect(savedIds).not.toContain('plugin:quota')
+    expect(savedIds).not.toContain('plugin:gone')
+    expect(savedIds).toContain('plugin:fresh')
     expect(vm.dirty).toBe(false)
   })
 })

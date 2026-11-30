@@ -113,9 +113,11 @@ function payloadForProvider(provider: StatusBarProviderView): StatusBarProviderI
 }
 
 function applyLoaded(data: StatusBarSettings, preserveDrafts: boolean) {
+  const prevLoaded = loaded.value
+  const wasDirty = dirty.value
   loaded.value = data
   providers.value = data.providers
-  if (!preserveDrafts) {
+  if (!preserveDrafts || !wasDirty) {
     enabled.value = data.enabled
     entries.value = data.entries.map((item) => ({ ...item }))
     const drafts: Record<string, Record<string, unknown>> = {}
@@ -125,9 +127,12 @@ function applyLoaded(data: StatusBarSettings, preserveDrafts: boolean) {
     providerDrafts.value = drafts
     return
   }
+  const nextIds = new Set(data.entries.map((item) => item.id))
+  entries.value = entries.value.filter((item) => nextIds.has(item.id))
   const existingIds = new Set(entries.value.map((item) => item.id))
+  const prevLoadedIds = new Set(prevLoaded?.entries.map((item) => item.id) ?? [])
   for (const entry of data.entries) {
-    if (!existingIds.has(entry.id)) {
+    if (!existingIds.has(entry.id) && !prevLoadedIds.has(entry.id)) {
       entries.value.push({ ...entry })
       existingIds.add(entry.id)
     }
