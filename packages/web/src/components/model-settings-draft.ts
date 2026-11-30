@@ -36,8 +36,6 @@ export interface DraftModel {
   /** Everything past its name is shown: filled in from the catalog, there to be corrected. */
   open: boolean
   looking: boolean
-  /** Why the catalog could not fill it in, when the user asked it to. */
-  lookError: string | null
   /** The name its settings were last filled in for; another name gets them filled anew. */
   described: string
   /** What the catalog last filled in, untouched since; `null` for the user's own values. */

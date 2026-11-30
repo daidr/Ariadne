@@ -1,23 +1,30 @@
 <script setup lang="ts">
 import {
-  DouAlert,
   DouBadge,
   DouButton,
   DouDialog,
+  DouDivider,
+  DouEmpty,
   DouInput,
+  DouMenu,
+  DouScrollbar,
+  DouSpace,
+  DouSplitter,
   DouStatusDot,
   DouTabPanel,
   DouTabs,
+  DouTag,
+  DouText,
   toast,
   useBreakpoints,
   type AutocompleteOption,
   type CascaderOption,
   type CascaderValue,
+  type MenuOption,
   type Tone,
 } from 'dou-ui'
 import {
   BellIcon,
-  ChevronLeftIcon,
   ChevronRightIcon,
   CpuIcon,
   DatabaseIcon,
@@ -102,7 +109,6 @@ const showCost = ref(false)
 // What the scheduler may run at once; null until loaded, then saved with the models.
 const concurrency = ref<Concurrency | null>(null)
 const saving = ref(false)
-const error = ref<string | null>(null)
 // The models just saved that did not answer when asked, shown where each is set up.
 const problems = ref<ModelProblem[]>([])
 const savedModelDraft = ref('')
@@ -113,11 +119,66 @@ const mounted = ref(false)
 const selectedSection = ref<ModelWorkbenchSelection>('')
 const narrowDetailOpen = ref(false)
 const providerSearch = ref('')
-const fetchingProviderId = ref<string | null>(null)
-// What each provider lists, asked once for what is typed into it: its address and key.
+const masterWidth = ref(224)
+
+// Per-provider async listing state and epoch/sequence guards so stale fetches cannot overwrite state.
 const listings = new Map<string, { key: string; models: Promise<ListedModel[]> }>()
-// Why a provider's models could not be listed, shown inline in the provider editor and autocomplete.
-const listProblems = ref<Record<string, string>>({})
+// Why a provider's models could not be listed, scoped to the request key that failed.
+const listProblems = ref<Record<string, { key: string; message: string }>>({})
+const fetchingKeys = ref<Record<string, string>>({})
+const fetchSeq = new Map<string, number>()
+let fetchEpoch = 0
+const globalListingVersion = ref(0)
+const providerListingVersions = ref<Record<string, number>>({})
+
+function reportError(message: string) {
+  toast.danger(message, { duration: 7000, closable: true })
+}
+
+function listingVersionOf(providerId: string): number {
+  return globalListingVersion.value + (providerListingVersions.value[providerId] ?? 0)
+}
+
+function listingKeyOf(provider: DraftProvider): string {
+  return `${listingVersionOf(provider.id)}:${buildListModelsRequest(provider, kindOf(provider.kind)).key}`
+}
+
+function listProblemOf(provider: DraftProvider): string | null {
+  const entry = listProblems.value[provider.id]
+  if (!entry) return null
+  const currentKey = buildListModelsRequest(provider, kindOf(provider.kind)).key
+  return entry.key === currentKey ? entry.message : null
+}
+
+function isFetchingProvider(provider: DraftProvider): boolean {
+  const currentKind = kindOf(provider.kind)
+  if (!currentKind) return false
+  return fetchingKeys.value[provider.id] === buildListModelsRequest(provider, currentKind).key
+}
+
+function invalidateProviderListings(providerId?: string) {
+  if (providerId) {
+    listings.delete(providerId)
+    delete listProblems.value[providerId]
+    fetchSeq.set(providerId, (fetchSeq.get(providerId) ?? 0) + 1)
+    if (fetchingKeys.value[providerId] !== undefined) {
+      const next = { ...fetchingKeys.value }
+      delete next[providerId]
+      fetchingKeys.value = next
+    }
+    providerListingVersions.value = {
+      ...providerListingVersions.value,
+      [providerId]: (providerListingVersions.value[providerId] ?? 0) + 1,
+    }
+    return
+  }
+  fetchEpoch += 1
+  listings.clear()
+  listProblems.value = {}
+  fetchSeq.clear()
+  fetchingKeys.value = {}
+  globalListingVersion.value += 1
+}
 
 function modelDraft() {
   return JSON.stringify([
@@ -173,6 +234,9 @@ const providerDisplayName = (provider: DraftProvider) =>
 const modelsOf = (provider: DraftProvider) =>
   models.value.filter((model) => model.provider === provider.id)
 
+const providerById = computed(
+  () => new Map(providers.value.map((provider) => [provider.id, provider])),
+)
 const showProviderSearch = computed(() => providers.value.length >= 5)
 const filteredProviders = computed(() =>
   showProviderSearch.value
@@ -188,10 +252,24 @@ const selectedProvider = computed<DraftProvider | null>(() => {
   return providers.value.find((provider) => provider.id === selectedSection.value) ?? null
 })
 const showingRoles = computed(() => selectedSection.value === 'roles' || !selectedProvider.value)
-const currentDetailTitle = computed(() =>
-  showingRoles.value || !selectedProvider.value
-    ? t('settings.rolesEntry')
-    : providerDisplayName(selectedProvider.value),
+const masterMenuValue = computed(() =>
+  isNarrow.value ? undefined : showingRoles.value ? 'roles' : selectedSection.value,
+)
+
+const rolesMenuItems = computed<MenuOption[]>(() => [
+  {
+    key: 'roles',
+    label: t('settings.rolesEntry'),
+    description: rolesSummary.value,
+    icon: SlidersIcon,
+  },
+])
+const providerMenuItems = computed<MenuOption[]>(() =>
+  filteredProviders.value.map((provider) => ({
+    key: provider.id,
+    label: providerDisplayName(provider),
+    description: providerMetaText(provider),
+  })),
 )
 
 watch(isNarrow, (narrow) => {
@@ -199,6 +277,13 @@ watch(isNarrow, (narrow) => {
 })
 
 function selectSection(section: ModelWorkbenchSelection) {
+  if (
+    section !== 'roles' &&
+    providerSearch.value.trim() &&
+    !filteredProviders.value.some((provider) => provider.id === section)
+  ) {
+    providerSearch.value = ''
+  }
   selectedSection.value = section
   if (isNarrow.value) narrowDetailOpen.value = true
 }
@@ -212,13 +297,13 @@ const modelOptions = computed(() =>
 const several = computed(() => modelOptions.value.length > 1)
 
 const overviewModels = computed<ModelOverviewItem[]>(() => {
-  const providerById = new Map(providers.value.map((provider) => [provider.id, provider]))
+  const byId = providerById.value
   const problemIds = new Set(problems.value.map((problem) => problem.model))
   const list: ModelOverviewItem[] = []
   for (const model of models.value) {
     const name = model.model.trim()
     if (!name) continue
-    const provider = providerById.get(model.provider)
+    const provider = byId.get(model.provider)
     if (!provider || !kindOf(provider.kind)) continue
     list.push({
       id: model.id,
@@ -374,11 +459,9 @@ watch([researchTold, researchEffort], ([told, effort]) => {
 function load(settings: ModelSettings) {
   applyModelSettings(settings)
   kinds.value = settings.kinds
-  listings.clear()
-  listProblems.value = {}
-  fetchingProviderId.value = null
+  invalidateProviderListings()
   providers.value = settings.providers.map((provider) => {
-    const extra = Object.keys(provider.extraBody).length
+    const extra = Object.keys(provider.extraBody).length > 0
     const kind = kindOf(provider.kind)
     return {
       id: provider.id,
@@ -415,7 +498,6 @@ function load(settings: ModelSettings) {
     priceCacheWrite: model.price?.cacheWrite ?? null,
     open: false,
     looking: false,
-    lookError: null,
     described: model.model,
     filled: null,
     efforts: model.efforts ?? null,
@@ -494,15 +576,12 @@ function resetTransientUi() {
   selectedSection.value = ''
   narrowDetailOpen.value = false
   providerSearch.value = ''
-  listings.clear()
-  listProblems.value = {}
-  fetchingProviderId.value = null
+  invalidateProviderListings()
 }
 
 function discardAndClose() {
   mounted.value = false
   savedModelDraft.value = ''
-  error.value = null
   problems.value = []
   resetTransientUi()
   open.value = false
@@ -516,8 +595,7 @@ async function reloadKinds() {
     const latest = await api.getModelSettings()
     applyModelSettings(latest)
     kinds.value = latest.kinds
-    listings.clear()
-    listProblems.value = {}
+    invalidateProviderListings()
     const latestById = new Map(latest.providers.map((p) => [p.id, p]))
     for (const provider of providers.value) {
       if (previousKinds.has(provider.kind)) continue
@@ -544,15 +622,15 @@ watch(
       if (!hasUnsavedChanges.value) {
         mounted.value = false
         savedModelDraft.value = ''
-        error.value = null
         problems.value = []
         resetTransientUi()
+      } else {
+        invalidateProviderListings()
       }
       return
     }
     if (mounted.value && hasUnsavedChanges.value) return
     mounted.value = true
-    error.value = null
     problems.value = []
     narrowDetailOpen.value = false
     // Not loaded yet: saving now would send an empty list over the saved one.
@@ -563,7 +641,7 @@ watch(
       concurrency.value = slots
       savedModelDraft.value = modelDraft()
     } catch (cause) {
-      error.value = cause instanceof ApiError ? tm(cause.localized) : String(cause)
+      reportError(cause instanceof ApiError ? tm(cause.localized) : String(cause))
     }
   },
   { immediate: true },
@@ -590,8 +668,7 @@ function addProvider() {
   })
   addModel(id)
   providerSearch.value = ''
-  selectedSection.value = id
-  if (isNarrow.value) narrowDetailOpen.value = true
+  selectSection(id)
 }
 
 /** A new type brings its own settings; a name still the old type's follows the new one. */
@@ -620,8 +697,7 @@ function setKind(provider: DraftProvider, kind: string) {
   provider.advanced = after?.program
     ? false
     : !!(provider.extraBody.trim() || provider.headers.length || provider.timeoutSeconds)
-  listings.delete(provider.id)
-  delete listProblems.value[provider.id]
+  invalidateProviderListings(provider.id)
   for (const model of modelsOf(provider)) presetModel(model)
 }
 
@@ -634,9 +710,7 @@ function presetModel(model: DraftModel) {
 function removeProvider(id: string) {
   const index = providers.value.findIndex((provider) => provider.id === id)
   providers.value = providers.value.filter((provider) => provider.id !== id)
-  listings.delete(id)
-  delete listProblems.value[id]
-  if (fetchingProviderId.value === id) fetchingProviderId.value = null
+  invalidateProviderListings(id)
   // Its models go with it.
   for (const model of models.value.filter((m) => m.provider === id)) removeModel(model.id)
   if (selectedSection.value === id) {
@@ -662,7 +736,6 @@ function addModel(provider: string) {
     priceCacheWrite: null,
     open: false,
     looking: false,
-    lookError: null,
     described: '',
     filled: null,
     efforts: null,
@@ -685,61 +758,109 @@ const hintOf = (provider: DraftProvider | undefined) =>
     .join(' ')
 
 function listed(provider: DraftProvider): Promise<ListedModel[]> {
+  const providerId = provider.id
   const { key, payload } = buildListModelsRequest(provider, kindOf(provider.kind))
-  const known = listings.get(provider.id)
+  const known = listings.get(providerId)
   if (known?.key === key) return known.models
+  const epoch = fetchEpoch
   const asked = api.listModels(payload).then(
     (result) => {
-      delete listProblems.value[provider.id]
+      if (epoch === fetchEpoch && listings.get(providerId)?.models === asked) {
+        delete listProblems.value[providerId]
+      }
       return result.models ?? []
     },
     (cause) => {
-      // Not filled in far enough to ask (no address, no key) is no problem to show.
-      if (
-        cause instanceof ApiError &&
-        (cause.localized.key === 'error.modelCheck' ||
-          cause.localized.key === 'error.modelCheckTimeout' ||
-          cause.status === 502 ||
-          cause.status === 503)
-      ) {
-        listProblems.value[provider.id] = tm(cause.localized)
-      } else delete listProblems.value[provider.id]
+      const stillActive =
+        open.value &&
+        mounted.value &&
+        epoch === fetchEpoch &&
+        listings.get(providerId)?.models === asked
+      if (stillActive) {
+        const live = providers.value.find((item) => item.id === providerId)
+        const sameDraft = !!live && buildListModelsRequest(live, kindOf(live.kind)).key === key
+        if (
+          sameDraft &&
+          cause instanceof ApiError &&
+          (cause.localized.key === 'error.modelCheck' ||
+            cause.localized.key === 'error.modelCheckTimeout' ||
+            cause.status === 502 ||
+            cause.status === 503)
+        ) {
+          listProblems.value[providerId] = { key, message: tm(cause.localized) }
+        } else {
+          delete listProblems.value[providerId]
+        }
+      }
       // Asked again once the form changes, or the name is focused again.
-      if (listings.get(provider.id)?.models === asked) listings.delete(provider.id)
+      if (listings.get(providerId)?.models === asked) listings.delete(providerId)
       return []
     },
   )
-  listings.set(provider.id, { key, models: asked })
+  listings.set(providerId, { key, models: asked })
   return asked
 }
 
 async function fetchProviderModels(provider: DraftProvider) {
-  if (!kindOf(provider.kind)) return
+  const currentKind = kindOf(provider.kind)
+  if (!currentKind) return
   const providerId = provider.id
-  const { key, payload } = buildListModelsRequest(provider, kindOf(provider.kind))
+  const { key, payload } = buildListModelsRequest(provider, currentKind)
+  const epoch = fetchEpoch
+  const seq = (fetchSeq.get(providerId) ?? 0) + 1
+  fetchSeq.set(providerId, seq)
   listings.delete(providerId)
   delete listProblems.value[providerId]
-  fetchingProviderId.value = providerId
+  fetchingKeys.value = { ...fetchingKeys.value, [providerId]: key }
+
+  const isCurrent = () => {
+    if (!open.value || !mounted.value || epoch !== fetchEpoch) return false
+    if (fetchSeq.get(providerId) !== seq) return false
+    const live = providers.value.find((item) => item.id === providerId)
+    if (!live) return false
+    const liveKind = kindOf(live.kind)
+    if (!liveKind) return false
+    return buildListModelsRequest(live, liveKind).key === key
+  }
+
   try {
     const result = await api.listModels(payload)
-    if (!providers.value.some((item) => item.id === providerId)) return
+    if (!isCurrent()) return
     const items = result.models ?? []
     listings.set(providerId, { key, models: Promise.resolve(items) })
+    providerListingVersions.value = {
+      ...providerListingVersions.value,
+      [providerId]: (providerListingVersions.value[providerId] ?? 0) + 1,
+    }
     if (items.length) {
       toast.success(t('settings.fetchModelsOk', { count: items.length }))
     } else {
       toast(t('settings.fetchModelsEmpty'))
     }
   } catch (cause) {
-    if (!providers.value.some((item) => item.id === providerId)) return
-    listProblems.value[providerId] =
+    if (!isCurrent()) return
+    const message =
       cause instanceof ApiError
         ? tm(cause.localized)
         : cause instanceof Error
           ? cause.message
           : String(cause)
+    listProblems.value[providerId] = { key, message }
+    providerListingVersions.value = {
+      ...providerListingVersions.value,
+      [providerId]: (providerListingVersions.value[providerId] ?? 0) + 1,
+    }
+    reportError(message)
   } finally {
-    if (fetchingProviderId.value === providerId) fetchingProviderId.value = null
+    if (
+      epoch === fetchEpoch &&
+      fetchSeq.get(providerId) === seq &&
+      fetchingKeys.value[providerId] !== undefined
+    ) {
+      const next = { ...fetchingKeys.value }
+      delete next[providerId]
+      fetchingKeys.value = next
+    }
   }
 }
 
@@ -748,7 +869,7 @@ function providerErrorCount(provider: DraftProvider): number {
 }
 
 function providerHasError(provider: DraftProvider): boolean {
-  return providerErrorCount(provider) > 0 || !!listProblems.value[provider.id]
+  return providerErrorCount(provider) > 0 || !!listProblemOf(provider)
 }
 
 function configuredModelCount(provider: DraftProvider): number {
@@ -767,7 +888,7 @@ function providerMetaText(provider: DraftProvider): string {
   const count = providerErrorCount(provider)
   if (count === 1) return t('settings.providerProblemOne')
   if (count > 1) return t('settings.providerProblems', { count })
-  if (listProblems.value[provider.id]) return t('settings.fetchModelsFailed')
+  if (listProblemOf(provider)) return t('settings.fetchModelsFailed')
   return titleOf(provider.kind)
 }
 
@@ -835,7 +956,6 @@ function describe(model: DraftModel, again = false): Promise<void> {
   const name = model.model.trim()
   if (!again && name === model.described) return Promise.resolve()
   model.described = name
-  model.lookError = null
   if (!name) {
     unknown(model)
     return Promise.resolve()
@@ -850,7 +970,9 @@ function describe(model: DraftModel, again = false): Promise<void> {
         : undefined
       info = known ?? (await api.modelInfo(name, hintOf(provider))).info
     } catch (cause) {
-      if (again) model.lookError = cause instanceof ApiError ? tm(cause.localized) : String(cause)
+      if (again && open.value && mounted.value) {
+        reportError(cause instanceof ApiError ? tm(cause.localized) : String(cause))
+      }
     }
     // Typed on meanwhile: the newer name is described by its own call.
     if (model.described !== name) return
@@ -868,6 +990,7 @@ function describe(model: DraftModel, again = false): Promise<void> {
 function clearSecret(provider: DraftProvider, key: string) {
   provider.settings[key] = null
   provider.secretsSet = provider.secretsSet.filter((name) => name !== key)
+  invalidateProviderListings(provider.id)
 }
 
 /**
@@ -909,7 +1032,6 @@ async function saveModels(): Promise<boolean> {
   if (!hiddenRoles.value) return true
   // Saving another tab must not contact every model again when none was edited.
   if (tab.value !== 'models' && modelDraft() === savedModelDraft.value) return true
-  error.value = null
   try {
     // A name typed and saved at once has its settings filled in first.
     for (const model of models.value) void describe(model)
@@ -929,8 +1051,7 @@ async function saveModels(): Promise<boolean> {
       }
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         provider.advanced = true
-        selectedSection.value = provider.id
-        if (isNarrow.value) narrowDetailOpen.value = true
+        selectSection(provider.id)
         throw new Error(t('settings.extraBodyInvalid', { name: provider.name || provider.id }))
       }
       return body as Record<string, unknown>
@@ -1000,28 +1121,41 @@ async function saveModels(): Promise<boolean> {
     void refreshConversationModels()
     problems.value = saved.problems
     if (saved.problems.length) {
-      const activeHasProblem =
+      const targetProviderId =
         selectedProvider.value !== null && providerErrorCount(selectedProvider.value) > 0
-      if (!activeHasProblem) {
-        const firstProblem = saved.problems[0]
-        const problemModel = models.value.find((model) => model.id === firstProblem?.model)
-        const problemProviderId = problemModel?.provider ?? firstProblem?.provider
-        if (problemProviderId && providers.value.some((p) => p.id === problemProviderId)) {
-          selectedSection.value = problemProviderId
-        }
+          ? selectedProvider.value.id
+          : (() => {
+              const firstProblem = saved.problems[0]
+              const problemModel = models.value.find((model) => model.id === firstProblem?.model)
+              return problemModel?.provider ?? firstProblem?.provider
+            })()
+      if (targetProviderId && providers.value.some((p) => p.id === targetProviderId)) {
+        selectSection(targetProviderId)
+      } else if (isNarrow.value) {
+        narrowDetailOpen.value = true
       }
-      if (isNarrow.value) narrowDetailOpen.value = true
+      const first = saved.problems[0]!
+      const firstModel = models.value.find((model) => model.id === first.model)?.model
+      const firstText = tm(first.problem)
+      reportError(
+        saved.problems.length === 1
+          ? firstModel
+            ? `${firstModel} · ${firstText}`
+            : firstText
+          : `${t('settings.providerProblems', { count: saved.problems.length })} · ${firstText}`,
+      )
     }
     if (concurrency.value) concurrency.value = await api.saveConcurrency(concurrency.value)
     savedModelDraft.value = modelDraft()
     return true
   } catch (cause) {
-    error.value =
+    reportError(
       cause instanceof ApiError
         ? tm(cause.localized)
         : cause instanceof Error
           ? cause.message
-          : String(cause)
+          : String(cause),
+    )
     tab.value = 'models'
     return false
   }
@@ -1044,39 +1178,48 @@ async function saveModels(): Promise<boolean> {
       :class="{ 'is-models-tab': tab === 'models' }"
     >
       <DouTabPanel value="models" :label="t('settings.tab.models')" :icon="CpuIcon">
-        <div
+        <DouSplitter
+          v-model="masterWidth"
+          unit="px"
+          :min="196"
+          :max="300"
+          :min-end="320"
+          :single-pane="isNarrow ? (narrowDetailOpen ? 'end' : 'start') : null"
           class="model-workbench"
-          :class="{ 'is-narrow': isNarrow, 'is-narrow-detail': isNarrow && narrowDetailOpen }"
+          :class="{ 'is-narrow': isNarrow }"
         >
-          <DouAlert v-if="error" tone="danger" class="model-workbench-error">
-            {{ error }}
-          </DouAlert>
-
-          <div class="model-workbench-body">
-            <aside v-show="!isNarrow || !narrowDetailOpen" class="model-master">
-              <button
-                type="button"
-                class="model-roles-entry"
-                :class="{ 'is-active': !isNarrow && showingRoles }"
-                :aria-current="showingRoles ? 'true' : undefined"
-                data-testid="roles-nav-item"
-                @click="selectSection('roles')"
+          <template #start>
+            <aside class="model-master">
+              <DouMenu
+                :items="rolesMenuItems"
+                :model-value="masterMenuValue"
+                class="model-nav-menu"
+                @select="selectSection('roles')"
               >
-                <div class="model-roles-entry-main">
-                  <div class="model-roles-entry-title">
-                    <SlidersIcon class="model-roles-entry-icon" />
-                    <span>{{ t('settings.rolesEntry') }}</span>
-                  </div>
-                  <div class="model-roles-entry-sub">{{ rolesSummary }}</div>
-                </div>
-                <ChevronRightIcon class="model-roles-entry-chevron" />
-              </button>
+                <template #label="{ item }">
+                  <span class="model-menu-label" data-testid="roles-nav-item">
+                    <span class="model-menu-title">{{ item.label }}</span>
+                    <ChevronRightIcon
+                      v-if="isNarrow"
+                      class="model-menu-chevron"
+                      aria-hidden="true"
+                    />
+                  </span>
+                </template>
+                <template #description="{ item }">
+                  <DouText size="sm" variant="tertiary" truncate>{{ item.description }}</DouText>
+                </template>
+              </DouMenu>
 
-              <div class="model-master-head">
-                <div class="model-master-title">
-                  <span>{{ t('settings.providers') }}</span>
-                  <span class="model-master-count">{{ providers.length }}</span>
-                </div>
+              <DouDivider />
+
+              <DouSpace justify="between" align="center" block class="model-master-head">
+                <DouSpace :size="6" align="center">
+                  <DouText size="sm" variant="tertiary" weight="medium">
+                    {{ t('settings.providers') }}
+                  </DouText>
+                  <DouTag size="sm" variant="soft" round>{{ providers.length }}</DouTag>
+                </DouSpace>
                 <DouButton
                   size="xs"
                   variant="ghost"
@@ -1089,121 +1232,143 @@ async function saveModels(): Promise<boolean> {
                   <template #leading><PlusIcon /></template>
                   {{ t('settings.addPair') }}
                 </DouButton>
-              </div>
+              </DouSpace>
 
-              <div v-if="showProviderSearch" class="model-master-search">
-                <DouInput
-                  v-model="providerSearch"
-                  size="sm"
-                  clearable
-                  :placeholder="t('settings.searchProviders')"
-                  :aria-label="t('settings.searchProviders')"
-                  data-testid="provider-search-input"
-                >
-                  <template #prefix><SearchIcon /></template>
-                </DouInput>
-              </div>
+              <DouInput
+                v-if="showProviderSearch"
+                v-model="providerSearch"
+                size="sm"
+                clearable
+                :placeholder="t('settings.searchProviders')"
+                :aria-label="t('settings.searchProviders')"
+                data-testid="provider-search-input"
+              >
+                <template #prefix><SearchIcon /></template>
+              </DouInput>
 
-              <div class="model-provider-list">
-                <div v-if="!providers.length" class="model-provider-empty">
-                  {{ t('settings.noProviders') }}
-                </div>
-                <div v-else-if="!filteredProviders.length" class="model-provider-empty">
-                  {{ t('settings.noMatchingProviders') }}
-                </div>
-                <button
-                  v-for="provider in filteredProviders"
-                  :key="provider.id"
-                  type="button"
-                  class="model-provider-item"
-                  :class="{
-                    'is-active': !isNarrow && selectedSection === provider.id,
-                    'is-disabled': !kindOf(provider.kind),
-                  }"
-                  :aria-current="selectedSection === provider.id ? 'true' : undefined"
-                  :data-provider-id="provider.id"
-                  @click="selectSection(provider.id)"
-                >
-                  <DouStatusDot size="sm" :tone="providerStatusTone(provider)" />
-                  <div class="model-provider-item-body">
-                    <div class="model-provider-item-top">
-                      <span class="model-provider-item-name">
-                        {{ providerDisplayName(provider) }}
+              <div class="model-provider-scroll">
+                <DouScrollbar height="100%">
+                  <DouEmpty
+                    v-if="!providers.length"
+                    size="sm"
+                    :description="t('settings.noProviders')"
+                  />
+                  <DouEmpty
+                    v-else-if="!filteredProviders.length"
+                    size="sm"
+                    :description="t('settings.noMatchingProviders')"
+                  />
+                  <DouMenu
+                    v-else
+                    :items="providerMenuItems"
+                    :model-value="masterMenuValue"
+                    class="model-nav-menu"
+                    @select="(key) => selectSection(String(key))"
+                  >
+                    <template #label="{ item }">
+                      <span
+                        v-if="providerById.get(String(item.key))"
+                        class="model-menu-label"
+                        :class="{
+                          'is-disabled': !kindOf(providerById.get(String(item.key))!.kind),
+                        }"
+                        :data-provider-id="String(item.key)"
+                      >
+                        <DouStatusDot
+                          size="sm"
+                          :tone="providerStatusTone(providerById.get(String(item.key))!)"
+                          class="model-menu-status"
+                        >
+                          {{ providerDisplayName(providerById.get(String(item.key))!) }}
+                        </DouStatusDot>
+                        <DouTag size="sm" variant="soft" round class="model-menu-count">
+                          {{ configuredModelCount(providerById.get(String(item.key))!) }}
+                        </DouTag>
+                        <ChevronRightIcon
+                          v-if="isNarrow"
+                          class="model-menu-chevron"
+                          aria-hidden="true"
+                        />
                       </span>
-                      <span class="model-provider-item-count">
-                        {{ configuredModelCount(provider) }}
-                      </span>
-                    </div>
-                    <div
-                      class="model-provider-item-meta"
-                      :class="{ 'is-error': providerHasError(provider) }"
-                    >
-                      {{ providerMetaText(provider) }}
-                    </div>
-                  </div>
-                  <ChevronRightIcon v-if="isNarrow" class="model-provider-item-chevron" />
-                </button>
+                    </template>
+                    <template #description="{ item }">
+                      <DouText
+                        v-if="providerById.get(String(item.key))"
+                        size="sm"
+                        :variant="
+                          providerHasError(providerById.get(String(item.key))!)
+                            ? 'default'
+                            : 'tertiary'
+                        "
+                        :tone="
+                          providerHasError(providerById.get(String(item.key))!)
+                            ? 'danger'
+                            : undefined
+                        "
+                        truncate
+                      >
+                        {{ item.description }}
+                      </DouText>
+                    </template>
+                  </DouMenu>
+                </DouScrollbar>
               </div>
             </aside>
+          </template>
 
-            <section v-show="!isNarrow || narrowDetailOpen" class="model-detail">
-              <div v-if="isNarrow" class="model-narrow-bar">
-                <DouButton
-                  size="sm"
-                  variant="ghost"
-                  data-testid="narrow-back-button"
-                  @click="narrowDetailOpen = false"
-                >
-                  <template #leading><ChevronLeftIcon /></template>
-                  {{ t('settings.tab.models') }}
-                </DouButton>
-                <span class="model-narrow-title">{{ currentDetailTitle }}</span>
-              </div>
-
-              <div class="model-detail-scroll">
-                <ModelRolesPanel
-                  v-if="showingRoles || !selectedProvider"
-                  v-model:thread-path="threadPath"
-                  v-model:coordinator-path="coordinatorPath"
-                  v-model:research-path="researchPath"
-                  v-model:show-cost="showCost"
-                  :has-providers="providers.length > 0"
-                  :can-add-provider="kinds.length > 0"
-                  :thread-options="threadOptions"
-                  :coordinator-options="coordinatorOptions"
-                  :research-options="researchOptions"
-                  :concurrency="concurrency"
-                  :priced="priced"
-                  :overview-models="overviewModels"
-                  @select-provider="selectSection"
-                  @add-provider="addProvider"
-                />
-                <ModelProviderEditor
-                  v-else
-                  :key="selectedProvider.id"
-                  :provider="selectedProvider"
-                  :models="modelsOf(selectedProvider)"
-                  :kind="kindOf(selectedProvider.kind)"
-                  :kind-title="titleOf(selectedProvider.kind)"
-                  :kind-options="kindOptionsFor(selectedProvider.kind)"
-                  :several="several"
-                  :problem-of="problemOf"
-                  :list-problem="listProblems[selectedProvider.id] ?? null"
-                  :fetching="fetchingProviderId === selectedProvider.id"
-                  :status-tone="providerStatusTone(selectedProvider)"
-                  :suggest="(typed) => suggest(selectedProvider!, typed)"
-                  :describe="describe"
-                  @change-kind="(kind) => setKind(selectedProvider!, kind)"
-                  @clear-secret="(key) => clearSecret(selectedProvider!, key)"
-                  @fetch-models="fetchProviderModels(selectedProvider!)"
-                  @remove-provider="removeProvider(selectedProvider!.id)"
-                  @add-model="addModel(selectedProvider!.id)"
-                  @remove-model="removeModel"
-                />
-              </div>
+          <template #end>
+            <section class="model-detail">
+              <DouScrollbar height="100%">
+                <div class="model-detail-content">
+                  <ModelRolesPanel
+                    v-if="showingRoles || !selectedProvider"
+                    v-model:thread-path="threadPath"
+                    v-model:coordinator-path="coordinatorPath"
+                    v-model:research-path="researchPath"
+                    v-model:show-cost="showCost"
+                    :show-back="isNarrow"
+                    :has-providers="providers.length > 0"
+                    :can-add-provider="kinds.length > 0"
+                    :thread-options="threadOptions"
+                    :coordinator-options="coordinatorOptions"
+                    :research-options="researchOptions"
+                    :concurrency="concurrency"
+                    :priced="priced"
+                    :overview-models="overviewModels"
+                    @back="narrowDetailOpen = false"
+                    @select-provider="selectSection"
+                    @add-provider="addProvider"
+                  />
+                  <ModelProviderEditor
+                    v-else
+                    :key="selectedProvider.id"
+                    :provider="selectedProvider"
+                    :models="modelsOf(selectedProvider)"
+                    :kind="kindOf(selectedProvider.kind)"
+                    :kind-title="titleOf(selectedProvider.kind)"
+                    :kind-options="kindOptionsFor(selectedProvider.kind)"
+                    :several="several"
+                    :show-back="isNarrow"
+                    :listing-key="listingKeyOf(selectedProvider)"
+                    :problem-of="problemOf"
+                    :list-problem="listProblemOf(selectedProvider)"
+                    :fetching="isFetchingProvider(selectedProvider)"
+                    :status-tone="providerStatusTone(selectedProvider)"
+                    :suggest="suggest"
+                    :describe="describe"
+                    @back="narrowDetailOpen = false"
+                    @change-kind="(kind) => setKind(selectedProvider!, kind)"
+                    @clear-secret="(key) => clearSecret(selectedProvider!, key)"
+                    @fetch-models="fetchProviderModels(selectedProvider!)"
+                    @remove-provider="removeProvider(selectedProvider!.id)"
+                    @add-model="addModel(selectedProvider!.id)"
+                    @remove-model="removeModel"
+                  />
+                </div>
+              </DouScrollbar>
             </section>
-          </div>
-        </div>
+          </template>
+        </DouSplitter>
       </DouTabPanel>
       <DouTabPanel value="search" :label="t('settings.tab.search')" :icon="GlobeIcon">
         <SearchSettings v-if="mounted" ref="search" />
@@ -1299,265 +1464,82 @@ async function saveModels(): Promise<boolean> {
 }
 
 .model-workbench {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  flex: 1;
   height: 100%;
   min-height: 0;
-  overflow: hidden;
 }
 
-.model-workbench-error {
-  flex: none;
-}
-
-.model-workbench-body {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
+.model-workbench :deep(.dou-splitter__pane) {
   overflow: hidden;
 }
 
 .model-master {
   display: flex;
-  flex: none;
   flex-direction: column;
-  gap: 10px;
-  width: clamp(192px, 31%, 224px);
+  gap: 8px;
+  height: 100%;
   min-height: 0;
-  padding-inline-end: 14px;
-  border-inline-end: 1px solid var(--dou-color-border);
+  padding: 2px 12px 0 2px;
 }
 
 .model-workbench.is-narrow .model-master {
-  flex: 1;
-  width: 100%;
-  padding-inline-end: 0;
-  border-inline-end: 0;
-}
-
-.model-roles-entry {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--dou-color-border);
-  border-radius: var(--dou-radius-control);
-  background: color-mix(in oklab, var(--dou-color-text) 2%, var(--dou-color-bg-surface));
-  color: var(--dou-color-text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background-color var(--dou-motion-duration-fast) var(--dou-motion-easing),
-    border-color var(--dou-motion-duration-fast) var(--dou-motion-easing),
-    color var(--dou-motion-duration-fast) var(--dou-motion-easing);
-}
-
-.model-roles-entry:hover {
-  border-color: var(--dou-color-border-strong);
-  background: var(--dou-color-bg-muted);
-}
-
-.model-roles-entry.is-active {
-  border-color: color-mix(in oklab, var(--dou-color-primary) 28%, transparent);
-  background: var(--dou-color-primary-soft);
-  color: var(--dou-color-primary-text);
-}
-
-.model-roles-entry:focus-visible {
-  outline: 2px solid var(--dou-color-focus);
-  outline-offset: 1px;
-}
-
-.model-roles-entry-main {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.model-roles-entry-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--dou-font-size-sm);
-  font-weight: var(--dou-font-weight-medium);
-  line-height: 1.3;
-}
-
-.model-roles-entry-icon {
-  flex: none;
-  width: 14px;
-  height: 14px;
-}
-
-.model-roles-entry-sub {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--dou-color-text-tertiary);
-  font-size: 11.5px;
-  line-height: 1.35;
-}
-
-.model-roles-entry.is-active .model-roles-entry-sub {
-  color: color-mix(in oklab, var(--dou-color-primary-text) 78%, var(--dou-color-text-secondary));
-}
-
-.model-roles-entry-chevron {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  color: var(--dou-color-text-tertiary);
+  padding: 2px 2px 0;
 }
 
 .model-master-head {
-  display: flex;
   flex: none;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding-top: 2px;
+  padding-inline: 2px;
 }
 
-.model-master-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--dou-color-text-tertiary);
-  font-size: 12px;
-  font-weight: var(--dou-font-weight-medium);
-}
-
-.model-master-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: var(--dou-radius-full);
-  background: var(--dou-color-bg-muted);
-  color: var(--dou-color-text-secondary);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.model-master-search {
-  flex: none;
-}
-
-.model-provider-list {
-  display: flex;
+.model-provider-scroll {
   flex: 1;
-  flex-direction: column;
-  gap: 3px;
   min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 2px 2px 4px 0;
 }
 
-.model-provider-empty {
-  padding: 20px 8px;
-  color: var(--dou-color-text-tertiary);
-  font-size: 12px;
-  text-align: center;
-}
-
-.model-provider-item {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
+.model-provider-scroll :deep(.dou-scrollbar__view),
+.model-detail :deep(.dou-scrollbar__view) {
   width: 100%;
-  padding: 7px 9px;
-  border: 1px solid transparent;
-  border-radius: var(--dou-radius-control);
-  background: transparent;
-  color: var(--dou-color-text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background-color var(--dou-motion-duration-fast) var(--dou-motion-easing),
-    border-color var(--dou-motion-duration-fast) var(--dou-motion-easing),
-    color var(--dou-motion-duration-fast) var(--dou-motion-easing);
 }
 
-.model-provider-item:hover {
-  background: var(--dou-color-bg-muted);
+.model-nav-menu {
+  flex: none;
+  --dou-menu-title-height: 20px;
+  --dou-menu-padding-y: 8px;
+  --dou-menu-padding-x: 10px;
+  --dou-menu-description-gap: 4px;
 }
 
-.model-provider-item.is-active {
-  border-color: color-mix(in oklab, var(--dou-color-primary) 28%, transparent);
-  background: var(--dou-color-primary-soft);
-}
-
-.model-provider-item.is-disabled {
-  opacity: 0.72;
-}
-
-.model-provider-item:focus-visible {
-  outline: 2px solid var(--dou-color-focus);
-  outline-offset: 1px;
-}
-
-.model-provider-item-body {
+.model-menu-label {
   display: flex;
   flex: 1;
-  flex-direction: column;
-  gap: 1px;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
   min-width: 0;
 }
 
-.model-provider-item-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+.model-menu-label.is-disabled {
+  opacity: 0.72;
 }
 
-.model-provider-item-name {
+.model-menu-title {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--dou-font-size-sm);
-  font-weight: var(--dou-font-weight-medium);
-  line-height: 1.35;
 }
 
-.model-provider-item.is-active .model-provider-item-name {
-  color: var(--dou-color-primary-text);
+.model-menu-status {
+  flex: 1;
+  min-width: 0;
 }
 
-.model-provider-item-count {
+.model-menu-count {
   flex: none;
-  color: var(--dou-color-text-tertiary);
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
 }
 
-.model-provider-item-meta {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--dou-color-text-tertiary);
-  font-size: 11.5px;
-  line-height: 1.35;
-}
-
-.model-provider-item-meta.is-error {
-  color: var(--dou-color-danger-text);
-}
-
-.model-provider-item-chevron {
+.model-menu-chevron {
   flex: none;
   width: 14px;
   height: 14px;
@@ -1565,43 +1547,17 @@ async function saveModels(): Promise<boolean> {
 }
 
 .model-detail {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
+  height: 100%;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
 }
 
-.model-narrow-bar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  padding-bottom: 10px;
-  margin-bottom: 12px;
-  border-bottom: 1px solid var(--dou-color-border-subtle);
+.model-detail-content {
+  padding: 2px 6px 12px 16px;
 }
 
-.model-narrow-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--dou-color-text);
-  font-size: var(--dou-font-size-sm);
-  font-weight: var(--dou-font-weight-bold);
-}
-
-.model-detail-scroll {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 2px 4px 12px 16px;
-}
-
-.model-workbench.is-narrow .model-detail-scroll {
-  padding: 2px 2px 12px 0;
+.model-workbench.is-narrow .model-detail-content {
+  padding: 2px 8px 12px;
 }
 </style>

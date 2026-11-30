@@ -3,7 +3,14 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { toast } from 'dou-ui'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
-import { api, type ModelSettings, type ModelSettingsInput, type UpdateStatus } from '../api'
+import {
+  api,
+  ApiError,
+  type ListedModel,
+  type ModelSettings,
+  type ModelSettingsInput,
+  type UpdateStatus,
+} from '../api'
 import { locale } from '../i18n'
 import { applyModelSettings, applyUpdateStatus, state } from '../store'
 import ModelSettingsDialog from './ModelSettings.vue'
@@ -88,6 +95,7 @@ beforeEach(() => {
 
 afterEach(() => {
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  toast.closeAll()
   vi.restoreAllMocks()
 })
 
@@ -802,7 +810,9 @@ describe('ModelSettings', () => {
     wrappers.push(wrapper)
     await flushPromises()
 
-    const providerItems = wrapper.findAll('.model-provider-item')
+    const providerItems = wrapper
+      .findAll('.dou-menu__item')
+      .filter((item) => item.find('[data-provider-id]').exists())
     expect(providerItems).toHaveLength(2)
     expect(providerItems[1]!.text()).toContain('已停用')
     await providerItems[1]!.trigger('click')
@@ -1404,32 +1414,32 @@ describe('ModelSettings', () => {
     // Adding a 5th provider selects it and reveals the search bar.
     await wrapper.find('[data-testid="add-provider-button"]').trigger('click')
     await flushPromises()
-    expect(wrapper.findAll('.model-provider-item')).toHaveLength(5)
+    expect(wrapper.findAll('[data-provider-id]')).toHaveLength(5)
     const searchInput = wrapper.find<HTMLInputElement>('[data-testid="provider-search-input"]')
     expect(searchInput.exists()).toBe(true)
 
     // Filtering matches by model name as well as provider name.
     await searchInput.setValue('deepseek')
     await flushPromises()
-    const filteredItems = wrapper.findAll('.model-provider-item')
+    const filteredItems = wrapper.findAll('[data-provider-id]')
     expect(filteredItems).toHaveLength(1)
     expect(filteredItems[0]!.attributes('data-provider-id')).toBe('p-3')
 
-    // Navigating to Defaults & roles and clicking a configured model chip jumps to its provider.
+    // Navigating to Defaults & roles and clicking a configured model shortcut jumps to its provider.
     await searchInput.setValue('')
     await flushPromises()
     await wrapper.find('[data-testid="roles-nav-item"]').trigger('click')
     await flushPromises()
-    const chip = wrapper
-      .findAll('.roles-model-chip')
+    const shortcut = wrapper
+      .findAll('[data-testid="roles-model-shortcut"]')
       .find((item) => item.text().includes('claude-opus'))
-    expect(chip).toBeTruthy()
-    await chip!.trigger('click')
+    expect(shortcut).toBeTruthy()
+    await shortcut!.trigger('click')
     await flushPromises()
     expect(wrapper.find('.provider-title').text()).toBe('Provider 4')
   })
 
-  test('supports quick fetch models button with cache reuse and inline error reporting', async () => {
+  test('supports quick fetch models button with cache reuse and toast error reporting', async () => {
     const initial = makeModelSettings(true)
     vi.spyOn(api, 'getModelSettings').mockResolvedValue(initial)
     vi.spyOn(api, 'getConcurrency').mockResolvedValue({ slots: 3, reserved: 0 })
@@ -1440,6 +1450,7 @@ describe('ModelSettings', () => {
       ],
     })
     const toastSuccess = vi.spyOn(toast, 'success')
+    const toastDanger = vi.spyOn(toast, 'danger')
 
     const wrapper = mount(ModelSettingsDialog, {
       props: { open: true, tab: 'models', layoutMode: 'wide' },
@@ -1472,12 +1483,19 @@ describe('ModelSettings', () => {
     expect(options).toEqual([{ value: 'gpt-5-mini', description: 'GPT-5 Mini' }])
     expect(listModelsSpy).toHaveBeenCalledTimes(1)
 
-    // Failing fetch displays inline danger alert and marks provider item in sidebar.
+    // Failing fetch reports error via toast.danger and marks provider item in sidebar without inline alert banner.
     listModelsSpy.mockRejectedValueOnce(new Error('HTTP 401 unauthorized'))
     await wrapper.find('[data-testid="fetch-models-button"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('.model-detail').text()).toContain('HTTP 401 unauthorized')
-    expect(wrapper.find('[data-provider-id="p-oa"]').text()).toContain('拉取模型失败')
+    expect(toastDanger).toHaveBeenCalledWith(
+      'HTTP 401 unauthorized',
+      expect.objectContaining({ closable: true }),
+    )
+    expect(wrapper.find('.model-detail').findComponent({ name: 'DouAlert' }).exists()).toBe(false)
+    const oaMenuItem = wrapper
+      .findAll('.dou-menu__item')
+      .find((item) => item.find('[data-provider-id="p-oa"]').exists())
+    expect(oaMenuItem?.text()).toContain('拉取模型失败')
   })
 
   test('uses list-to-detail drill-down on narrow viewports and auto-selects provider with save problems', async () => {
@@ -1495,6 +1513,7 @@ describe('ModelSettings', () => {
         },
       ],
     })
+    const toastDanger = vi.spyOn(toast, 'danger')
 
     const wrapper = mount(ModelSettingsDialog, {
       attachTo: document.body,
@@ -1520,20 +1539,21 @@ describe('ModelSettings', () => {
     expect(wrapper.find('.model-master').isVisible()).toBe(true)
     expect(wrapper.find('.model-detail').isVisible()).toBe(false)
 
-    // Clicking a provider opens detail with back button.
+    // Clicking a provider opens detail with DouPageHeader back button.
     await wrapper.find('[data-provider-id="p-oa"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('.model-master').isVisible()).toBe(false)
     expect(wrapper.find('.model-detail').isVisible()).toBe(true)
-    expect(wrapper.find('[data-testid="narrow-back-button"]').exists()).toBe(true)
+    const backButton = wrapper.find('.dou-page-header__back')
+    expect(backButton.exists()).toBe(true)
 
     // Clicking back returns to the master list.
-    await wrapper.find('[data-testid="narrow-back-button"]').trigger('click')
+    await backButton.trigger('click')
     await flushPromises()
     expect(wrapper.find('.model-master').isVisible()).toBe(true)
     expect(wrapper.find('.model-detail').isVisible()).toBe(false)
 
-    // Saving when a non-selected provider has a problem opens directly on that provider.
+    // Saving when a non-selected provider has a problem opens directly on that provider and pops a danger toast.
     const saveButton = wrapper.findAll('button').find((button) => button.text().trim() === '保存')
     expect(saveButton).toBeTruthy()
     await saveButton!.trigger('click')
@@ -1542,5 +1562,393 @@ describe('ModelSettings', () => {
     expect(wrapper.find('.model-detail').isVisible()).toBe(true)
     expect(wrapper.find('.provider-title').text()).toBe('Claude')
     expect(wrapper.find('.model-detail').text()).toContain('HTTP 401')
+    expect(toastDanger).toHaveBeenCalledWith(
+      expect.stringContaining('HTTP 401'),
+      expect.objectContaining({ closable: true }),
+    )
+  })
+
+  test('tracks per-provider fetch loading independently and ignores stale fetch results after edits or close', async () => {
+    const initial = makeModelSettings(true)
+    vi.spyOn(api, 'getModelSettings').mockResolvedValue(initial)
+    vi.spyOn(api, 'getConcurrency').mockResolvedValue({ slots: 3, reserved: 0 })
+
+    const pending = new Map<
+      string,
+      { resolve: (value: { models: ListedModel[] }) => void; reject: (error: unknown) => void }[]
+    >()
+    vi.spyOn(api, 'listModels').mockImplementation((input) => {
+      return new Promise((resolve, reject) => {
+        const queue = pending.get(input.id) ?? []
+        queue.push({ resolve, reject })
+        pending.set(input.id, queue)
+      })
+    })
+    const toastSuccess = vi.spyOn(toast, 'success')
+    const toastDanger = vi.spyOn(toast, 'danger')
+
+    const wrapper = mount(ModelSettingsDialog, {
+      props: { open: true, tab: 'models', layoutMode: 'wide' },
+      global: {
+        stubs: {
+          PluginSettings: true,
+          SearchSettings: true,
+          WorkSettings: true,
+          InputSettings: true,
+          NotificationSettings: true,
+          McpSettings: true,
+          DataTab: true,
+          UpdatesSettings: true,
+          teleport: true,
+        },
+      },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    const fetchButton = () =>
+      wrapper
+        .findAllComponents({ name: 'DouButton' })
+        .find((btn) => btn.attributes('data-testid') === 'fetch-models-button')!
+
+    // Start fetch on p-oa, then switch to p-anth and start a second concurrent fetch.
+    await wrapper.find('[data-testid="fetch-models-button"]').trigger('click')
+    expect(fetchButton().props('loading')).toBe(true)
+
+    await wrapper.find('[data-provider-id="p-anth"]').trigger('click')
+    await flushPromises()
+    expect(fetchButton().props('loading')).toBe(false)
+    await wrapper.find('[data-testid="fetch-models-button"]').trigger('click')
+    expect(fetchButton().props('loading')).toBe(true)
+
+    // Completing p-anth clears only p-anth loading while p-oa stays loading.
+    pending
+      .get('p-anth')![0]!
+      .resolve({ models: [{ id: 'claude-sonnet', title: 'Claude Sonnet' }] })
+    await flushPromises()
+    expect(fetchButton().props('loading')).toBe(false)
+    expect(toastSuccess).toHaveBeenCalledTimes(1)
+
+    await wrapper.find('[data-provider-id="p-oa"]').trigger('click')
+    await flushPromises()
+    expect(fetchButton().props('loading')).toBe(true)
+
+    // Editing p-oa baseUrl immediately stops loading for the old request key and ignores its stale rejection.
+    const baseUrlInput = wrapper
+      .findAll<HTMLInputElement>('input')
+      .find((input) => input.element.value === 'https://api.openai.com/v1')
+    expect(baseUrlInput).toBeTruthy()
+    await baseUrlInput!.setValue('https://api.openai.com/v2')
+    await flushPromises()
+    expect(fetchButton().props('loading')).toBe(false)
+
+    pending.get('p-oa')![0]!.reject(new Error('stale timeout'))
+    await flushPromises()
+    expect(toastDanger).not.toHaveBeenCalled()
+    const oaMenuItem = wrapper
+      .findAll('.dou-menu__item')
+      .find((item) => item.find('[data-provider-id="p-oa"]').exists())
+    expect(oaMenuItem?.text()).not.toContain('拉取模型失败')
+
+    // Starting a fetch and closing the dialog suppresses any late toast.
+    await wrapper.find('[data-testid="fetch-models-button"]').trigger('click')
+    await wrapper.setProps({ open: false })
+    await flushPromises()
+    pending.get('p-oa')![1]!.resolve({ models: [{ id: 'gpt-5', title: 'GPT-5' }] })
+    await flushPromises()
+    expect(toastSuccess).toHaveBeenCalledTimes(1)
+  })
+
+  test('refreshes DouAutocomplete candidates on refocus after manual fetch succeeds following an initial failure', async () => {
+    const initial = makeModelSettings(true)
+    initial.models[0]!.model = ''
+    vi.spyOn(api, 'getModelSettings').mockResolvedValue(initial)
+    vi.spyOn(api, 'getConcurrency').mockResolvedValue({ slots: 3, reserved: 0 })
+
+    const listModelsSpy = vi
+      .spyOn(api, 'listModels')
+      .mockRejectedValueOnce(
+        new ApiError(502, { key: 'error.modelCheck', params: { detail: 'HTTP 401' } }),
+      )
+      .mockResolvedValueOnce({
+        models: [
+          { id: 'gpt-5.1', title: 'GPT-5.1' },
+          { id: 'gpt-5.1-mini', title: 'GPT-5.1 Mini' },
+        ],
+      })
+
+    const wrapper = mount(ModelSettingsDialog, {
+      attachTo: document.body,
+      props: { open: true, tab: 'models', layoutMode: 'wide' },
+      global: {
+        stubs: {
+          PluginSettings: true,
+          SearchSettings: true,
+          WorkSettings: true,
+          InputSettings: true,
+          NotificationSettings: true,
+          McpSettings: true,
+          DataTab: true,
+          UpdatesSettings: true,
+          teleport: true,
+        },
+      },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    // First focus fails and caches empty suggestions inside DouAutocomplete for query "".
+    const firstInput = wrapper.find<HTMLInputElement>('.settings-model-input input')
+    await firstInput.trigger('focus')
+    await flushPromises()
+    expect(listModelsSpy).toHaveBeenCalledTimes(1)
+    await firstInput.trigger('blur')
+    await flushPromises()
+
+    // Clicking "拉取模型" refreshes models and remounts DouAutocomplete with fresh cache.
+    await wrapper.find('[data-testid="fetch-models-button"]').trigger('click')
+    await flushPromises()
+    expect(listModelsSpy).toHaveBeenCalledTimes(2)
+
+    // Focusing the model input again without editing text shows the newly fetched models.
+    const refreshedInput = wrapper.find<HTMLInputElement>('.settings-model-input input')
+    await refreshedInput.trigger('focus')
+    await flushPromises()
+    expect(listModelsSpy).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('.dou-autocomplete__menu').text()).toContain('gpt-5.1')
+    expect(wrapper.find('.dou-autocomplete__menu').text()).toContain('gpt-5.1-mini')
+  })
+
+  test('keeps role selectors visible with only disabled providers and keeps showCost visible when concurrency is unavailable', async () => {
+    const disabledOnly: ModelSettings = {
+      kinds: [openaiKind],
+      providers: [
+        {
+          id: 'p-anth',
+          kind: 'anthropic',
+          name: 'Claude',
+          secretsSet: [],
+          settings: {},
+          headers: [],
+          env: [],
+          extraBody: {},
+          timeoutSeconds: null,
+        },
+      ],
+      models: [
+        {
+          id: 'm-anth',
+          provider: 'p-anth',
+          model: 'claude-sonnet',
+          contextTokens: 200000,
+          price: { currency: 'USD', input: 3, output: 15 },
+        },
+      ],
+      roles: {
+        thread: { model: 'm-anth', effort: null },
+        coordinator: { model: null, effort: null },
+        triage: { model: null, effort: null },
+        research: { model: null, effort: null },
+      },
+      showCost: true,
+    }
+    vi.spyOn(api, 'getModelSettings').mockResolvedValue(disabledOnly)
+    vi.spyOn(api, 'getConcurrency').mockRejectedValue(new Error('concurrency unavailable'))
+
+    // Even if concurrency load fails alongside getModelSettings, test ModelRolesPanel directly via
+    // normal load where concurrency resolves to null-like empty state as well as disabled-only providers.
+    vi.spyOn(api, 'getConcurrency').mockResolvedValueOnce(
+      null as unknown as { slots: number; reserved: number },
+    )
+
+    const wrapper = mount(ModelSettingsDialog, {
+      props: { open: true, tab: 'models', layoutMode: 'wide' },
+      global: {
+        stubs: {
+          PluginSettings: true,
+          SearchSettings: true,
+          WorkSettings: true,
+          InputSettings: true,
+          NotificationSettings: true,
+          McpSettings: true,
+          DataTab: true,
+          UpdatesSettings: true,
+          teleport: true,
+        },
+      },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    await wrapper.find('[data-testid="roles-nav-item"]').trigger('click')
+    await flushPromises()
+
+    // Role cascaders remain visible because threadOptions includes m-anth, even though overviewModels is empty.
+    expect(wrapper.findAllComponents({ name: 'DouCascader' })).toHaveLength(3)
+    expect(wrapper.findAll('[data-testid="roles-model-shortcut"]')).toHaveLength(0)
+    // Show cost toggle remains visible even when concurrency is null.
+    expect(wrapper.find('[role="switch"][aria-label="用量里显示估算花费"]').exists()).toBe(true)
+  })
+
+  test('clears providerSearch when jumping from roles, failing extraBody validation, or focusing save problems on a hidden provider', async () => {
+    const initial: ModelSettings = {
+      kinds: [openaiKind, anthropicKind],
+      providers: [1, 2, 3, 4, 5].map((index) => ({
+        id: `p-${index}`,
+        kind: index % 2 === 0 ? 'anthropic' : 'openai-compatible',
+        name: `Provider ${index}`,
+        secretsSet: [],
+        settings: {},
+        headers: [],
+        env: [],
+        extraBody: index === 4 ? { keep: true } : {},
+        timeoutSeconds: null,
+      })),
+      models: [
+        { id: 'm-1', provider: 'p-1', model: 'gpt-5', contextTokens: 200000 },
+        { id: 'm-2', provider: 'p-2', model: 'claude-sonnet', contextTokens: 200000 },
+        { id: 'm-3', provider: 'p-3', model: 'deepseek-r1', contextTokens: 128000 },
+        { id: 'm-4', provider: 'p-4', model: 'claude-opus', contextTokens: 200000 },
+        { id: 'm-5', provider: 'p-5', model: 'gemini-pro', contextTokens: 200000 },
+      ],
+      roles: {
+        thread: { model: 'm-1', effort: null },
+        coordinator: { model: null, effort: null },
+        triage: { model: null, effort: null },
+        research: { model: null, effort: null },
+      },
+      showCost: false,
+    }
+    vi.spyOn(api, 'getModelSettings').mockResolvedValue(initial)
+    vi.spyOn(api, 'getConcurrency').mockResolvedValue({ slots: 3, reserved: 0 })
+    vi.spyOn(api, 'saveConcurrency').mockResolvedValue({ slots: 3, reserved: 0 })
+    const saveSpy = vi.spyOn(api, 'saveModelSettings').mockResolvedValue({
+      ...initial,
+      problems: [
+        {
+          model: 'm-4',
+          provider: 'p-4',
+          problem: { key: 'error.modelCheck', params: { detail: 'HTTP 403' } },
+        },
+      ],
+    })
+    const toastDanger = vi.spyOn(toast, 'danger')
+
+    const wrapper = mount(ModelSettingsDialog, {
+      props: { open: true, tab: 'models', layoutMode: 'wide' },
+      global: {
+        stubs: {
+          PluginSettings: true,
+          SearchSettings: true,
+          WorkSettings: true,
+          InputSettings: true,
+          NotificationSettings: true,
+          McpSettings: true,
+          DataTab: true,
+          UpdatesSettings: true,
+          teleport: true,
+        },
+      },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    const searchInput = () =>
+      wrapper.find<HTMLInputElement>('[data-testid="provider-search-input"]')
+
+    // 1. Filter to deepseek (p-3 only), jump from roles shortcut to p-4 -> clears search.
+    await searchInput().setValue('deepseek')
+    await flushPromises()
+    expect(wrapper.findAll('[data-provider-id]')).toHaveLength(1)
+
+    await wrapper.find('[data-testid="roles-nav-item"]').trigger('click')
+    await flushPromises()
+    const shortcut = wrapper
+      .findAll('[data-testid="roles-model-shortcut"]')
+      .find((item) => item.text().includes('claude-opus'))
+    await shortcut!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.provider-title').text()).toBe('Provider 4')
+    expect(wrapper.findAll('[data-provider-id]')).toHaveLength(5)
+
+    // 2. Break p-4 extraBody JSON, switch to p-3 with filter active, save -> focuses p-4 and clears search.
+    const textarea = wrapper.find<HTMLTextAreaElement>('textarea')
+    await textarea.setValue('{invalid')
+    await flushPromises()
+    await searchInput().setValue('deepseek')
+    await flushPromises()
+    await wrapper.find('[data-provider-id="p-3"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[data-provider-id]')).toHaveLength(1)
+
+    const saveButton = () =>
+      wrapper.findAll('button').find((button) => button.text().trim() === '保存')!
+    await saveButton().trigger('click')
+    await flushPromises()
+    expect(saveSpy).not.toHaveBeenCalled()
+    expect(toastDanger).toHaveBeenCalled()
+    expect(wrapper.find('.provider-title').text()).toBe('Provider 4')
+    expect(wrapper.findAll('[data-provider-id]')).toHaveLength(5)
+
+    // 3. Fix p-4 extraBody JSON, filter out p-4, save returning problem on p-4 -> focuses p-4 and clears search.
+    await wrapper.find<HTMLTextAreaElement>('textarea').setValue('{"keep": true}')
+    await flushPromises()
+    await searchInput().setValue('deepseek')
+    await flushPromises()
+    await wrapper.find('[data-provider-id="p-3"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[data-provider-id]')).toHaveLength(1)
+
+    await saveButton().trigger('click')
+    await flushPromises()
+    expect(saveSpy).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.provider-title').text()).toBe('Provider 4')
+    expect(wrapper.findAll('[data-provider-id]')).toHaveLength(5)
+  })
+
+  test('keeps DouAutocomplete suggest bound to its provider when selection switches to another provider or roles', async () => {
+    const initial = makeModelSettings(true)
+    vi.spyOn(api, 'getModelSettings').mockResolvedValue(initial)
+    vi.spyOn(api, 'getConcurrency').mockResolvedValue({ slots: 3, reserved: 0 })
+    const listModelsSpy = vi.spyOn(api, 'listModels').mockResolvedValue({ models: [] })
+
+    const wrapper = mount(ModelSettingsDialog, {
+      props: { open: true, tab: 'models', layoutMode: 'wide' },
+      global: {
+        stubs: {
+          PluginSettings: true,
+          SearchSettings: true,
+          WorkSettings: true,
+          InputSettings: true,
+          NotificationSettings: true,
+          McpSettings: true,
+          DataTab: true,
+          UpdatesSettings: true,
+          teleport: true,
+        },
+      },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    const oaFetch = wrapper.findComponent({ name: 'DouAutocomplete' }).props('fetch') as (
+      query: string,
+    ) => Promise<unknown>
+
+    // Switch to roles (selectedProvider becomes null) and call the previously bound fetch.
+    await wrapper.find('[data-testid="roles-nav-item"]').trigger('click')
+    await flushPromises()
+    await expect(oaFetch('')).resolves.toEqual([])
+    expect(listModelsSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'p-oa', kind: 'openai-compatible' }),
+    )
+
+    // Switch to p-anth and invoke the captured p-oa fetch again — must still target p-oa.
+    await wrapper.find('[data-provider-id="p-anth"]').trigger('click')
+    await flushPromises()
+    await expect(oaFetch('gpt')).resolves.toEqual([])
+    expect(listModelsSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'p-oa', kind: 'openai-compatible' }),
+    )
   })
 })

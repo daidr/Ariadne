@@ -2,12 +2,16 @@
 import {
   DouButton,
   DouCascader,
+  DouDivider,
   DouEmpty,
   DouForm,
   DouFormItem,
   DouInputNumber,
+  DouPageHeader,
+  DouSpace,
   DouStatusDot,
   DouSwitch,
+  DouTag,
   DouText,
   type CascaderOption,
   type CascaderValue,
@@ -21,6 +25,7 @@ import type { ModelOverviewItem } from './model-settings-draft'
 defineProps<{
   hasProviders: boolean
   canAddProvider: boolean
+  showBack?: boolean
   threadOptions: CascaderOption[]
   coordinatorOptions: CascaderOption[]
   researchOptions: CascaderOption[]
@@ -41,6 +46,7 @@ const researchPath = defineModel<CascaderValue[] | CascaderValue[][] | null>('re
 const showCost = defineModel<boolean>('showCost', { required: true })
 
 const emit = defineEmits<{
+  back: []
   selectProvider: [providerId: string]
   addProvider: []
 }>()
@@ -48,21 +54,28 @@ const emit = defineEmits<{
 
 <template>
   <div class="roles-panel">
-    <div class="roles-header">
-      <DouText weight="bold" size="md">{{ t('settings.rolesEntry') }}</DouText>
-    </div>
+    <DouPageHeader
+      :title="t('settings.rolesEntry')"
+      :show-back="!!showBack"
+      :back-text="t('settings.tab.models')"
+      :level="3"
+      class="detail-page-header"
+      @back="emit('back')"
+    />
 
-    <div v-if="!hasProviders && !overviewModels.length" class="roles-empty">
-      <DouEmpty size="sm" :description="t('settings.noProviders')">
-        <DouButton v-if="canAddProvider" size="sm" tone="primary" @click="emit('addProvider')">
-          <template #leading><PlusIcon /></template>
-          {{ t('settings.add') }}
-        </DouButton>
-      </DouEmpty>
-    </div>
+    <DouEmpty
+      v-if="!hasProviders && !threadOptions.length"
+      size="sm"
+      :description="t('settings.noProviders')"
+    >
+      <DouButton v-if="canAddProvider" size="sm" tone="primary" @click="emit('addProvider')">
+        <template #leading><PlusIcon /></template>
+        {{ t('settings.add') }}
+      </DouButton>
+    </DouEmpty>
 
-    <DouForm v-if="overviewModels.length || concurrency" layout="vertical" size="sm">
-      <div v-if="overviewModels.length" class="roles-grid">
+    <DouForm v-if="threadOptions.length || concurrency || priced" layout="vertical" size="sm">
+      <div v-if="threadOptions.length" class="roles-grid">
         <DouFormItem :label="t('settings.threadModel')">
           <DouCascader v-model="threadPath" :options="threadOptions" separator=" · " />
         </DouFormItem>
@@ -86,32 +99,39 @@ const emit = defineEmits<{
         <DouInputNumber v-model="concurrency.slots" :min="1" :max="16" :step="1" />
       </DouFormItem>
 
-      <div v-if="priced" class="roles-switch">
-        <span class="roles-switch-label">{{ t('settings.showCost') }}</span>
+      <DouSpace v-if="priced" justify="between" align="center" block>
+        <DouText size="sm" weight="medium">{{ t('settings.showCost') }}</DouText>
         <DouSwitch v-model="showCost" :aria-label="t('settings.showCost')" />
-      </div>
+      </DouSpace>
     </DouForm>
 
-    <section v-if="overviewModels.length" class="roles-overview">
-      <div class="roles-overview-head">
-        <DouText size="sm" weight="medium">{{ t('settings.configuredModels') }}</DouText>
-        <span class="roles-overview-count">{{ overviewModels.length }}</span>
-      </div>
-      <div class="roles-overview-list">
-        <button
-          v-for="item in overviewModels"
-          :key="item.id"
-          type="button"
-          class="roles-model-chip"
-          :class="{ 'has-problem': item.hasProblem }"
-          @click="emit('selectProvider', item.providerId)"
-        >
-          <DouStatusDot size="sm" :tone="item.hasProblem ? 'danger' : 'success'" />
-          <code class="roles-model-code">{{ item.model }}</code>
-          <span class="roles-model-provider">{{ item.providerName }}</span>
-        </button>
-      </div>
-    </section>
+    <template v-if="overviewModels.length">
+      <DouDivider />
+      <section class="roles-overview">
+        <DouSpace :size="6" align="center">
+          <DouText size="sm" weight="medium">{{ t('settings.configuredModels') }}</DouText>
+          <DouTag size="sm" variant="soft" round>{{ overviewModels.length }}</DouTag>
+        </DouSpace>
+        <DouSpace wrap :size="6" block>
+          <DouButton
+            v-for="item in overviewModels"
+            :key="item.id"
+            size="sm"
+            variant="outline"
+            :tone="item.hasProblem ? 'danger' : 'neutral'"
+            class="roles-model-btn"
+            data-testid="roles-model-shortcut"
+            @click="emit('selectProvider', item.providerId)"
+          >
+            <template #leading>
+              <DouStatusDot size="sm" :tone="item.hasProblem ? 'danger' : 'success'" />
+            </template>
+            <span class="roles-model-name">{{ item.model }}</span>
+            <span class="roles-model-provider">{{ item.providerName }}</span>
+          </DouButton>
+        </DouSpace>
+      </section>
+    </template>
   </div>
 </template>
 
@@ -119,20 +139,13 @@ const emit = defineEmits<{
 .roles-panel {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
   min-width: 0;
   container-type: inline-size;
 }
 
-.roles-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.roles-empty {
-  padding: 12px 0;
+.detail-page-header :deep(.dou-page-header__title) {
+  font-size: var(--dou-font-size-lg);
 }
 
 .roles-grid {
@@ -145,98 +158,26 @@ const emit = defineEmits<{
   max-width: 160px;
 }
 
-.roles-switch {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-top: 4px;
-}
-
-.roles-switch-label {
-  color: var(--dou-color-text);
-  font-size: var(--dou-font-size-sm);
-  font-weight: var(--dou-font-weight-medium);
-}
-
 .roles-overview {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding-top: 16px;
-  border-top: 1px solid var(--dou-color-border-subtle);
+  min-width: 0;
 }
 
-.roles-overview-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.roles-model-btn {
+  max-width: 100%;
 }
 
-.roles-overview-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: var(--dou-radius-full);
-  background: var(--dou-color-bg-muted);
-  color: var(--dou-color-text-secondary);
-  font-size: 11px;
+.roles-model-name {
+  font-family: var(--dou-font-family-mono);
   font-variant-numeric: tabular-nums;
 }
 
-.roles-overview-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.roles-model-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  padding: 4px 10px;
-  border: 1px solid var(--dou-color-border);
-  border-radius: var(--dou-radius-control);
-  background: var(--dou-color-bg-surface);
-  color: var(--dou-color-text);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  transition:
-    background-color var(--dou-motion-duration-fast) var(--dou-motion-easing),
-    border-color var(--dou-motion-duration-fast) var(--dou-motion-easing);
-}
-
-.roles-model-chip:hover {
-  border-color: var(--dou-color-border-strong);
-  background: var(--dou-color-bg-muted);
-}
-
-.roles-model-chip:focus-visible {
-  outline: 2px solid var(--dou-color-focus);
-  outline-offset: 1px;
-}
-
-.roles-model-chip.has-problem {
-  border-color: color-mix(in oklab, var(--dou-color-danger) 40%, var(--dou-color-border));
-}
-
-.roles-model-code {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--dou-font-family-mono);
-  font-size: 12px;
-}
-
 .roles-model-provider {
-  flex: none;
+  margin-inline-start: 6px;
   color: var(--dou-color-text-tertiary);
-  font-size: 11.5px;
+  font-weight: var(--dou-font-weight-regular);
 }
 
 @container (max-width: 460px) {
