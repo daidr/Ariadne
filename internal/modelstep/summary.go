@@ -16,13 +16,19 @@ type Summary struct {
 	Usage     *core.TokenUsage `json:"usage,omitempty"`
 	Timing    core.CallTiming  `json:"timing,omitempty"`
 	Detail    string           `json:"detail,omitempty"`
+	Busy      bool             `json:"busy,omitempty"`
 }
 
-// Summarise uses an independent, uncached request. A failed or empty response
-// leaves the original history intact; only a complete summary may replace it.
+// Summarise requests a history summary without attaching to a persistent model
+// session. By default it sends a tool-free, uncached request; when
+// options.PreservePrefix is set, it preserves the caller's tool definitions and
+// cache setting so stateless providers can reuse the warm prompt prefix cache.
+// Any failed, cut-off, empty, or tool-calling response leaves history intact.
 func Summarise(ctx context.Context, provider sdk.ModelProvider, settings map[string]any, request sdk.Request, options Options) (Summary, error) {
-	request.Tools = []sdk.Tool{}
-	request.Cache = new(false)
+	if !options.PreservePrefix {
+		request.Tools = []sdk.Tool{}
+		request.Cache = new(false)
+	}
 	request.Conversation = ""
 	options.Retries = new(0)
 	options.OnInput = nil
@@ -37,12 +43,15 @@ func Summarise(ctx context.Context, provider sdk.ModelProvider, settings map[str
 		var failure *Failure
 		if errors.As(err, &failure) {
 			detail, _ := failure.Localized.Params["detail"].(string)
-			return Summary{Detail: detail}, nil
+			return Summary{Detail: detail, Busy: failure.Exhausted != nil}, nil
 		}
 		return Summary{Detail: err.Error()}, nil
 	}
 	if response.Cut {
 		return Summary{Detail: "the summary was cut off"}, nil
+	}
+	if len(response.ToolCalls) > 0 {
+		return Summary{Detail: "summary attempted tool calls"}, nil
 	}
 	text := textutil.Trim(response.Text)
 	if text == "" {

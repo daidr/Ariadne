@@ -31,8 +31,9 @@ func ResearchSessionID(conversationID, callID string) string {
 	return conversationID + "-research-" + sanitizeIDSegment(callID, "call")
 }
 
-// SummarySessionID builds an isolated session identifier for history compaction
-// requests so summaries do not pollute the primary conversation cache.
+// SummarySessionID builds an isolated session identifier for cold or fallback
+// history compaction requests that do not reuse the primary conversation's
+// warm prompt prefix cache.
 func SummarySessionID(conversationID, turnID string) string {
 	if conversationID == "" {
 		return ""

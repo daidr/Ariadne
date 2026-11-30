@@ -559,17 +559,7 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 					return domainerr.New("error.compactionLoop", map[string]any{"count": turn.staleCompactions})
 				}
 				budget := transcript.UserWordBudget(float64(threshold))
-				ask := requestFor(model, "", turn.requestVars(requestvars.SummarySessionID(conversation.ID, turn.id), "summary", model.Model))
-				ask.Effort = ""
-				ask.Messages = turn.withImages(ctx, transcript.SummaryRequest(entries, *cut, title, conversation.Role, chat, float64(budget)))
-				encoded, err := json.Marshal(recordCall(model, "", ask.ExtraBody))
-				if err != nil {
-					return err
-				}
-				summaryOptions := options
-				summaryInput := core.StepInput{System: ask.Messages[0].Content, Tools: "[]", Call: string(encoded), Images: model.Images}
-				summaryOptions.OnFailure = turn.recordModelFailure(ctx, saw, summaryInput, "summary", "")
-				summary, err := modelstep.Summarise(ctx, provider, model.Settings, ask, summaryOptions)
+				summary, summaryCall, summaryCompactionInput, err := turn.summariseForCompaction(ctx, provider, model, prompt, entries, messages, *cut, saw, budget, title, chat, options)
 				if err != nil {
 					return err
 				}
@@ -578,7 +568,7 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 					if err != nil {
 						return err
 					}
-					if err := turn.Repository.CompactConversation(ctx, conversation.ID, turn.id, core.Compaction{Summary: summary.Text, UpTo: *cut, SawSeq: saw, Usage: modelstep.WithCost(summary.Usage, price), Call: string(encoded), Timing: summary.Timing, Reasoning: summary.Reasoning, UserTokens: int64(budget), State: state}); err != nil {
+					if err := turn.Repository.CompactConversation(ctx, conversation.ID, turn.id, core.Compaction{Summary: summary.Text, UpTo: *cut, SawSeq: saw, Usage: modelstep.WithCost(summary.Usage, price), Call: summaryCall, Input: summaryCompactionInput, Timing: summary.Timing, Reasoning: summary.Reasoning, UserTokens: int64(budget), State: state}); err != nil {
 						return err
 					}
 					turn.fileTracker().forgetReads(conversation.ID)
@@ -703,6 +693,62 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 			return turn.Repository.FinishTurn(ctx, conversation.ID, turn.id, "suspended", nil)
 		}
 	}
+}
+
+func (turn *turn) summariseForCompaction(
+	ctx context.Context,
+	provider sdk.ModelProvider,
+	model *settings.ResolvedModel,
+	prompt prompt,
+	entries []transcript.Entry,
+	messages []transcript.Message,
+	cut float64,
+	saw int64,
+	budget int,
+	title func(string) string,
+	chat transcript.ChatOptions,
+	options modelstep.Options,
+) (modelstep.Summary, string, *core.StepInput, error) {
+	conversation := turn.conversation
+	var summary modelstep.Summary
+	if !model.Provider.HasStatefulSessions() {
+		warmAsk := requestFor(model, "", turn.requestVars(conversation.ID, "summary", model.Model))
+		warmAsk.Tools = prompt.specs
+		warmAsk.Messages = turn.withImages(ctx, transcript.WarmSummaryMessages(messages, entries, cut, float64(budget)))
+		warmEncoded, err := json.Marshal(recordCall(model, warmAsk.Effort, warmAsk.ExtraBody))
+		if err != nil {
+			return modelstep.Summary{}, "", nil, err
+		}
+		warmInput := core.StepInput{System: prompt.system, Tools: prompt.tools, Call: string(warmEncoded), Images: model.Images}
+		warmOptions := options
+		warmOptions.PreservePrefix = true
+		warmOptions.OnFailure = turn.recordModelFailure(ctx, saw, warmInput, "summary", "")
+		summary, err = modelstep.Summarise(ctx, provider, model.Settings, warmAsk, warmOptions)
+		if err != nil {
+			return modelstep.Summary{}, "", nil, err
+		}
+		if summary.OK {
+			return summary, string(warmEncoded), &warmInput, nil
+		}
+		if summary.Busy {
+			return summary, string(warmEncoded), nil, nil
+		}
+	}
+	ask := requestFor(model, "", turn.requestVars(requestvars.SummarySessionID(conversation.ID, turn.id), "summary", model.Model))
+	ask.Effort = ""
+	ask.Messages = turn.withImages(ctx, transcript.SummaryRequest(entries, cut, title, conversation.Role, chat, float64(budget)))
+	encoded, err := json.Marshal(recordCall(model, "", ask.ExtraBody))
+	if err != nil {
+		return modelstep.Summary{}, "", nil, err
+	}
+	summaryOptions := options
+	summaryInput := core.StepInput{System: ask.Messages[0].Content, Tools: "[]", Call: string(encoded), Images: false}
+	summaryOptions.OnFailure = turn.recordModelFailure(ctx, saw, summaryInput, "summary", "")
+	summary, err = modelstep.Summarise(ctx, provider, model.Settings, ask, summaryOptions)
+	if err != nil {
+		return modelstep.Summary{}, "", nil, err
+	}
+	return summary, string(encoded), nil, nil
 }
 
 func (turn *turn) recordModelFailure(ctx context.Context, saw int64, input core.StepInput, purpose, toolCallID string) func(modelstep.AttemptFailure) error {

@@ -166,6 +166,37 @@ func (reader requestReader) requestOf(event eventstore.Event) ([]transcript.Mess
 		if err != nil {
 			return nil, nil, err
 		}
+		budget := float64(transcript.KeptUserTokens)
+		if data["userTokens"] != nil {
+			budget = number(data["userTokens"])
+		}
+		input := obj(data["input"])
+		if systemHash := text(input["system"]); systemHash != "" {
+			system, err := piece(systemHash)
+			if err != nil {
+				return nil, nil, err
+			}
+			definitions, err := piece(text(input["tools"]))
+			if err != nil {
+				return nil, nil, err
+			}
+			tools := []sdk.Tool{}
+			if err := json.Unmarshal([]byte(definitions), &tools); err != nil {
+				return nil, nil, err
+			}
+			callHash := text(input["call"])
+			if callHash == "" {
+				callHash = text(data["call"])
+			}
+			call, err := reader.call(event.ProjectID, callHash)
+			if err != nil {
+				return nil, nil, err
+			}
+			options, title := ModelInput(reader.ctx, reader.repo, event.ProjectID, call, truth(input["images"]))
+			messages := append([]transcript.Message{{Role: "system", Content: system}}, transcript.ToMessages(entries, title, options)...)
+			messages = transcript.WarmSummaryMessages(messages, entries, number(data["upTo"]), budget)
+			return messages, tools, reader.ctx.Err()
+		}
 		conversation, err := reader.repo.GetConversation(reader.ctx, reader.conversation)
 		if err != nil {
 			return nil, nil, err
@@ -177,10 +208,6 @@ func (reader requestReader) requestOf(event eventstore.Event) ([]transcript.Mess
 		options := transcript.ChatOptions{ReadText: reader.readText}
 		if call != nil {
 			options.KeepReasoning = reader.writtenBy(event.ProjectID, call)
-		}
-		budget := float64(transcript.KeptUserTokens)
-		if data["userTokens"] != nil {
-			budget = number(data["userTokens"])
 		}
 		messages := transcript.SummaryRequest(entries, number(data["upTo"]), reader.title, conversation.Role, options, budget)
 		return messages, []sdk.Tool{}, reader.ctx.Err()
@@ -299,7 +326,7 @@ func RebuildRequest(ctx context.Context, repo *core.Repository, conversation str
 		detail.NewFrom++
 	}
 	hash := text(obj(data["input"])["call"])
-	if event.Type == "conversation.compacted" {
+	if event.Type == "conversation.compacted" && hash == "" {
 		hash = text(data["call"])
 	}
 	call, err := reader.call(event.ProjectID, hash)
@@ -323,7 +350,9 @@ func RebuildRequest(ctx context.Context, repo *core.Repository, conversation str
 	case "research.step":
 		request.Conversation = conversation + "/research/" + text(data["toolCallId"])
 	case "conversation.compacted":
-		request.Cache = new(false)
+		if text(obj(data["input"])["system"]) == "" {
+			request.Cache = new(false)
+		}
 	}
 	return detail, request, nil
 }

@@ -52,7 +52,7 @@ func TestCoordinatorCompactionInjectsActiveTodoIntoContextAndNextTurn(t *testing
 	info := sdk.ModelProviderInfo{Kind: "fixture"}
 	if _, err := registry.Register(sdk.ModelProvider{Info: info, Stream: func(_ context.Context, _ map[string]any, req sdk.Request) iter.Seq[sdk.Part] {
 		return func(yield func(sdk.Part) bool) {
-			if req.Conversation == "" && len(req.Tools) == 0 {
+			if req.Conversation == "" {
 				summaries++
 				if yield(sdk.Part{Type: "text", Text: "摘要：已安排两个并行任务。"}) {
 					yield(sdk.Part{Type: "finish", Reason: "stop"})
@@ -229,7 +229,7 @@ func TestThreadCompactionInjectsTodoAndOmitsWhenEmpty(t *testing.T) {
 		info := sdk.ModelProviderInfo{Kind: "fixture"}
 		if _, err := registry.Register(sdk.ModelProvider{Info: info, Stream: func(_ context.Context, _ map[string]any, req sdk.Request) iter.Seq[sdk.Part] {
 			return func(yield func(sdk.Part) bool) {
-				if req.Conversation == "" && len(req.Tools) == 0 {
+				if req.Conversation == "" {
 					summaries++
 					if yield(sdk.Part{Type: "text", Text: "线程阶段摘要。"}) {
 						yield(sdk.Part{Type: "finish", Reason: "stop"})

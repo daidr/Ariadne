@@ -66,3 +66,44 @@ func TestEstimateTokensDistinguishesASCIIAndCJK(t *testing.T) {
 		t.Fatalf("unexpected CJK token estimate: %d", cjkEst)
 	}
 }
+
+func TestWarmSummaryMessagesPreservesPrefixWithoutMutation(t *testing.T) {
+	entries := []Entry{
+		{"seq": 1, "kind": "message", "message": map[string]any{"id": "m1", "author": "user", "createdAt": int64(1_800_000_000_000), "content": strings.Repeat("requirement ", 80), "attachments": []any{}}},
+		{"seq": 2, "kind": "step", "text": "checking", "sawSeq": 1, "toolCalls": []any{}},
+		{"seq": 3, "kind": "message", "message": map[string]any{"id": "m2", "author": "user", "createdAt": int64(1_800_000_060_000), "content": "latest question", "attachments": []any{}}},
+	}
+	prefix := make([]Message, 0, 4)
+	prefix = append(prefix,
+		Message{Role: "system", Content: "base system instructions"},
+		Message{Role: "user", Content: "first user msg"},
+		Message{Role: "assistant", Content: "checking"},
+	)
+	warm := WarmSummaryMessages(prefix, entries, 2.5, 20)
+	if len(prefix) != 3 {
+		t.Fatalf("caller prefix slice mutated: len=%d", len(prefix))
+	}
+	if len(warm) != 4 {
+		t.Fatalf("expected 4 messages, got %d", len(warm))
+	}
+	for i := range prefix {
+		if warm[i].Role != prefix[i].Role || warm[i].Content != prefix[i].Content {
+			t.Fatalf("prefix message %d altered: got %+v want %+v", i, warm[i], prefix[i])
+		}
+	}
+	last := warm[len(warm)-1]
+	if last.Role != "user" {
+		t.Fatalf("expected trailing user compaction prompt, got role %q", last.Role)
+	}
+	for _, want := range []string{
+		"<compaction_request>",
+		"</compaction_request>",
+		"do NOT call any tools",
+		"From the user",
+		"Do not copy any <current_todo> block",
+	} {
+		if !strings.Contains(last.Content, want) {
+			t.Fatalf("warm summary prompt missing %q: %s", want, last.Content)
+		}
+	}
+}
