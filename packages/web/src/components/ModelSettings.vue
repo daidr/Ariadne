@@ -1313,9 +1313,14 @@ async function saveModels(): Promise<boolean> {
                         >
                           {{ providerDisplayName(providerById.get(String(item.key))!) }}
                         </DouStatusDot>
-                        <DouTag size="sm" variant="soft" round class="model-menu-count">
+                        <DouText
+                          size="sm"
+                          variant="tertiary"
+                          weight="regular"
+                          class="model-menu-count"
+                        >
                           {{ configuredModelCount(providerById.get(String(item.key))!) }}
-                        </DouTag>
+                        </DouText>
                         <ChevronRightIcon
                           v-if="isNarrow"
                           class="model-menu-chevron"
@@ -1573,6 +1578,9 @@ async function saveModels(): Promise<boolean> {
 
 .model-menu-count {
   flex: none;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  text-box: trim-both cap alphabetic;
 }
 
 .model-menu-chevron {
