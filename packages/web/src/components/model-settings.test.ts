@@ -133,6 +133,7 @@ describe('ModelSettings', () => {
           WorkSettings: true,
           InputSettings: true,
           NotificationSettings: true,
+          StatusBarSettings: true,
           McpSettings: true,
           DataTab: true,
           UpdatesSettings: true,
@@ -205,6 +206,7 @@ describe('ModelSettings', () => {
           WorkSettings: true,
           InputSettings: true,
           NotificationSettings: true,
+          StatusBarSettings: true,
           McpSettings: true,
           DataTab: true,
           UpdatesSettings: true,
@@ -286,6 +288,7 @@ describe('ModelSettings', () => {
           WorkSettings: true,
           InputSettings: true,
           NotificationSettings: true,
+          StatusBarSettings: true,
           McpSettings: true,
           DataTab: true,
           UpdatesSettings: true,
@@ -360,6 +363,7 @@ describe('ModelSettings', () => {
           WorkSettings: true,
           InputSettings: true,
           NotificationSettings: true,
+          StatusBarSettings: true,
           McpSettings: true,
           DataTab: true,
           UpdatesSettings: true,
@@ -373,7 +377,7 @@ describe('ModelSettings', () => {
     await flushPromises()
 
     const tabs = wrapper.findAll('[role="tab"]')
-    expect(tabs).toHaveLength(10)
+    expect(tabs).toHaveLength(11)
     for (const tab of tabs) {
       expect(tab.find('.dou-tabs__icon').exists()).toBe(true)
     }
@@ -426,6 +430,7 @@ describe('ModelSettings', () => {
           WorkSettings: true,
           InputSettings: true,
           NotificationSettings: true,
+          StatusBarSettings: true,
           McpSettings: McpStub,
           DataTab: true,
           UpdatesSettings: true,

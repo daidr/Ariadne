@@ -8,6 +8,7 @@ import type {
 } from '@ariadne/plugin-sdk'
 import type {
   CheckSearchSettingsResponse as ProtoCheckSearchSettingsResponse,
+  CheckStatusBarProviderResponse as ProtoCheckStatusBarProviderResponse,
   ConcurrencySettings as ProtoConcurrencySettings,
   DirectoryListing as ProtoDirectoryListing,
   FoundSetup as ProtoFoundSetup,
@@ -38,6 +39,14 @@ import type {
   SettingField as ProtoSettingField,
   SettingsSchema as ProtoSettingsSchema,
   SourceKind as ProtoSourceKind,
+  StatusBarAction as ProtoStatusBarAction,
+  StatusBarDetail as ProtoStatusBarDetail,
+  StatusBarDetailRow as ProtoStatusBarDetailRow,
+  StatusBarEntryConfig as ProtoStatusBarEntryConfig,
+  StatusBarItemView as ProtoStatusBarItemView,
+  StatusBarProviderView as ProtoStatusBarProviderView,
+  StatusBarSettings as ProtoStatusBarSettings,
+  StatusBarUpdate as ProtoStatusBarUpdate,
   TestNotificationResponse as ProtoTestNotificationResponse,
   UpdateStatus as ProtoUpdateStatus,
   WebhookView as ProtoWebhookView,
@@ -49,9 +58,13 @@ import type { Value } from '@bufbuild/protobuf/wkt'
 import type {
   NotifierServiceInputSchema,
   SaveNotificationSettingsRequestSchema,
+  SaveStatusBarSettingsRequestSchema,
+  StatusBarEntryConfigSchema,
+  StatusBarProviderInputSchema,
   WebhookInputSchema,
 } from '@ariadne/proto'
 import type {
+  CheckStatusBarProviderResult,
   CommandAction,
   Concurrency,
   CoordinatorEffort,
@@ -88,6 +101,19 @@ import type {
   SearchSettingsInput,
   ShortcutAction,
   SourceKind,
+  StatusBarAction,
+  StatusBarAlign,
+  StatusBarDetail,
+  StatusBarDetailRow,
+  StatusBarEntryConfig,
+  StatusBarItemView,
+  StatusBarProviderInput,
+  StatusBarProviderView,
+  StatusBarScope,
+  StatusBarSettings,
+  StatusBarSettingsInput,
+  StatusBarTone,
+  StatusBarUpdate,
   TestNotificationResult,
   UpdateStatus,
   WebhookInput,
@@ -614,6 +640,7 @@ export function fromProtoPluginRecord(record: ProtoPluginRecord): PluginRecord {
       searches: [...(record.provides?.searches ?? [])],
       links: [...(record.provides?.links ?? [])],
       notifiers: [...(record.provides?.notifiers ?? [])],
+      statusBars: [...(record.provides?.statusBars ?? [])],
     },
     ...(record.usage
       ? {
@@ -623,6 +650,7 @@ export function fromProtoPluginRecord(record: ProtoPluginRecord): PluginRecord {
             searches: [...record.usage.searches],
             projects: [...record.usage.projects],
             notifiers: [...record.usage.notifiers],
+            statusBars: [...record.usage.statusBars],
           },
         }
       : {}),
@@ -857,5 +885,176 @@ export function fromProtoTestNotificationResult(
     ...(result.message ? { message: fromProtoLocalizedText(result.message) } : {}),
     delivered: result.delivered,
     failed: result.failed,
+  }
+}
+
+function normalizeStatusBarTone(raw?: string): StatusBarTone {
+  switch (raw) {
+    case 'primary':
+    case 'success':
+    case 'warning':
+    case 'danger':
+      return raw
+    default:
+      return 'neutral'
+  }
+}
+
+function normalizeStatusBarScope(raw?: string): StatusBarScope {
+  switch (raw) {
+    case 'thread':
+    case 'coordinator':
+      return raw
+    default:
+      return 'all'
+  }
+}
+
+function normalizeStatusBarAlign(raw?: string): StatusBarAlign {
+  return raw === 'right' ? 'right' : 'left'
+}
+
+function fromProtoStatusBarDetailRow(row: ProtoStatusBarDetailRow): StatusBarDetailRow {
+  return {
+    label: row.label,
+    value: row.value,
+    ...(row.tone ? { tone: normalizeStatusBarTone(row.tone) } : {}),
+  }
+}
+
+function fromProtoStatusBarDetail(detail?: ProtoStatusBarDetail): StatusBarDetail | undefined {
+  if (!detail) return undefined
+  return {
+    title: detail.title,
+    rows: detail.rows.map(fromProtoStatusBarDetailRow),
+  }
+}
+
+function fromProtoStatusBarAction(action?: ProtoStatusBarAction): StatusBarAction | undefined {
+  if (!action) return undefined
+  switch (action.kind) {
+    case 'copy':
+    case 'refresh':
+    case 'open_settings':
+    case 'open_changes':
+    case 'open_pr':
+      return {
+        kind: action.kind,
+        ...(action.value !== undefined ? { value: action.value } : {}),
+        ...(action.label !== undefined ? { label: action.label } : {}),
+      }
+    default:
+      return undefined
+  }
+}
+
+export function fromProtoStatusBarItemView(item: ProtoStatusBarItemView): StatusBarItemView {
+  const detail = fromProtoStatusBarDetail(item.detail)
+  const action = fromProtoStatusBarAction(item.action)
+  return {
+    id: item.id,
+    providerId: item.providerId,
+    text: item.text,
+    tone: normalizeStatusBarTone(item.tone),
+    dot: item.dot,
+    ...(item.icon ? { icon: item.icon } : {}),
+    align: normalizeStatusBarAlign(item.align),
+    ...(item.tooltip ? { tooltip: item.tooltip } : {}),
+    ...(detail ? { detail } : {}),
+    ...(action ? { action } : {}),
+    streaming: item.streaming,
+  }
+}
+
+export function fromProtoStatusBarUpdate(update: ProtoStatusBarUpdate): StatusBarUpdate {
+  return {
+    projectId: update.projectId,
+    conversationId: update.conversationId,
+    items: update.items.map(fromProtoStatusBarItemView),
+    updatedAt: Number(update.updatedAt),
+  }
+}
+
+function fromProtoStatusBarEntryConfig(entry: ProtoStatusBarEntryConfig): StatusBarEntryConfig {
+  return {
+    id: entry.id,
+    enabled: entry.enabled,
+    scope: normalizeStatusBarScope(entry.scope),
+    align: normalizeStatusBarAlign(entry.align),
+  }
+}
+
+function fromProtoStatusBarProviderView(
+  provider: ProtoStatusBarProviderView,
+): StatusBarProviderView {
+  return {
+    kind: provider.kind,
+    title: fromProtoLocalizedText(provider.title),
+    ...(provider.description ? { description: fromProtoLocalizedText(provider.description) } : {}),
+    settings: fromProtoSettingsSchema(provider.settings),
+    scope: normalizeStatusBarScope(provider.scope),
+    cacheScope:
+      provider.cacheScope === 'global' || provider.cacheScope === 'project'
+        ? provider.cacheScope
+        : 'conversation',
+    minIntervalSec: provider.minIntervalSec,
+    usesNetwork: provider.usesNetwork,
+    supportsCheck: provider.supportsCheck,
+    ...(provider.pluginId ? { pluginId: provider.pluginId } : {}),
+    values: fromJsonObject(provider.values),
+    secretsSet: [...provider.secretsSet],
+    ready: provider.ready,
+    ...(provider.lastError ? { lastError: provider.lastError } : {}),
+  }
+}
+
+export function fromProtoStatusBarSettings(settings?: ProtoStatusBarSettings): StatusBarSettings {
+  if (!settings) {
+    throw new ApiError(500, { key: 'error.invalidBody', params: { reason: 'statusBar' } })
+  }
+  return {
+    enabled: settings.enabled,
+    entries: settings.entries.map(fromProtoStatusBarEntryConfig),
+    providers: settings.providers.map(fromProtoStatusBarProviderView),
+  }
+}
+
+export function toProtoStatusBarProviderInput(
+  input: StatusBarProviderInput,
+): MessageInitShape<typeof StatusBarProviderInputSchema> {
+  return {
+    values: toJsonObject(input.values),
+  }
+}
+
+export function toProtoSaveStatusBarSettingsRequest(
+  input: StatusBarSettingsInput,
+): MessageInitShape<typeof SaveStatusBarSettingsRequestSchema> {
+  const entries: MessageInitShape<typeof StatusBarEntryConfigSchema>[] = input.entries.map(
+    (entry) => ({
+      id: entry.id,
+      enabled: entry.enabled,
+      scope: entry.scope,
+      align: entry.align,
+    }),
+  )
+  const providers: Record<string, MessageInitShape<typeof StatusBarProviderInputSchema>> = {}
+  for (const [kind, item] of Object.entries(input.providers)) {
+    providers[kind] = toProtoStatusBarProviderInput(item)
+  }
+  return {
+    enabled: input.enabled,
+    entries,
+    providers,
+  }
+}
+
+export function fromProtoCheckStatusBarProviderResult(
+  result: ProtoCheckStatusBarProviderResponse,
+): CheckStatusBarProviderResult {
+  return {
+    ok: result.ok,
+    status: result.status ?? null,
+    ...(result.message ? { message: fromProtoLocalizedText(result.message) } : {}),
   }
 }

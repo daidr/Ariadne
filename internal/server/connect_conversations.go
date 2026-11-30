@@ -82,6 +82,9 @@ func (h *conversationServiceHandler) GetConversation(
 	for _, notice := range snapshot.Notices {
 		notices = append(notices, toProtoNoticeView(notice))
 	}
+	if h.api.options.StatusBar != nil {
+		h.api.options.StatusBar.TrackConversation(ctx, snapshot.Conversation.ID)
+	}
 	return connect.NewResponse(&ariadnev1.GetConversationResponse{
 		Conversation: toProtoConversationView(snapshot.Conversation),
 		Messages:     messages,

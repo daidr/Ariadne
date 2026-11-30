@@ -35,6 +35,7 @@ import (
 	"github.com/daidr/Ariadne/internal/service"
 	"github.com/daidr/Ariadne/internal/settings"
 	"github.com/daidr/Ariadne/internal/sources"
+	"github.com/daidr/Ariadne/internal/statusbar"
 	"github.com/daidr/Ariadne/internal/textutil"
 	"github.com/daidr/Ariadne/internal/update"
 	"github.com/daidr/Ariadne/internal/workspaces"
@@ -73,6 +74,8 @@ type Options struct {
 	Searches         *searches.Registry
 	Notifiers        *notifications.Registry
 	Notifications    *notifications.Service
+	StatusBars       *statusbar.Registry
+	StatusBar        *statusbar.Service
 	Rooms            *collab.Rooms
 	Plugins          *plugins.Host
 	ServiceControl   *service.Controller
@@ -122,6 +125,12 @@ func New(options Options) (*API, error) {
 		}
 		if options.Searches == nil {
 			options.Searches = options.Plugins.Searches()
+		}
+		if options.Notifiers == nil {
+			options.Notifiers = options.Plugins.Notifiers()
+		}
+		if options.StatusBars == nil {
+			options.StatusBars = options.Plugins.StatusBars()
 		}
 	}
 	if options.Workspaces != nil {

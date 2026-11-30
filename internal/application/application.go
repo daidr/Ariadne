@@ -45,6 +45,7 @@ import (
 	"github.com/daidr/Ariadne/internal/service"
 	"github.com/daidr/Ariadne/internal/settings"
 	"github.com/daidr/Ariadne/internal/sources"
+	"github.com/daidr/Ariadne/internal/statusbar"
 	"github.com/daidr/Ariadne/internal/timers"
 	"github.com/daidr/Ariadne/internal/update"
 	"github.com/daidr/Ariadne/internal/workspaces"
@@ -167,12 +168,13 @@ func Open(ctx context.Context, options Options) (_ *Application, err error) {
 	add(dashboards.Close)
 	searchRegistry := searches.New()
 	notifierRegistry := notifications.NewRegistry()
+	statusBarRegistry := statusbar.NewRegistry()
 	resolver := links.New(links.Options{})
 	addSimple(func() error { resolver.Close(); return nil })
 	agentBridge := agentruntime.NewToolBridge()
 	add(agentBridge.Close)
 	host, err := plugins.New(plugins.Options{
-		DataRoot: filepath.Join(home, "plugins"), ManagedRoot: home, Models: modelRegistry, Sources: registry, Dashboards: dashboards, Searches: searchRegistry, Links: resolver, Notifiers: notifierRegistry, OnError: onError,
+		DataRoot: filepath.Join(home, "plugins"), ManagedRoot: home, Models: modelRegistry, Sources: registry, Dashboards: dashboards, Searches: searchRegistry, Links: resolver, Notifiers: notifierRegistry, StatusBars: statusBarRegistry, OnError: onError,
 		Settings: user,
 	})
 	if err != nil {
@@ -241,10 +243,21 @@ func Open(ctx context.Context, options Options) (_ *Application, err error) {
 	}
 	browsers := browser.New(life, filepath.Join(home, "browser"), trackBrowser)
 	add(browsers.Close)
+	statusBarService, err := statusbar.NewService(statusbar.Options{
+		Repository: repo,
+		Settings:   user,
+		Registry:   statusBarRegistry,
+		State:      state,
+		OnError:    onError,
+	})
+	if err != nil {
+		return nil, err
+	}
 	worker := &runner.Runner{
 		Repository: repo, Settings: user, Models: modelRegistry, Drafts: drafts, Live: live,
 		Workspaces: manager, MCP: mcpHub, SkillsDirs: skillsDirs, Searches: searchRegistry, HTTPClient: options.Client,
 		Rooms: rooms, Dashboards: dashboards, Browser: browsers, Sources: registry, Home: home,
+		OnStepProgress: statusBarService.ReportStepProgress,
 	}
 	concurrency := user.Concurrency()
 	number := func(key string, fallback int) *int {
@@ -326,7 +339,7 @@ func Open(ctx context.Context, options Options) (_ *Application, err error) {
 		Data: storage, Settings: user, Models: modelRegistry, Sources: registry,
 		Updates: updates, ServiceControl: serviceControl,
 		Links: resolver, MCP: mcpHub, Workspaces: manager, SkillsDirs: skillsDirs, Dashboards: dashboards,
-		Searches: searchRegistry, Notifiers: notifierRegistry, Notifications: notifierService, Plugins: host, HTTPClient: options.Client, OnError: onError,
+		Searches: searchRegistry, Notifiers: notifierRegistry, Notifications: notifierService, StatusBars: statusBarRegistry, StatusBar: statusBarService, Plugins: host, HTTPClient: options.Client, OnError: onError,
 		Rooms:       rooms,
 		FindContext: &sdk.FindContext{Env: env, Home: userHome, Which: func(name string) bool { _, err := exec.LookPath(name); return err == nil }},
 		ModelOf: func(r *http.Request, conversation core.ConversationView) (any, error) {
@@ -350,6 +363,7 @@ func Open(ctx context.Context, options Options) (_ *Application, err error) {
 			drafts.DropProject(id)
 			live.DropProject(id)
 			browsers.DropProject(id)
+			statusBarService.DropProject(id)
 		},
 	})
 	if err != nil {
@@ -385,6 +399,10 @@ func Open(ctx context.Context, options Options) (_ *Application, err error) {
 		return nil, err
 	}
 	add(notifierService.Stop)
+	if err := statusBarService.Start(life); err != nil {
+		return nil, err
+	}
+	add(statusBarService.Stop)
 	if err := janitor.Start(life); err != nil {
 		return nil, err
 	}

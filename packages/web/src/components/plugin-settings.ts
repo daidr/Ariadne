@@ -3,7 +3,7 @@ import type { PluginRecord, PluginUsage } from '../api'
 import { t } from '../i18n'
 
 export type PluginCapability =
-  'models' | 'searches' | 'contexts' | 'links' | 'dashboards' | 'notifiers'
+  'models' | 'searches' | 'contexts' | 'links' | 'dashboards' | 'notifiers' | 'statusBars'
 
 const CAPABILITY_ORDER: PluginCapability[] = [
   'models',
@@ -12,6 +12,7 @@ const CAPABILITY_ORDER: PluginCapability[] = [
   'links',
   'dashboards',
   'notifiers',
+  'statusBars',
 ]
 
 const ROLE_KEYS: Record<string, MessageKey> = {
@@ -49,6 +50,7 @@ export function hasPluginUsage(plugin: PluginRecord): boolean {
     usage.modelProviders.length > 0 ||
     usage.searches.length > 0 ||
     usage.notifiers.length > 0 ||
+    usage.statusBars.length > 0 ||
     usage.projects.length > 0
   )
 }
@@ -80,6 +82,10 @@ export function formatPluginUsage(usage?: PluginUsage): string {
 
   if (usage.notifiers.length > 0) {
     parts.push(t('plugins.usage.notifiers', { names: usage.notifiers.join(sep) }))
+  }
+
+  if (usage.statusBars.length > 0) {
+    parts.push(t('plugins.usage.statusBars', { names: usage.statusBars.join(sep) }))
   }
 
   if (usage.projects.length === 1) {

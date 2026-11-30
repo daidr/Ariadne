@@ -92,7 +92,7 @@ func (state *State) Snapshots(project string) iter.Seq[Update] {
 		state.mu.Lock()
 		keys := slices.Clone(state.order)
 		state.mu.Unlock()
-		for _, kind := range []string{"live", "background", "draft", "update"} {
+		for _, kind := range []string{"live", "background", "draft", "statusBar", "update"} {
 			for _, key := range keys {
 				state.mu.Lock()
 				update, exists := state.entries[key]

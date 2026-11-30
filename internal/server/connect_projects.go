@@ -348,6 +348,9 @@ func (s *projectService) UpdateProject(
 	if err != nil {
 		return nil, err
 	}
+	if s.api.options.StatusBar != nil {
+		s.api.options.StatusBar.InvalidateProject(id)
+	}
 	return connect.NewResponse(&ariadnev1.UpdateProjectResponse{
 		Project:      toProtoProjectView(project),
 		SettingsView: s.buildProjectSettingsView(ctx, project, env),

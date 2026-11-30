@@ -12,6 +12,7 @@ import (
 	ariadnev1 "github.com/daidr/Ariadne/internal/gen/proto/ariadne/v1"
 	"github.com/daidr/Ariadne/internal/gen/proto/ariadne/v1/ariadnev1connect"
 	"github.com/daidr/Ariadne/internal/plugins"
+	"github.com/daidr/Ariadne/sdk"
 )
 
 type pluginServiceHandler struct {
@@ -44,14 +45,22 @@ func (h *pluginServiceHandler) pluginRecordsProto(ctx context.Context) []*ariadn
 	}
 	activeSearch := ""
 	var activeNotifiers []string
+	var activeStatusBars []string
 	if h.api.options.Settings != nil {
 		activeSearch = h.api.options.Settings.ActiveSearchProvider()
 		activeNotifiers = h.api.options.Settings.ActiveNotifierKinds()
+		var statusBarKinds []sdk.StatusBarProviderInfo
+		if registry := h.api.options.StatusBars; registry != nil {
+			statusBarKinds = registry.Kinds()
+		} else if host := h.api.options.Plugins; host != nil && host.StatusBars() != nil {
+			statusBarKinds = host.StatusBars().Kinds()
+		}
+		activeStatusBars = h.api.options.Settings.ActiveStatusBarKinds(statusBarKinds)
 	}
 	out := make([]*ariadnev1.PluginRecord, 0, len(records))
 	for _, record := range records {
 		proto := toProtoPluginRecord(record)
-		proto.Usage = h.pluginUsageProto(record.Provides, activeSearch, activeNotifiers, projects)
+		proto.Usage = h.pluginUsageProto(record.Provides, activeSearch, activeNotifiers, activeStatusBars, projects)
 		out = append(out, proto)
 	}
 	return out
@@ -61,6 +70,7 @@ func (h *pluginServiceHandler) pluginUsageProto(
 	provides plugins.Provides,
 	activeSearch string,
 	activeNotifiers []string,
+	activeStatusBars []string,
 	projects []core.ProjectView,
 ) *ariadnev1.PluginUsage {
 	usage := &ariadnev1.PluginUsage{}
@@ -73,6 +83,11 @@ func (h *pluginServiceHandler) pluginUsageProto(
 	for _, kind := range provides.Notifiers {
 		if slices.Contains(activeNotifiers, kind) {
 			usage.Notifiers = append(usage.Notifiers, kind)
+		}
+	}
+	for _, kind := range provides.StatusBars {
+		if slices.Contains(activeStatusBars, kind) {
+			usage.StatusBars = append(usage.StatusBars, kind)
 		}
 	}
 	if len(provides.Contexts) > 0 && len(projects) > 0 {
@@ -153,6 +168,9 @@ func (h *pluginServiceHandler) SavePluginConfig(
 	if err != nil {
 		return nil, err
 	}
+	if h.api.options.StatusBar != nil {
+		h.api.options.StatusBar.InvalidateAll()
+	}
 	return connect.NewResponse(&ariadnev1.SavePluginConfigResponse{
 		Config: toProtoPluginConfig(view),
 	}), nil
@@ -231,6 +249,7 @@ func toProtoPluginRecord(record plugins.Record) *ariadnev1.PluginRecord {
 			Searches:   slices.Clone(record.Provides.Searches),
 			Links:      slices.Clone(record.Provides.Links),
 			Notifiers:  slices.Clone(record.Provides.Notifiers),
+			StatusBars: slices.Clone(record.Provides.StatusBars),
 		},
 		Configurable: record.Configurable,
 	}

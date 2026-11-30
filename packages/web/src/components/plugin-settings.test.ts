@@ -27,6 +27,7 @@ function record(partial: Partial<PluginRecord> & { id: string }): PluginRecord {
       searches: [],
       links: [],
       notifiers: [],
+      statusBars: [],
     },
     usage: {
       modelProviders: [],
@@ -34,6 +35,7 @@ function record(partial: Partial<PluginRecord> & { id: string }): PluginRecord {
       searches: [],
       projects: [],
       notifiers: [],
+      statusBars: [],
     },
     ...partial,
   }
@@ -70,6 +72,7 @@ describe('plugin-settings helpers', () => {
         searches: [],
         links: ['github'],
         notifiers: [],
+        statusBars: [],
       },
     })
     const hybrid = record({
@@ -81,10 +84,17 @@ describe('plugin-settings helpers', () => {
         searches: ['custom-search'],
         links: [],
         notifiers: ['custom-push'],
+        statusBars: ['quota-bar'],
       },
     })
     expect(pluginCapabilities(github)).toEqual(['contexts', 'links'])
-    expect(pluginCapabilities(hybrid)).toEqual(['models', 'searches', 'dashboards', 'notifiers'])
+    expect(pluginCapabilities(hybrid)).toEqual([
+      'models',
+      'searches',
+      'dashboards',
+      'notifiers',
+      'statusBars',
+    ])
   })
 
   test('formats usage summaries across model providers, roles, search, notifiers, and projects', () => {
@@ -98,10 +108,25 @@ describe('plugin-settings helpers', () => {
         searches: [],
         projects: [],
         notifiers: ['lark-bot'],
+        statusBars: [],
       },
     })
     expect(hasPluginUsage(notifierOnly)).toBe(true)
     expect(formatPluginUsage(notifierOnly.usage)).toBe('离线通知（lark-bot）')
+
+    const statusBarOnly = record({
+      id: 'quota-bar',
+      usage: {
+        modelProviders: [],
+        modelRoles: [],
+        searches: [],
+        projects: [],
+        notifiers: [],
+        statusBars: ['quota-bar'],
+      },
+    })
+    expect(hasPluginUsage(statusBarOnly)).toBe(true)
+    expect(formatPluginUsage(statusBarOnly.usage)).toBe('状态栏（quota-bar）')
 
     const used = record({
       id: 'multi',
@@ -111,6 +136,7 @@ describe('plugin-settings helpers', () => {
         searches: ['tavily'],
         projects: ['Ariadne', 'Demo', 'Web', 'CLI'],
         notifiers: ['lark-bot'],
+        statusBars: [],
       },
     })
     expect(hasPluginUsage(used)).toBe(true)
@@ -129,6 +155,7 @@ describe('plugin-settings helpers', () => {
         searches: [],
         projects: ['Ariadne'],
         notifiers: [],
+        statusBars: [],
       }),
     ).toBe('Model provider Claude; Project Ariadne')
   })
@@ -147,6 +174,7 @@ describe('PluginSettings component', () => {
           searches: [],
           links: [],
           notifiers: [],
+          statusBars: [],
         },
         usage: {
           modelProviders: ['OpenAI'],
@@ -154,6 +182,7 @@ describe('PluginSettings component', () => {
           searches: [],
           projects: [],
           notifiers: [],
+          statusBars: [],
         },
       }),
       record({
@@ -166,6 +195,7 @@ describe('PluginSettings component', () => {
           searches: ['deepseek'],
           links: [],
           notifiers: [],
+          statusBars: [],
         },
         usage: {
           modelProviders: [],
@@ -173,6 +203,7 @@ describe('PluginSettings component', () => {
           searches: [],
           projects: [],
           notifiers: [],
+          statusBars: [],
         },
       }),
       record({
@@ -185,6 +216,7 @@ describe('PluginSettings component', () => {
           searches: [],
           links: ['github'],
           notifiers: [],
+          statusBars: [],
         },
         usage: {
           modelProviders: [],
@@ -192,6 +224,7 @@ describe('PluginSettings component', () => {
           searches: [],
           projects: ['Ariadne'],
           notifiers: [],
+          statusBars: [],
         },
       }),
       record({
@@ -206,6 +239,7 @@ describe('PluginSettings component', () => {
           searches: [],
           links: [],
           notifiers: ['lark-bot'],
+          statusBars: [],
         },
         usage: {
           modelProviders: [],
@@ -213,6 +247,7 @@ describe('PluginSettings component', () => {
           searches: [],
           projects: [],
           notifiers: ['lark-bot'],
+          statusBars: [],
         },
       }),
     ]

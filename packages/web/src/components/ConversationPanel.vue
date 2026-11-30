@@ -91,6 +91,7 @@ import ConversationActivity from './ConversationActivity.vue'
 import ConversationLog from './ConversationLog.vue'
 import { askDraftsKey, type AskDraft } from '../blocks/ask-drafts'
 import ConversationBar from './ConversationBar.vue'
+import ConversationStatusBar from './ConversationStatusBar.vue'
 import ConversationMarker from './ConversationMarker.vue'
 import { messageTimes } from './conversation-timeline'
 import { useCoordinatorUnread } from './coordinator-unread'
@@ -1502,6 +1503,11 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
             />
           </template>
         </DouChatInput>
+        <ConversationStatusBar
+          v-if="conversationId"
+          :conversation-id="conversationId"
+          :thread-id="props.threadId"
+        />
       </div>
     </div>
   </div>
@@ -1715,6 +1721,10 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
   gap: 8px;
   padding: 0 16px var(--conversation-footer-padding);
   pointer-events: none;
+}
+
+.conversation-footer:has([data-conversation-status-bar]) {
+  padding-block-end: max(8px, var(--ariadne-safe-bottom));
 }
 
 .conversation-input {

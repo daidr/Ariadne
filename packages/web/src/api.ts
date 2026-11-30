@@ -120,6 +120,9 @@ import {
   fromProtoSearchCheckResult,
   fromProtoSearchSettings,
   fromProtoSourceKind,
+  fromProtoCheckStatusBarProviderResult,
+  fromProtoStatusBarSettings,
+  fromProtoStatusBarUpdate,
   fromProtoTestNotificationResult,
   fromProtoUpdateStatus,
   fromProtoWorkSettings,
@@ -128,7 +131,9 @@ import {
   toProtoNotifierServiceInput,
   toProtoSaveModelSettingsRequest,
   toProtoSaveNotificationSettingsRequest,
+  toProtoSaveStatusBarSettingsRequest,
   toProtoSearchInput,
+  toProtoStatusBarProviderInput,
   toProtoWebhookInput,
 } from './rpc-settings'
 import { synchronizeServerClock } from './server-clock'
@@ -441,6 +446,7 @@ export interface PluginUsage {
   searches: string[]
   projects: string[]
   notifiers: string[]
+  statusBars: string[]
 }
 
 /** A plugin as the server reports it; see `PluginRecord` in the agent package. */
@@ -459,6 +465,7 @@ export interface PluginRecord {
     searches: string[]
     links: string[]
     notifiers: string[]
+    statusBars: string[]
   }
   usage?: PluginUsage
 }
@@ -664,6 +671,101 @@ export interface NotificationPresenceInput {
   focused: boolean
   projectId?: string | null
   threadId?: string | null
+}
+
+export type StatusBarTone = 'neutral' | 'primary' | 'success' | 'warning' | 'danger'
+export type StatusBarScope = 'all' | 'thread' | 'coordinator'
+export type StatusBarAlign = 'left' | 'right'
+export type StatusBarCacheScope = 'global' | 'project' | 'conversation'
+export type StatusBarActionKind = 'copy' | 'refresh' | 'open_settings' | 'open_changes' | 'open_pr'
+
+export interface StatusBarDetailRow {
+  label: string
+  value: string
+  tone?: StatusBarTone
+}
+
+export interface StatusBarDetail {
+  title: string
+  rows: StatusBarDetailRow[]
+}
+
+export interface StatusBarAction {
+  kind: StatusBarActionKind
+  value?: string
+  label?: string
+}
+
+export interface StatusBarItemView {
+  id: string
+  providerId: string
+  text: string
+  tone: StatusBarTone
+  dot: boolean
+  icon?: string
+  align: StatusBarAlign
+  tooltip?: string
+  detail?: StatusBarDetail
+  action?: StatusBarAction
+  streaming: boolean
+}
+
+export interface StatusBarUpdate {
+  projectId: string
+  conversationId: string
+  items: StatusBarItemView[]
+  updatedAt: number
+}
+
+export interface StatusBarEntryConfig {
+  id: string
+  enabled: boolean
+  scope: StatusBarScope
+  align: StatusBarAlign
+}
+
+export interface StatusBarProviderView {
+  kind: string
+  title: LocalizedText
+  description?: LocalizedText
+  settings: SettingsSchema
+  scope: StatusBarScope
+  cacheScope: StatusBarCacheScope
+  minIntervalSec: number
+  usesNetwork: boolean
+  supportsCheck: boolean
+  pluginId?: string
+  values: Record<string, unknown>
+  secretsSet: string[]
+  ready: boolean
+  lastError?: string
+}
+
+export interface StatusBarProviderInput {
+  values: Record<string, unknown>
+}
+
+export interface StatusBarSettings {
+  enabled: boolean
+  entries: StatusBarEntryConfig[]
+  providers: StatusBarProviderView[]
+}
+
+export interface StatusBarSettingsInput {
+  enabled: boolean
+  entries: StatusBarEntryConfig[]
+  providers: Record<string, StatusBarProviderInput>
+}
+
+export interface CheckStatusBarProviderResult {
+  ok: boolean
+  status: number | null
+  message?: LocalizedText
+}
+
+export interface RefreshStatusBarResult {
+  ok: boolean
+  update?: StatusBarUpdate
 }
 
 export interface WorkSettings {
@@ -1222,6 +1324,37 @@ export const api = {
       ...(input.projectId ? { projectId: input.projectId } : {}),
       ...(input.threadId ? { threadId: input.threadId } : {}),
     })
+  },
+  getStatusBarSettings: async (): Promise<StatusBarSettings> =>
+    fromProtoStatusBarSettings((await settingsClient.getStatusBarSettings({})).statusBar),
+  saveStatusBarSettings: async (input: StatusBarSettingsInput): Promise<StatusBarSettings> =>
+    fromProtoStatusBarSettings(
+      (await settingsClient.saveStatusBarSettings(toProtoSaveStatusBarSettingsRequest(input)))
+        .statusBar,
+    ),
+  checkStatusBarProvider: async (
+    kind: string,
+    draft?: StatusBarProviderInput,
+  ): Promise<CheckStatusBarProviderResult> =>
+    fromProtoCheckStatusBarProviderResult(
+      await settingsClient.checkStatusBarProvider({
+        kind,
+        ...(draft ? { draft: toProtoStatusBarProviderInput(draft) } : {}),
+      }),
+    ),
+  refreshStatusBar: async (
+    conversationId: string,
+    options?: { providerKind?: string; force?: boolean },
+  ): Promise<RefreshStatusBarResult> => {
+    const response = await settingsClient.refreshStatusBar({
+      conversationId,
+      ...(options?.providerKind ? { providerKind: options.providerKind } : {}),
+      ...(options?.force !== undefined ? { force: options.force } : {}),
+    })
+    return {
+      ok: response.ok,
+      ...(response.update ? { update: fromProtoStatusBarUpdate(response.update) } : {}),
+    }
   },
   listPlugins: async (): Promise<{ plugins: PluginRecord[] }> => {
     const response = await pluginClient.listPlugins({})
@@ -1841,6 +1974,7 @@ export function followEvents(
   onBackground?: (update: BackgroundUpdate) => void,
   onDraft?: (update: DraftUpdate) => void,
   onUpdateStatus?: (status: UpdateStatus) => void,
+  onStatusBar?: (update: StatusBarUpdate) => void,
 ): () => void {
   let lastSeq = afterSeq
   let controller: AbortController | null = null
@@ -1960,6 +2094,9 @@ export function followEvents(
             }
             case 'updateStatus':
               onUpdateStatus?.(fromProtoUpdateStatus(frame.payload.value))
+              break
+            case 'statusBar':
+              onStatusBar?.(fromProtoStatusBarUpdate(frame.payload.value))
               break
           }
         }

@@ -33,6 +33,7 @@ import {
   DatabaseIcon,
   GlobeIcon,
   McpServerIcon,
+  PanelBottomIcon,
   PlugIcon,
   PlusIcon,
   RefreshIcon,
@@ -55,13 +56,19 @@ import {
   type ModelProblem,
   type ModelSettings,
 } from '../api'
-import { applyModelSettings, refreshConversationModels, state } from '../store'
+import {
+  applyModelSettings,
+  refreshConversationModels,
+  refreshStatusBarSettings,
+  state,
+} from '../store'
 import { hasUpdateIndicator, updateIndicatorLabel, updateIndicatorTone } from '../update-restart'
 import { coordinatorDefaultEffort, EFFORTS, effortsOf, effortWithin } from '../effort'
 import { lt, t, tm } from '../i18n'
 import InputSettings from './InputSettings.vue'
 import McpSettings from './McpSettings.vue'
 import NotificationSettings from './NotificationSettings.vue'
+import StatusBarSettings from './StatusBarSettings.vue'
 import WorkSettings from './WorkSettings.vue'
 import DataTab from './DataTab.vue'
 import PluginSettings from './PluginSettings.vue'
@@ -416,6 +423,7 @@ export type SettingsTab =
   | 'commands'
   | 'input'
   | 'notifications'
+  | 'statusBar'
   | 'mcp'
   | 'plugins'
   | 'data'
@@ -425,6 +433,7 @@ const tab = defineModel<SettingsTab>('tab', { default: 'models' })
 const mcp = ref<InstanceType<typeof McpSettings> | null>(null)
 const input = ref<InstanceType<typeof InputSettings> | null>(null)
 const notificationsTab = ref<InstanceType<typeof NotificationSettings> | null>(null)
+const statusBarTab = ref<InstanceType<typeof StatusBarSettings> | null>(null)
 const search = ref<InstanceType<typeof SearchSettings> | null>(null)
 const work = ref<Partial<Record<WorkPart, InstanceType<typeof WorkSettings> | null>>>({})
 const WORK_PARTS: WorkPart[] = ['instructions', 'commands']
@@ -447,6 +456,7 @@ const hasUnsavedChanges = computed(
     !!work.value.commands?.dirty ||
     !!input.value?.dirty ||
     !!notificationsTab.value?.dirty ||
+    !!statusBarTab.value?.dirty ||
     !!mcp.value?.dirty,
 )
 const isReadOnlyTab = computed(
@@ -472,6 +482,7 @@ async function reloadKinds() {
     const previousKinds = new Set(kinds.value.map((k) => k.kind))
     const latest = await api.getModelSettings()
     applyModelSettings(latest)
+    void refreshStatusBarSettings()
     kinds.value = latest.kinds
     const latestById = new Map(latest.providers.map((p) => [p.id, p]))
     for (const provider of providers.value) {
@@ -878,6 +889,7 @@ async function saveAll() {
       ['commands', work.value.commands?.save],
       ['input', input.value?.save],
       ['notifications', notificationsTab.value?.save],
+      ['statusBar', statusBarTab.value?.save],
       ['mcp', mcp.value?.save],
     ]
     for (const [part, save] of parts) {
@@ -1371,6 +1383,9 @@ async function saveModels(): Promise<boolean> {
           ref="notificationsTab"
           @open-plugins="tab = 'plugins'"
         />
+      </DouTabPanel>
+      <DouTabPanel value="statusBar" :label="t('settings.tab.statusBar')" :icon="PanelBottomIcon">
+        <StatusBarSettings v-if="mounted" ref="statusBarTab" @open-plugins="tab = 'plugins'" />
       </DouTabPanel>
       <DouTabPanel value="mcp" :label="t('settings.tab.mcp')" :icon="McpServerIcon">
         <McpSettings v-if="mounted" ref="mcp" />

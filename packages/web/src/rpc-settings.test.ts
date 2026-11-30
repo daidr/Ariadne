@@ -448,6 +448,7 @@ describe('Domain 1 ConnectRPC mappers', () => {
         searches: [],
         links: ['github'],
         notifiers: [],
+        statusBars: [],
       },
     })
 
@@ -464,6 +465,7 @@ describe('Domain 1 ConnectRPC mappers', () => {
           searches: [],
           projects: [],
           notifiers: ['lark-bot'],
+          statusBars: ['quota-bar'],
         },
       }),
     )
@@ -475,6 +477,7 @@ describe('Domain 1 ConnectRPC mappers', () => {
       searches: [],
       projects: [],
       notifiers: ['lark-bot'],
+      statusBars: ['quota-bar'],
     })
 
     const cfg = fromProtoPluginConfig(

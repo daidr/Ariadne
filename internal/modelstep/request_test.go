@@ -149,3 +149,72 @@ func TestUsageAndCostPreserveReportedCostAndCountCachedTokens(t *testing.T) {
 		t.Fatal("reported or missing price changed")
 	}
 }
+
+func TestProgressAbortedOnSilenceAndCancellation(t *testing.T) {
+	// 1. Silence watchdog timeout mid-stream must emit Aborted=true and never Done=true.
+	silentProvider := sdk.ModelProvider{Stream: func(ctx context.Context, _ map[string]any, _ sdk.Request) iter.Seq[sdk.Part] {
+		return func(yield func(sdk.Part) bool) {
+			if !yield(sdk.Part{Type: "text", Text: "partial output before hang"}) {
+				return
+			}
+			<-ctx.Done()
+		}
+	}}
+	var silentEvents []Progress
+	_, err := Request(t.Context(), silentProvider, nil, sdk.Request{}, Options{
+		Retries: new(0),
+		Timeout: 25 * time.Millisecond,
+		OnProgress: func(p Progress) {
+			silentEvents = append(silentEvents, p)
+		},
+	})
+	if err == nil {
+		t.Fatal("expected silence timeout error")
+	}
+	var sawDone, sawAborted bool
+	for _, ev := range silentEvents {
+		if ev.Done {
+			sawDone = true
+		}
+		if ev.Aborted {
+			sawAborted = true
+		}
+	}
+	if sawDone || !sawAborted {
+		t.Fatalf("expected Aborted=true and Done=false on silence timeout, got done=%v aborted=%v events=%+v", sawDone, sawAborted, silentEvents)
+	}
+
+	// 2. External context cancellation mid-stream must emit Aborted=true and never Done=true.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancelProvider := sdk.ModelProvider{Stream: func(streamCtx context.Context, _ map[string]any, _ sdk.Request) iter.Seq[sdk.Part] {
+		return func(yield func(sdk.Part) bool) {
+			if !yield(sdk.Part{Type: "text", Text: "partial before cancel"}) {
+				return
+			}
+			cancel()
+			<-streamCtx.Done()
+		}
+	}}
+	var cancelEvents []Progress
+	_, err = Request(ctx, cancelProvider, nil, sdk.Request{}, Options{
+		Retries: new(0),
+		OnProgress: func(p Progress) {
+			cancelEvents = append(cancelEvents, p)
+		},
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	sawDone, sawAborted = false, false
+	for _, ev := range cancelEvents {
+		if ev.Done {
+			sawDone = true
+		}
+		if ev.Aborted {
+			sawAborted = true
+		}
+	}
+	if sawDone || !sawAborted {
+		t.Fatalf("expected Aborted=true and Done=false on cancellation, got done=%v aborted=%v events=%+v", sawDone, sawAborted, cancelEvents)
+	}
+}

@@ -58,6 +58,7 @@ type Runner struct {
 	Home            string
 	ShouldSuspend   func() bool
 	OnModelResolved func(conversationID, modelLabel string, stateful bool)
+	OnStepProgress  func(projectID, conversationID string, progress modelstep.Progress)
 	files           fileState
 }
 
@@ -542,6 +543,11 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 				turn.preview(call, name, arguments)
 				turn.previewArtifact(ctx, call, name, arguments)
 			},
+			OnProgress: func(progress modelstep.Progress) {
+				if turn.OnStepProgress != nil {
+					turn.OnStepProgress(conversation.ProjectID, conversation.ID, progress)
+				}
+			},
 			Reset: turn.clearPreviews,
 		}
 		threshold := compactThreshold(model, limits)
@@ -710,6 +716,7 @@ func (turn *turn) summariseForCompaction(
 	options modelstep.Options,
 ) (modelstep.Summary, string, *core.StepInput, error) {
 	conversation := turn.conversation
+	options.OnProgress = nil
 	var summary modelstep.Summary
 	if !model.Provider.HasStatefulSessions() {
 		warmAsk := requestFor(model, "", turn.requestVars(conversation.ID, "summary", model.Model))

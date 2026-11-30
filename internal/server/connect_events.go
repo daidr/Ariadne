@@ -15,6 +15,7 @@ import (
 	ariadnev1 "github.com/daidr/Ariadne/internal/gen/proto/ariadne/v1"
 	"github.com/daidr/Ariadne/internal/gen/proto/ariadne/v1/ariadnev1connect"
 	"github.com/daidr/Ariadne/internal/realtime"
+	"github.com/daidr/Ariadne/internal/statusbar"
 	"github.com/daidr/Ariadne/internal/update"
 )
 
@@ -374,6 +375,33 @@ func toProtoRealtimeUpdateWithDrafts(item realtime.Update, drafts *draftStreamTr
 		return &ariadnev1.StreamEventsResponse{
 			Payload: &ariadnev1.StreamEventsResponse_UpdateStatus{
 				UpdateStatus: toProtoUpdateStatus(view),
+			},
+		}, true, nil
+
+	case "statusBar":
+		var payload statusbar.Update
+		switch v := item.Value.(type) {
+		case *statusbar.Update:
+			if v == nil {
+				return nil, false, nil
+			}
+			payload = *v
+		case statusbar.Update:
+			payload = v
+		default:
+			if err := json.Unmarshal(item.Data, &payload); err != nil {
+				return nil, false, nil
+			}
+		}
+		if payload.ProjectID == "" {
+			payload.ProjectID = item.ProjectID
+		}
+		if payload.ConversationID == "" {
+			payload.ConversationID = item.ConversationID
+		}
+		return &ariadnev1.StreamEventsResponse{
+			Payload: &ariadnev1.StreamEventsResponse_StatusBar{
+				StatusBar: toProtoStatusBarUpdate(&payload),
 			},
 		}, true, nil
 	}

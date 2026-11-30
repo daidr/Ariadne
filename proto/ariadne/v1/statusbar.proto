@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package ariadne.v1;
+
+// StatusBarDetailRow is one key-value line shown in a status bar item popover.
+message StatusBarDetailRow {
+  string label = 1;
+  string value = 2;
+  optional string tone = 3;
+}
+
+// StatusBarDetail describes the structured detail popover of a status bar item.
+message StatusBarDetail {
+  string title = 1;
+  repeated StatusBarDetailRow rows = 2;
+}
+
+// StatusBarAction describes a whitelisted click action for a status bar item.
+message StatusBarAction {
+  string kind = 1;
+  optional string value = 2;
+  optional string label = 3;
+}
+
+// StatusBarItemView is one sanitized, rendered item in a conversation status bar.
+message StatusBarItemView {
+  string id = 1;
+  string provider_id = 2;
+  string text = 3;
+  string tone = 4;
+  bool dot = 5;
+  optional string icon = 6;
+  string align = 7;
+  optional string tooltip = 8;
+  optional StatusBarDetail detail = 9;
+  optional StatusBarAction action = 10;
+  bool streaming = 11;
+}
+
+// StatusBarUpdate is a transient snapshot of all rendered items for one conversation.
+message StatusBarUpdate {
+  string project_id = 1;
+  string conversation_id = 2;
+  repeated StatusBarItemView items = 3;
+  int64 updated_at = 4 [jstype = JS_NUMBER];
+}

@@ -169,6 +169,9 @@ func (h *settingsServiceHandler) SaveWorkSettings(
 	if err != nil {
 		return nil, err
 	}
+	if h.api.options.StatusBar != nil {
+		h.api.options.StatusBar.InvalidateAll()
+	}
 	return connect.NewResponse(&ariadnev1.SaveWorkSettingsResponse{
 		Work: toProtoWorkSettings(value),
 	}), nil
@@ -354,6 +357,9 @@ func (h *settingsServiceHandler) SaveModelSettings(
 	view, problems, err := h.api.saveModelSettings(ctx, body)
 	if err != nil {
 		return nil, err
+	}
+	if h.api.options.StatusBar != nil {
+		h.api.options.StatusBar.InvalidateAll()
 	}
 	return connect.NewResponse(&ariadnev1.SaveModelSettingsResponse{
 		Settings: toProtoModelSettings(view),

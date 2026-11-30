@@ -1,0 +1,403 @@
+// @vitest-environment happy-dom
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { DouForm } from 'dou-ui'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { api, type StatusBarItemView, type StatusBarSettings } from '../api'
+import { locale } from '../i18n'
+import { openSettingsKey } from '../open-settings'
+import { pluginsChanged } from '../plugin-config'
+import { state } from '../store'
+import ConversationStatusBar from './ConversationStatusBar.vue'
+import StatusBarSettingsView from './StatusBarSettings.vue'
+import { computeVisibleStatusBarItems, defaultBuiltinEntries } from './status-bar-meta'
+
+const wrappers: VueWrapper[] = []
+
+function makeSettings(overrides?: Partial<StatusBarSettings>): StatusBarSettings {
+  return {
+    enabled: true,
+    entries: [
+      ...defaultBuiltinEntries(),
+      { id: 'plugin:quota', enabled: true, scope: 'all', align: 'right' },
+    ],
+    providers: [
+      {
+        kind: 'quota',
+        title: { 'zh-CN': 'API 配额', en: 'API Quota' },
+        settings: {
+          type: 'object',
+          properties: {
+            token: { type: 'string', secret: true, title: { 'zh-CN': '令牌', en: 'Token' } },
+          },
+          required: ['token'],
+        },
+        scope: 'all',
+        cacheScope: 'global',
+        minIntervalSec: 30,
+        usesNetwork: true,
+        supportsCheck: true,
+        values: {},
+        secretsSet: ['token'],
+        ready: true,
+      },
+    ],
+    ...overrides,
+  }
+}
+
+function makeItem(
+  overrides: Partial<StatusBarItemView> & { id: string; text: string },
+): StatusBarItemView {
+  return {
+    providerId: overrides.id,
+    tone: 'neutral',
+    dot: false,
+    align: 'left',
+    streaming: false,
+    ...overrides,
+  }
+}
+
+beforeEach(() => {
+  locale.value = 'zh-CN'
+  state.statusBar = {}
+  state.statusBarSettings = makeSettings()
+})
+
+afterEach(() => {
+  wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  state.statusBar = {}
+  state.statusBarSettings = null
+  vi.restoreAllMocks()
+})
+
+describe('computeVisibleStatusBarItems', () => {
+  const items: StatusBarItemView[] = [
+    makeItem({ id: 'a', text: 'TTFT 0.6s', align: 'left' }),
+    makeItem({ id: 'b', text: '64.0 tok/s', align: 'left' }),
+    makeItem({ id: 'c', text: '42% (84k/200k)', align: 'left' }),
+    makeItem({ id: 'd', text: 'Pro 82%', align: 'right' }),
+  ]
+  const widths = new Map<string, number>([
+    ['a', 70],
+    ['b', 80],
+    ['c', 100],
+    ['d', 70],
+  ])
+
+  test('shows every item when container width fits all groups', () => {
+    const res = computeVisibleStatusBarItems(items, widths, 480)
+    expect(res.left.map((item) => item.id)).toEqual(['a', 'b', 'c'])
+    expect(res.right.map((item) => item.id)).toEqual(['d'])
+    expect(res.overflow).toEqual([])
+  })
+
+  test('overflows lower-priority items in order when narrow', () => {
+    // Budget = 240 - 22 = 218; effectiveBudget = 218 - 34 - 10 = 174
+    // a (70) + gap (10) + b (80) = 160 <= 174; adding c (100) => 270 > 174
+    const res = computeVisibleStatusBarItems(items, widths, 240)
+    expect(res.left.map((item) => item.id)).toEqual(['a', 'b'])
+    expect(res.right).toEqual([])
+    expect(res.overflow.map((item) => item.id)).toEqual(['c', 'd'])
+  })
+
+  test('keeps the highest-priority item on very narrow viewports', () => {
+    const res = computeVisibleStatusBarItems(items, widths, 120)
+    expect(res.left.map((item) => item.id)).toEqual(['a'])
+    expect(res.overflow.map((item) => item.id)).toEqual(['b', 'c', 'd'])
+  })
+
+  test('falls back to showing all items before measurements exist', () => {
+    const res = computeVisibleStatusBarItems(items, new Map(), 0)
+    expect(res.left.length + res.right.length).toBe(4)
+    expect(res.overflow).toEqual([])
+  })
+})
+
+describe('ConversationStatusBar component', () => {
+  test('renders items, hides when globally disabled, and handles quick config & actions', async () => {
+    const openSettingsSpy = vi.fn()
+    const refreshSpy = vi.spyOn(api, 'refreshStatusBar').mockResolvedValue({ ok: true })
+    const saveSpy = vi.spyOn(api, 'saveStatusBarSettings').mockImplementation(async (input) => ({
+      enabled: input.enabled,
+      entries: input.entries,
+      providers: makeSettings().providers,
+    }))
+
+    state.statusBar['thr_1'] = {
+      projectId: 'prj_1',
+      conversationId: 'thr_1',
+      updatedAt: Date.now(),
+      items: [
+        makeItem({
+          id: 'builtin.tps',
+          text: '58.4 tok/s',
+          tone: 'primary',
+          dot: true,
+          streaming: true,
+          icon: 'gauge',
+          detail: {
+            title: '输出速率',
+            rows: [{ label: '当前', value: '58.4 tok/s', tone: 'primary' }],
+          },
+          action: { kind: 'refresh' },
+        }),
+        makeItem({
+          id: 'plugin:quota:rem',
+          providerId: 'plugin:quota',
+          text: 'Pro 82%',
+          tone: 'success',
+          icon: 'sparkles',
+          align: 'right',
+          action: { kind: 'open_settings' },
+        }),
+      ],
+    }
+
+    const wrapper = mount(ConversationStatusBar, {
+      props: { conversationId: 'thr_1', threadId: 'thr_1' },
+      global: {
+        provide: { [openSettingsKey as symbol]: openSettingsSpy },
+      },
+      attachTo: document.body,
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    expect(wrapper.find('[data-conversation-status-bar]').exists()).toBe(true)
+    const tpsEl = wrapper.find('[data-status-bar-item="builtin.tps"]')
+    expect(tpsEl.text()).toContain('58.4 tok/s')
+    expect(tpsEl.classes()).toContain('is-primary')
+    expect(tpsEl.classes()).toContain('is-streaming')
+
+    // Click direct-action item without detail => opens statusBar settings tab.
+    await wrapper.find('[data-status-bar-item="plugin:quota:rem"]').trigger('click')
+    expect(openSettingsSpy).toHaveBeenCalledWith('statusBar')
+
+    // Open detail popover and click its refresh action.
+    await tpsEl.trigger('click')
+    await flushPromises()
+    const detailRefresh = [...document.body.querySelectorAll('button')].find((btn) =>
+      btn.textContent?.includes('刷新'),
+    )
+    expect(detailRefresh).toBeTruthy()
+    detailRefresh!.click()
+    await flushPromises()
+    expect(refreshSpy).toHaveBeenCalledWith('thr_1', { providerKind: undefined, force: true })
+
+    // Open quick config menu, toggle TTFT off, verify immediate save preserves unloaded plugins too.
+    state.statusBarSettings = makeSettings({
+      entries: [
+        ...defaultBuiltinEntries(),
+        { id: 'plugin:quota', enabled: true, scope: 'all', align: 'right' },
+        { id: 'plugin:unloaded', enabled: true, scope: 'all', align: 'right' },
+      ],
+    })
+    await flushPromises()
+    await wrapper.find('[data-status-bar-config]').trigger('click')
+    await flushPromises()
+    const ttftItem = document.body.querySelector<HTMLElement>(
+      '[data-status-bar-quick-entry="builtin.ttft"]',
+    )
+    expect(ttftItem).toBeTruthy()
+    expect(ttftItem!.getAttribute('aria-checked')).toBe('true')
+    ttftItem!.click()
+    await flushPromises()
+    expect(saveSpy).toHaveBeenCalledTimes(1)
+    const savedTTFT = saveSpy.mock.calls[0]![0].entries.find((e) => e.id === 'builtin.ttft')
+    expect(savedTTFT?.enabled).toBe(false)
+    expect(saveSpy.mock.calls[0]![0].entries.some((e) => e.id === 'plugin:unloaded')).toBe(true)
+
+    // Global disable hides the bar completely.
+    state.statusBarSettings = makeSettings({ enabled: false })
+    await flushPromises()
+    expect(wrapper.find('[data-conversation-status-bar]').exists()).toBe(false)
+  })
+})
+
+describe('StatusBarSettings component', () => {
+  test('loads settings, tracks dirty changes, tests plugin provider, and saves', async () => {
+    const initial = makeSettings()
+    vi.spyOn(api, 'getStatusBarSettings').mockResolvedValue(initial)
+    const checkSpy = vi.spyOn(api, 'checkStatusBarProvider').mockResolvedValue({
+      ok: true,
+      status: 200,
+      message: { 'zh-CN': '配额接口正常', en: 'Quota OK' },
+    })
+    const saveSpy = vi.spyOn(api, 'saveStatusBarSettings').mockImplementation(async (input) => ({
+      enabled: input.enabled,
+      entries: input.entries,
+      providers: initial.providers,
+    }))
+
+    const wrapper = mount(StatusBarSettingsView, { attachTo: document.body })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    const vm = wrapper.vm as unknown as { dirty: boolean; save: () => Promise<boolean> }
+    expect(vm.dirty).toBe(false)
+    expect(wrapper.find('[data-status-bar-entry="builtin.ttft"]').exists()).toBe(true)
+    expect(wrapper.find('[data-status-bar-entry="plugin:quota"]').exists()).toBe(true)
+    // Provider settings fields must be wrapped inside DouForm so DouFormItem spacing applies.
+    expect(wrapper.findComponent(DouForm).exists()).toBe(true)
+
+    // Reorder entries via DouSortable so builtin.tps becomes first.
+    const sortable = wrapper.findComponent({ name: 'DouSortable' })
+    expect(sortable.exists()).toBe(true)
+    const reordered = [initial.entries[1]!, initial.entries[0]!, ...initial.entries.slice(2)]
+    sortable.vm.$emit('update:modelValue', reordered)
+    await flushPromises()
+    expect(vm.dirty).toBe(true)
+
+    // Click provider check button.
+    const checkBtn = wrapper.findAll('button').find((btn) => btn.text().includes('测试连接'))
+    expect(checkBtn).toBeTruthy()
+    await checkBtn!.trigger('click')
+    await flushPromises()
+    expect(checkSpy).toHaveBeenCalledWith('quota', { values: {} })
+
+    // Save persists reordered entries and clears dirty flag.
+    const ok = await vm.save()
+    expect(ok).toBe(true)
+    expect(saveSpy).toHaveBeenCalledTimes(1)
+    expect(saveSpy.mock.calls[0]![0].entries[0]!.id).toBe('builtin.tps')
+    expect(vm.dirty).toBe(false)
+    expect(state.statusBarSettings?.entries[0]!.id).toBe('builtin.tps')
+  })
+
+  test('removing an unloaded plugin entry marks dirty and persists removal on save', async () => {
+    const initial = makeSettings({
+      entries: [
+        ...defaultBuiltinEntries(),
+        { id: 'plugin:quota', enabled: true, scope: 'all', align: 'right' },
+        { id: 'plugin:gone', enabled: true, scope: 'thread', align: 'right' },
+      ],
+    })
+    vi.spyOn(api, 'getStatusBarSettings').mockResolvedValue(initial)
+    const saveSpy = vi.spyOn(api, 'saveStatusBarSettings').mockImplementation(async (input) => ({
+      enabled: input.enabled,
+      entries: input.entries,
+      providers: initial.providers,
+    }))
+
+    const wrapper = mount(StatusBarSettingsView, { attachTo: document.body })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    const vm = wrapper.vm as unknown as { dirty: boolean; save: () => Promise<boolean> }
+    expect(vm.dirty).toBe(false)
+    const goneRow = wrapper.find('[data-status-bar-entry="plugin:gone"]')
+    expect(goneRow.exists()).toBe(true)
+
+    await goneRow.find('button[aria-label="移除"]').trigger('click')
+    await flushPromises()
+    expect(vm.dirty).toBe(true)
+    expect(wrapper.find('[data-status-bar-entry="plugin:gone"]').exists()).toBe(false)
+
+    const ok = await vm.save()
+    expect(ok).toBe(true)
+    expect(saveSpy).toHaveBeenCalledTimes(1)
+    expect(saveSpy.mock.calls[0]![0].entries.some((e) => e.id === 'plugin:gone')).toBe(false)
+    expect(vm.dirty).toBe(false)
+  })
+
+  test('disabling an unsaved plugin clears its entry without marking clean settings dirty', async () => {
+    const initial = makeSettings()
+    const afterDisable = makeSettings({
+      entries: defaultBuiltinEntries(),
+      providers: [],
+    })
+    const getSpy = vi
+      .spyOn(api, 'getStatusBarSettings')
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce(afterDisable)
+
+    const wrapper = mount(StatusBarSettingsView, { attachTo: document.body })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    const vm = wrapper.vm as unknown as { dirty: boolean }
+    expect(vm.dirty).toBe(false)
+    expect(wrapper.find('[data-status-bar-entry="plugin:quota"]').exists()).toBe(true)
+
+    pluginsChanged()
+    await flushPromises()
+
+    expect(getSpy).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-status-bar-entry="plugin:quota"]').exists()).toBe(false)
+    expect(vm.dirty).toBe(false)
+  })
+
+  test('plugin reload while dirty drops invalidated unsaved entries, preserves draft removals, and appends new plugins', async () => {
+    const initial = makeSettings({
+      entries: [
+        ...defaultBuiltinEntries(),
+        { id: 'plugin:quota', enabled: true, scope: 'all', align: 'right' },
+        { id: 'plugin:gone', enabled: true, scope: 'thread', align: 'right' },
+      ],
+    })
+    const afterPluginChange = makeSettings({
+      entries: [
+        ...defaultBuiltinEntries(),
+        { id: 'plugin:gone', enabled: true, scope: 'thread', align: 'right' },
+        { id: 'plugin:fresh', enabled: true, scope: 'all', align: 'right' },
+      ],
+      providers: [
+        {
+          kind: 'fresh',
+          title: { 'zh-CN': '新插件', en: 'Fresh Plugin' },
+          settings: { type: 'object', properties: {} },
+          scope: 'all',
+          cacheScope: 'global',
+          minIntervalSec: 30,
+          usesNetwork: false,
+          supportsCheck: false,
+          values: {},
+          secretsSet: [],
+          ready: true,
+        },
+      ],
+    })
+    vi.spyOn(api, 'getStatusBarSettings')
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce(afterPluginChange)
+    const saveSpy = vi.spyOn(api, 'saveStatusBarSettings').mockImplementation(async (input) => ({
+      enabled: input.enabled,
+      entries: input.entries,
+      providers: afterPluginChange.providers,
+    }))
+
+    const wrapper = mount(StatusBarSettingsView, { attachTo: document.body })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    const vm = wrapper.vm as unknown as { dirty: boolean; save: () => Promise<boolean> }
+    expect(vm.dirty).toBe(false)
+
+    // Remove the saved-but-unloaded entry in draft.
+    await wrapper
+      .find('[data-status-bar-entry="plugin:gone"] button[aria-label="移除"]')
+      .trigger('click')
+    await flushPromises()
+    expect(vm.dirty).toBe(true)
+
+    // Simulate disabling unsaved plugin:quota and enabling plugin:fresh on the Plugins tab.
+    pluginsChanged()
+    await flushPromises()
+
+    // Invalidated unsaved plugin:quota must be removed; draft removal of plugin:gone must not be undone; plugin:fresh must be appended.
+    expect(wrapper.find('[data-status-bar-entry="plugin:quota"]').exists()).toBe(false)
+    expect(wrapper.find('[data-status-bar-entry="plugin:gone"]').exists()).toBe(false)
+    expect(wrapper.find('[data-status-bar-entry="plugin:fresh"]').exists()).toBe(true)
+    expect(vm.dirty).toBe(true)
+
+    const ok = await vm.save()
+    expect(ok).toBe(true)
+    expect(saveSpy).toHaveBeenCalledTimes(1)
+    const savedIds = saveSpy.mock.calls[0]![0].entries.map((entry) => entry.id)
+    expect(savedIds).not.toContain('plugin:quota')
+    expect(savedIds).not.toContain('plugin:gone')
+    expect(savedIds).toContain('plugin:fresh')
+    expect(vm.dirty).toBe(false)
+  })
+})

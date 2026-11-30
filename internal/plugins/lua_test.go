@@ -115,7 +115,7 @@ func TestLuaProviderHTTPStreamAndLifecycle(t *testing.T) {
 		t.Fatal("same script loaded via a different path")
 	}
 	record := host.Records()
-	if len(record) != 1 || !reflect.DeepEqual(record[0].Provides, Provides{[]string{"lua-chat"}, []string{"lua-source"}, []string{"lua-data"}, []string{"lua-search"}, []string{"lua-link"}, []string{}}) {
+	if len(record) != 1 || !reflect.DeepEqual(record[0].Provides, Provides{[]string{"lua-chat"}, []string{"lua-source"}, []string{"lua-data"}, []string{"lua-search"}, []string{"lua-link"}, []string{}, []string{}}) {
 		t.Fatal(record)
 	}
 	model, ok := registries.Models.Get("lua-chat")
