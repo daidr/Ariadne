@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/daidr/Ariadne/internal/core"
 	"github.com/daidr/Ariadne/internal/domainerr"
@@ -58,15 +59,26 @@ type Result struct {
 	Timing    core.CallTiming  `json:"timing"`
 	Cut       bool             `json:"cut"`
 }
+type Progress struct {
+	StartedAt      int64
+	FirstOutputAt  *int64
+	Now            int64
+	DeltaTokens    float64
+	TotalEstTokens float64
+	Done           bool
+	Aborted        bool
+	Usage          *core.TokenUsage
+}
 type Options struct {
-	Retries   *int
-	BaseDelay *time.Duration
-	Timeout   time.Duration
-	OnRetry   func(Retry) error
-	OnFailure func(AttemptFailure) error
-	OnInput   func(call *int, name, arguments string)
-	Reset     func()
-	Now       func() time.Time
+	Retries    *int
+	BaseDelay  *time.Duration
+	Timeout    time.Duration
+	OnRetry    func(Retry) error
+	OnFailure  func(AttemptFailure) error
+	OnInput    func(call *int, name, arguments string)
+	OnProgress func(Progress)
+	Reset      func()
+	Now        func() time.Time
 	// Lower limits are useful for embedding and tests; zero uses the hard cap.
 	MaxOutputBytes int
 	// PreservePrefix keeps the caller's tool definitions and cache preference on
@@ -143,6 +155,23 @@ func fail(detail string, busy bool, request sdk.Request) *Failure {
 	}
 	return failure
 }
+func estimateTextTokens(text string) float64 {
+	if text == "" {
+		return 0
+	}
+	dense, length := 0, 0
+	for _, r := range text {
+		length++
+		if r > 0xffff {
+			length++
+		}
+		if unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) || unicode.Is(unicode.Katakana, r) || unicode.Is(unicode.Hangul, r) {
+			dense++
+		}
+	}
+	return float64(dense) + float64(length-dense)/3.5
+}
+
 func reset(options Options) {
 	if options.Reset != nil {
 		options.Reset()
@@ -226,6 +255,37 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 	watch := newWatchdog(options.Timeout, cancel)
 	defer watch.close()
 	result = &Result{Reasoning: []sdk.Reasoning{}, ToolCalls: []sdk.ToolCall{}, Timing: core.CallTiming{StartedAt: options.Now().UnixMilli()}}
+	completed := false
+	var streamFirstAt *int64
+	var totalEstTokens float64
+	emitProgress := func(delta float64, done, aborted bool, usage *core.TokenUsage) {
+		if options.OnProgress == nil {
+			return
+		}
+		var first *int64
+		if result != nil && result.Timing.FirstOutputAt != nil {
+			v := *result.Timing.FirstOutputAt
+			first = &v
+		} else if streamFirstAt != nil {
+			v := *streamFirstAt
+			first = &v
+		}
+		started := int64(0)
+		if result != nil {
+			started = result.Timing.StartedAt
+		}
+		options.OnProgress(Progress{
+			StartedAt:      started,
+			FirstOutputAt:  first,
+			Now:            options.Now().UnixMilli(),
+			DeltaTokens:    delta,
+			TotalEstTokens: totalEstTokens,
+			Done:           done,
+			Aborted:        aborted,
+			Usage:          usage,
+		})
+	}
+	emitProgress(0, false, false, nil)
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			result = nil
@@ -237,6 +297,9 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 			failure = &sdk.Part{Type: "finish", Reason: "error", Error: fmt.Sprintf("no response for %g seconds", options.Timeout.Seconds()), Retryable: true}
 			err = nil
 		}
+		if !completed {
+			emitProgress(0, false, true, nil)
+		}
 	}()
 	if provider.Stream == nil {
 		return nil, nil, fail("model provider has no stream", false, request)
@@ -244,6 +307,7 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 	var text strings.Builder
 	last := ""
 	size := 0
+	toolInputEst := map[int]float64{}
 	for part := range provider.Stream(attempt, settings, request) {
 		if attempt.Err() != nil {
 			break
@@ -266,6 +330,7 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 		if options.summary {
 			output = part.Type == "reasoning" || part.Type == "text" && part.Text != ""
 		}
+		firstReached := false
 		if output {
 			last = part.Type
 			if result.Timing.FirstOutputAt == nil {
@@ -274,24 +339,53 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 					at = part.StartedAt
 				}
 				result.Timing.FirstOutputAt = &at
+				firstReached = true
 			}
 		}
+		deltaTokens := 0.0
 		switch part.Type {
 		case "text":
 			text.WriteString(part.Text)
+			deltaTokens = estimateTextTokens(part.Text)
 		case "reasoning":
 			if len(result.Reasoning) >= maxBlocks {
 				return nil, nil, fail("too many reasoning blocks", false, request)
 			}
 			result.Reasoning = append(result.Reasoning, sdk.Reasoning{Text: part.Text, Signature: part.Signature, Redacted: part.Redacted})
+			if !part.Redacted {
+				deltaTokens = estimateTextTokens(part.Text)
+			}
 		case "tool-call":
 			if len(result.ToolCalls) >= maxCalls {
 				return nil, nil, fail("too many tool calls", false, request)
 			}
+			callIndex := len(result.ToolCalls)
 			result.ToolCalls = append(result.ToolCalls, sdk.ToolCall{ID: part.ID, Name: part.Name, Arguments: part.Arguments})
+			est := estimateTextTokens(part.Name) + estimateTextTokens(part.Arguments)
+			if prev, ok := toolInputEst[callIndex]; ok {
+				if est > prev {
+					deltaTokens = est - prev
+				}
+			} else {
+				deltaTokens = est
+			}
 		case "tool-input":
 			if options.OnInput != nil {
 				options.OnInput(part.Call, part.Name, part.Arguments)
+			}
+			if streamFirstAt == nil && result.Timing.FirstOutputAt == nil && (part.Name != "" || part.Arguments != "") {
+				at := options.Now().UnixMilli()
+				streamFirstAt = &at
+				firstReached = true
+			}
+			callKey := -1
+			if part.Call != nil {
+				callKey = *part.Call
+			}
+			est := estimateTextTokens(part.Name) + estimateTextTokens(part.Arguments)
+			if prev := toolInputEst[callKey]; est > prev {
+				deltaTokens = est - prev
+				toolInputEst[callKey] = est
 			}
 		case "usage":
 			result.Usage = UsageOf(part)
@@ -307,7 +401,15 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 				}
 			}
 		}
+		if deltaTokens > 0 {
+			totalEstTokens += deltaTokens
+		}
+		if firstReached || deltaTokens > 0 {
+			emitProgress(deltaTokens, false, false, nil)
+		}
 	}
 	result.Text = text.String()
+	completed = true
+	emitProgress(0, true, false, result.Usage)
 	return result, nil, nil
 }

@@ -60,6 +60,9 @@ func (program *luaProgram) install(pc sdk.PluginContext, provider luaProvider) e
 	case "notifiers":
 		_, err := pc.RegisterNotifier(program.notifier(provider))
 		return err
+	case "status_bars":
+		_, err := pc.RegisterStatusBar(program.statusBar(provider))
+		return err
 	}
 	return errors.New("unknown Lua plugin provider type")
 }
@@ -262,6 +265,165 @@ func decodeLuaNotifierCheck(raw json.RawMessage) sdk.NotifierCheckResult {
 		Status:  res.Status,
 		Message: res.Message,
 	}
+}
+
+func schemaHasNetworkOrigin(schema *sdk.SettingsSchema) bool {
+	if schema == nil {
+		return false
+	}
+	for _, field := range schema.Properties {
+		if field.NetworkOrigin {
+			return true
+		}
+	}
+	return false
+}
+
+func mergeStatusBarSettings(pluginSettings, providerSettings map[string]any) map[string]any {
+	out := make(map[string]any, len(pluginSettings)+len(providerSettings))
+	for k, v := range pluginSettings {
+		out[k] = v
+	}
+	for k, v := range providerSettings {
+		out[k] = v
+	}
+	return out
+}
+
+func decodeLuaStatusBarItems(raw json.RawMessage) ([]sdk.StatusBarItem, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return []sdk.StatusBarItem{}, nil
+	}
+	if trimmed[0] == '[' {
+		var items []sdk.StatusBarItem
+		if err := json.Unmarshal(trimmed, &items); err != nil {
+			return nil, err
+		}
+		if len(items) > 4 {
+			items = slices.Clone(items[:4])
+		}
+		if items == nil {
+			items = []sdk.StatusBarItem{}
+		}
+		return items, nil
+	}
+	if trimmed[0] == '{' {
+		// Empty Lua table {} encodes as JSON object {}.
+		if bytes.Equal(trimmed, []byte("{}")) {
+			return []sdk.StatusBarItem{}, nil
+		}
+		var single sdk.StatusBarItem
+		if err := json.Unmarshal(trimmed, &single); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(single.Text) == "" {
+			return []sdk.StatusBarItem{}, nil
+		}
+		return []sdk.StatusBarItem{single}, nil
+	}
+	return nil, errors.New("invalid Lua status bar render result")
+}
+
+func decodeLuaStatusBarCheck(raw json.RawMessage) sdk.StatusBarCheckResult {
+	res := decodeLuaSearchCheck(raw)
+	return sdk.StatusBarCheckResult{
+		OK:      res.OK,
+		Status:  res.Status,
+		Message: res.Message,
+	}
+}
+
+func statusBarSettingPresent(value any) bool {
+	switch typed := value.(type) {
+	case nil:
+		return false
+	case string:
+		return strings.TrimSpace(typed) != ""
+	default:
+		return true
+	}
+}
+
+func (program *luaProgram) statusBar(provider luaProvider) sdk.StatusBarProvider {
+	usesNetwork := len(program.origins) > 0 || provider.hasNetworkOrigin || schemaHasNetworkOrigin(program.settingsSchema)
+	renderBudget := 500 * time.Millisecond
+	if usesNetwork {
+		renderBudget = 3 * time.Second
+	}
+	effectiveSettings := func(callSettings map[string]any) map[string]any {
+		var pluginValues map[string]any
+		if program.settings != nil {
+			pluginValues = program.settings()
+		}
+		return mergeStatusBarSettings(pluginValues, callSettings)
+	}
+	statusBarProvider := sdk.StatusBarProvider{
+		Kind:           provider.kind,
+		Title:          provider.title,
+		Description:    provider.localizedDesc,
+		Settings:       provider.settings,
+		Scope:          provider.scope,
+		CacheScope:     provider.cacheScope,
+		MinIntervalSec: provider.minIntervalSec,
+		Events:         slices.Clone(provider.events),
+		UsesNetwork:    usesNetwork,
+		PluginID:       program.pluginID,
+		Ready: func(values map[string]any) bool {
+			for _, required := range provider.settings.Required {
+				if !statusBarSettingPresent(values[required]) {
+					return false
+				}
+			}
+			if program.settingsSchema != nil && len(program.settingsSchema.Required) > 0 &&
+				(provider.needsPluginSettings || len(provider.settings.Properties) == 0) {
+				var pluginValues map[string]any
+				if program.settings != nil {
+					pluginValues = program.settings()
+				}
+				for _, required := range program.settingsSchema.Required {
+					if !statusBarSettingPresent(pluginValues[required]) {
+						return false
+					}
+				}
+			}
+			return true
+		},
+		Render: func(ctx context.Context, input sdk.StatusBarContext, settings map[string]any) ([]sdk.StatusBarItem, error) {
+			merged := effectiveSettings(settings)
+			var raw json.RawMessage
+			if err := program.resultWithBudget(ctx, provider, "render", renderBudget, usesNetwork, settings, &raw, input, merged); err != nil {
+				return nil, err
+			}
+			return decodeLuaStatusBarItems(raw)
+		},
+	}
+	if provider.hasNetworkOrigin {
+		statusBarProvider.ValidateSettings = func(values map[string]any) error {
+			return validateNetworkOriginSettings(provider.settings, values)
+		}
+	}
+	if provider.methods["check"] {
+		statusBarProvider.Capabilities.SupportsCheck = true
+		statusBarProvider.Check = func(ctx context.Context, settings map[string]any) (sdk.StatusBarCheckResult, error) {
+			merged := effectiveSettings(settings)
+			var raw json.RawMessage
+			if err := program.resultWithBudget(ctx, provider, "check", 10*time.Second, true, settings, &raw, merged); err != nil {
+				if errors.Is(ctx.Err(), context.Canceled) {
+					return sdk.StatusBarCheckResult{}, err
+				}
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+					return sdk.StatusBarCheckResult{OK: false}, nil
+				}
+				return sdk.StatusBarCheckResult{
+					OK:      false,
+					Message: sdk.LocalizedText{"zh-CN": err.Error(), "en": err.Error()},
+				}, nil
+			}
+			return decodeLuaStatusBarCheck(raw), nil
+		}
+	}
+	return statusBarProvider
 }
 
 func (program *luaProgram) model(provider luaProvider) sdk.ModelProvider {

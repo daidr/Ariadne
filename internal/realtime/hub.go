@@ -128,7 +128,7 @@ func (hub *Hub) Subscribe(project string) (*Subscription, func()) {
 }
 
 func isValidKind(kind string) bool {
-	return kind == "live" || kind == "background" || kind == "draft" || kind == "update"
+	return kind == "live" || kind == "background" || kind == "draft" || kind == "statusBar" || kind == "update"
 }
 
 func updateKey(update Update) string {

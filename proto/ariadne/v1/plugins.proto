@@ -22,6 +22,7 @@ message PluginProvides {
   repeated string searches = 4;
   repeated string links = 5;
   repeated string notifiers = 6;
+  repeated string status_bars = 7;
 }
 
 message PluginUsage {
@@ -30,6 +31,7 @@ message PluginUsage {
   repeated string searches = 3;
   repeated string projects = 4;
   repeated string notifiers = 5;
+  repeated string status_bars = 6;
 }
 
 message PluginRecord {

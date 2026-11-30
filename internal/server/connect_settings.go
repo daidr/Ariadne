@@ -355,6 +355,9 @@ func (h *settingsServiceHandler) SaveModelSettings(
 	if err != nil {
 		return nil, err
 	}
+	if h.api.options.StatusBar != nil {
+		h.api.options.StatusBar.InvalidateAll()
+	}
 	return connect.NewResponse(&ariadnev1.SaveModelSettingsResponse{
 		Settings: toProtoModelSettings(view),
 		Problems: toProtoModelProblems(problems),

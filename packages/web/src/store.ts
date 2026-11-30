@@ -43,6 +43,8 @@ import {
   type MessageExtras,
   type ModelSettings,
   type ProjectDetail,
+  type StatusBarSettings,
+  type StatusBarUpdate,
   type StreamStatus,
   type UpdateStatus,
 } from './api'
@@ -243,6 +245,10 @@ interface State {
   pendingMessages: Record<string, PendingUserMessage[]>
   /** Threads' background commands by conversation, as the server last told them. */
   background: Record<string, BackgroundView[]>
+  /** Transient status bar items per conversation, pushed over the event stream. */
+  statusBar: Record<string, StatusBarUpdate>
+  /** Global status bar settings for quick-toggle popovers and visibility checks. */
+  statusBarSettings: StatusBarSettings | null
   /**
    * Line comments the user wrote on threads' changes and has not sent yet, by thread;
    * they go to the thread together.
@@ -290,6 +296,8 @@ export const state = reactive<State>({
   writing: {},
   pendingMessages: {},
   background: {},
+  statusBar: {},
+  statusBarSettings: null,
   lineComments: {},
   updateStatus: null,
 })
@@ -1168,6 +1176,9 @@ function forgetProject(id: string) {
   deletedDuringRefresh?.add(id)
   dropProjectComposers(id)
   dropProjectPendingMessages(id)
+  for (const [conversationId, update] of Object.entries(state.statusBar)) {
+    if (update.projectId === id) delete state.statusBar[conversationId]
+  }
   clearBoardThumbnails()
   clearLinkCaches()
   state.projects = state.projects.filter((project) => project.id !== id)
@@ -2125,12 +2136,43 @@ export async function setThreadModel(
   }
 }
 
+/** Apply saved status bar settings to reactive state. */
+export function applyStatusBarSettings(settings: StatusBarSettings) {
+  state.statusBarSettings = settings
+}
+
+/** Re-fetch status bar settings (for example after plugins change). */
+export async function refreshStatusBarSettings(): Promise<StatusBarSettings | null> {
+  try {
+    const settings = await api.getStatusBarSettings()
+    state.statusBarSettings = settings
+    return settings
+  } catch {
+    return null
+  }
+}
+
+/** Manually refresh one conversation's status bar (optionally forcing cache bypass). */
+export async function refreshConversationStatusBar(
+  conversationId: string,
+  options?: { providerKind?: string; force?: boolean },
+): Promise<void> {
+  if (!conversationId) return
+  try {
+    const result = await api.refreshStatusBar(conversationId, options)
+    if (result.update) onStatusBar(result.update)
+  } catch (error) {
+    if (options?.force) report(error)
+  }
+}
+
 async function load(restore: () => Promise<void>): Promise<number | null> {
   api.getModelSettings().then(applyModelSettings, () => {})
   api.getInputSettings().then(
     (input) => (state.input = input),
     () => {},
   )
+  api.getStatusBarSettings().then(applyStatusBarSettings, () => {})
   try {
     const lastSeq = await refreshProjects()
     await restore()
@@ -2171,10 +2213,18 @@ export async function start(restore: () => Promise<void>) {
       // The server tells again what is running now.
       state.live = {}
       state.background = {}
+      state.statusBar = {}
       for (const [id, draft] of Object.entries(state.writing)) {
         if (!draft.posted) delete state.writing[id]
       }
-      if (loaded) return
+      if (loaded) {
+        const coordinatorId = state.detail?.project.coordinatorId
+        if (coordinatorId) void refreshConversationStatusBar(coordinatorId)
+        for (const threadId of Object.keys(state.threads)) {
+          void refreshConversationStatusBar(threadId)
+        }
+        return
+      }
       loaded = true
       void load(restore)
     },
@@ -2185,6 +2235,7 @@ export async function start(restore: () => Promise<void>) {
       if (streamSession !== session || state.stream === 'unauthorized') return
       applyUpdateStatus(status, { trackVersion: true })
     },
+    onStatusBar,
   )
 }
 
@@ -2224,6 +2275,11 @@ export async function stopBackground(threadId: string, commandId: string) {
 function onLive(update: LiveUpdate) {
   if (update.command) state.live[update.conversationId] = update.command
   else delete state.live[update.conversationId]
+}
+
+function onStatusBar(update: StatusBarUpdate) {
+  if (update.items.length > 0) state.statusBar[update.conversationId] = update
+  else delete state.statusBar[update.conversationId]
 }
 
 /**

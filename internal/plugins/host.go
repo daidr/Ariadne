@@ -23,6 +23,7 @@ import (
 	"github.com/daidr/Ariadne/internal/searches"
 	"github.com/daidr/Ariadne/internal/settings"
 	"github.com/daidr/Ariadne/internal/sources"
+	"github.com/daidr/Ariadne/internal/statusbar"
 	"github.com/daidr/Ariadne/internal/textutil"
 	"github.com/daidr/Ariadne/sdk"
 )
@@ -38,10 +39,11 @@ type Provides struct {
 	Searches   []string `json:"searches"`
 	Links      []string `json:"links"`
 	Notifiers  []string `json:"notifiers"`
+	StatusBars []string `json:"statusBars"`
 }
 
 func emptyProvides() Provides {
-	return Provides{[]string{}, []string{}, []string{}, []string{}, []string{}, []string{}}
+	return Provides{[]string{}, []string{}, []string{}, []string{}, []string{}, []string{}, []string{}}
 }
 
 type Record struct {
@@ -63,6 +65,7 @@ type Options struct {
 	Searches    *searches.Registry
 	Links       *links.Resolver
 	Notifiers   *notifications.Registry
+	StatusBars  *statusbar.Registry
 	OnError     func(error)
 	Settings    *settings.Store
 }
@@ -103,6 +106,9 @@ func New(options Options) (*Host, error) {
 	}
 	if options.Notifiers == nil {
 		options.Notifiers = notifications.NewRegistry()
+	}
+	if options.StatusBars == nil {
+		options.StatusBars = statusbar.NewRegistry()
 	}
 	if err := os.MkdirAll(options.DataRoot, 0700); err != nil {
 		return nil, err
@@ -149,6 +155,7 @@ func copyProvides(provides Provides) Provides {
 		Searches:   copyStrings(provides.Searches),
 		Links:      copyStrings(provides.Links),
 		Notifiers:  copyStrings(provides.Notifiers),
+		StatusBars: copyStrings(provides.StatusBars),
 	}
 }
 func providesFromPlugin(provides sdk.PluginProvides) Provides {
@@ -159,6 +166,7 @@ func providesFromPlugin(provides sdk.PluginProvides) Provides {
 		Searches:   copyStrings(provides.Searches),
 		Links:      copyStrings(provides.Links),
 		Notifiers:  copyStrings(provides.Notifiers),
+		StatusBars: copyStrings(provides.StatusBars),
 	}
 }
 func copyRecord(record Record) Record {
@@ -421,6 +429,12 @@ func (host *Host) start(ctx context.Context, plugin sdk.Plugin, schema *sdk.Sett
 	pc.RegisterNotifier = func(provider sdk.NotifierProvider) (func(), error) {
 		return register(state, provider, provider.Kind, &state.provides.Notifiers, host.options.Notifiers.Register)
 	}
+	pc.RegisterStatusBar = func(provider sdk.StatusBarProvider) (func(), error) {
+		if provider.PluginID == "" {
+			provider.PluginID = plugin.ID
+		}
+		return register(state, provider, provider.Kind, &state.provides.StatusBars, host.options.StatusBars.Register)
+	}
 	startup, cancelStartup := context.WithTimeout(ctx, 30*time.Second)
 	stop := context.AfterFunc(life, cancelStartup)
 	defer stop()
@@ -541,6 +555,11 @@ func (host *Host) Notifiers() *notifications.Registry {
 	host.mu.Lock()
 	defer host.mu.Unlock()
 	return host.options.Notifiers
+}
+func (host *Host) StatusBars() *statusbar.Registry {
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	return host.options.StatusBars
 }
 func (host *Host) SearchProviders() []sdk.SearchProvider {
 	registry := host.Searches()

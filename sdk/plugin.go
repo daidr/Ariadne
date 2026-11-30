@@ -16,6 +16,7 @@ type PluginContext struct {
 	RegisterSearch    func(SearchProvider) (func(), error)
 	RegisterLink      func(LinkProvider) (func(), error)
 	RegisterNotifier  func(NotifierProvider) (func(), error)
+	RegisterStatusBar func(StatusBarProvider) (func(), error)
 }
 type PluginProvides struct {
 	Models     []string `json:"models,omitempty"`
@@ -24,6 +25,7 @@ type PluginProvides struct {
 	Searches   []string `json:"searches,omitempty"`
 	Links      []string `json:"links,omitempty"`
 	Notifiers  []string `json:"notifiers,omitempty"`
+	StatusBars []string `json:"statusBars,omitempty"`
 }
 
 type Plugin struct {

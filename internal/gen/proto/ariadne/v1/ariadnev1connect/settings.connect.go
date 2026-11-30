@@ -108,6 +108,18 @@ const (
 	// SettingsServiceReportNotificationPresenceProcedure is the fully-qualified name of the
 	// SettingsService's ReportNotificationPresence RPC.
 	SettingsServiceReportNotificationPresenceProcedure = "/ariadne.v1.SettingsService/ReportNotificationPresence"
+	// SettingsServiceGetStatusBarSettingsProcedure is the fully-qualified name of the SettingsService's
+	// GetStatusBarSettings RPC.
+	SettingsServiceGetStatusBarSettingsProcedure = "/ariadne.v1.SettingsService/GetStatusBarSettings"
+	// SettingsServiceSaveStatusBarSettingsProcedure is the fully-qualified name of the
+	// SettingsService's SaveStatusBarSettings RPC.
+	SettingsServiceSaveStatusBarSettingsProcedure = "/ariadne.v1.SettingsService/SaveStatusBarSettings"
+	// SettingsServiceCheckStatusBarProviderProcedure is the fully-qualified name of the
+	// SettingsService's CheckStatusBarProvider RPC.
+	SettingsServiceCheckStatusBarProviderProcedure = "/ariadne.v1.SettingsService/CheckStatusBarProvider"
+	// SettingsServiceRefreshStatusBarProcedure is the fully-qualified name of the SettingsService's
+	// RefreshStatusBar RPC.
+	SettingsServiceRefreshStatusBarProcedure = "/ariadne.v1.SettingsService/RefreshStatusBar"
 )
 
 // SettingsServiceClient is a client for the ariadne.v1.SettingsService service.
@@ -137,6 +149,10 @@ type SettingsServiceClient interface {
 	DeletePushSubscription(context.Context, *connect.Request[v1.DeletePushSubscriptionRequest]) (*connect.Response[v1.DeletePushSubscriptionResponse], error)
 	TestNotification(context.Context, *connect.Request[v1.TestNotificationRequest]) (*connect.Response[v1.TestNotificationResponse], error)
 	ReportNotificationPresence(context.Context, *connect.Request[v1.ReportNotificationPresenceRequest]) (*connect.Response[v1.ReportNotificationPresenceResponse], error)
+	GetStatusBarSettings(context.Context, *connect.Request[v1.GetStatusBarSettingsRequest]) (*connect.Response[v1.GetStatusBarSettingsResponse], error)
+	SaveStatusBarSettings(context.Context, *connect.Request[v1.SaveStatusBarSettingsRequest]) (*connect.Response[v1.SaveStatusBarSettingsResponse], error)
+	CheckStatusBarProvider(context.Context, *connect.Request[v1.CheckStatusBarProviderRequest]) (*connect.Response[v1.CheckStatusBarProviderResponse], error)
+	RefreshStatusBar(context.Context, *connect.Request[v1.RefreshStatusBarRequest]) (*connect.Response[v1.RefreshStatusBarResponse], error)
 }
 
 // NewSettingsServiceClient constructs a client for the ariadne.v1.SettingsService service. By
@@ -300,6 +316,30 @@ func NewSettingsServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithSchema(settingsServiceMethods.ByName("ReportNotificationPresence")),
 			connect.WithClientOptions(opts...),
 		),
+		getStatusBarSettings: connect.NewClient[v1.GetStatusBarSettingsRequest, v1.GetStatusBarSettingsResponse](
+			httpClient,
+			baseURL+SettingsServiceGetStatusBarSettingsProcedure,
+			connect.WithSchema(settingsServiceMethods.ByName("GetStatusBarSettings")),
+			connect.WithClientOptions(opts...),
+		),
+		saveStatusBarSettings: connect.NewClient[v1.SaveStatusBarSettingsRequest, v1.SaveStatusBarSettingsResponse](
+			httpClient,
+			baseURL+SettingsServiceSaveStatusBarSettingsProcedure,
+			connect.WithSchema(settingsServiceMethods.ByName("SaveStatusBarSettings")),
+			connect.WithClientOptions(opts...),
+		),
+		checkStatusBarProvider: connect.NewClient[v1.CheckStatusBarProviderRequest, v1.CheckStatusBarProviderResponse](
+			httpClient,
+			baseURL+SettingsServiceCheckStatusBarProviderProcedure,
+			connect.WithSchema(settingsServiceMethods.ByName("CheckStatusBarProvider")),
+			connect.WithClientOptions(opts...),
+		),
+		refreshStatusBar: connect.NewClient[v1.RefreshStatusBarRequest, v1.RefreshStatusBarResponse](
+			httpClient,
+			baseURL+SettingsServiceRefreshStatusBarProcedure,
+			connect.WithSchema(settingsServiceMethods.ByName("RefreshStatusBar")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -330,6 +370,10 @@ type settingsServiceClient struct {
 	deletePushSubscription     *connect.Client[v1.DeletePushSubscriptionRequest, v1.DeletePushSubscriptionResponse]
 	testNotification           *connect.Client[v1.TestNotificationRequest, v1.TestNotificationResponse]
 	reportNotificationPresence *connect.Client[v1.ReportNotificationPresenceRequest, v1.ReportNotificationPresenceResponse]
+	getStatusBarSettings       *connect.Client[v1.GetStatusBarSettingsRequest, v1.GetStatusBarSettingsResponse]
+	saveStatusBarSettings      *connect.Client[v1.SaveStatusBarSettingsRequest, v1.SaveStatusBarSettingsResponse]
+	checkStatusBarProvider     *connect.Client[v1.CheckStatusBarProviderRequest, v1.CheckStatusBarProviderResponse]
+	refreshStatusBar           *connect.Client[v1.RefreshStatusBarRequest, v1.RefreshStatusBarResponse]
 }
 
 // GetConcurrency calls ariadne.v1.SettingsService.GetConcurrency.
@@ -457,6 +501,26 @@ func (c *settingsServiceClient) ReportNotificationPresence(ctx context.Context, 
 	return c.reportNotificationPresence.CallUnary(ctx, req)
 }
 
+// GetStatusBarSettings calls ariadne.v1.SettingsService.GetStatusBarSettings.
+func (c *settingsServiceClient) GetStatusBarSettings(ctx context.Context, req *connect.Request[v1.GetStatusBarSettingsRequest]) (*connect.Response[v1.GetStatusBarSettingsResponse], error) {
+	return c.getStatusBarSettings.CallUnary(ctx, req)
+}
+
+// SaveStatusBarSettings calls ariadne.v1.SettingsService.SaveStatusBarSettings.
+func (c *settingsServiceClient) SaveStatusBarSettings(ctx context.Context, req *connect.Request[v1.SaveStatusBarSettingsRequest]) (*connect.Response[v1.SaveStatusBarSettingsResponse], error) {
+	return c.saveStatusBarSettings.CallUnary(ctx, req)
+}
+
+// CheckStatusBarProvider calls ariadne.v1.SettingsService.CheckStatusBarProvider.
+func (c *settingsServiceClient) CheckStatusBarProvider(ctx context.Context, req *connect.Request[v1.CheckStatusBarProviderRequest]) (*connect.Response[v1.CheckStatusBarProviderResponse], error) {
+	return c.checkStatusBarProvider.CallUnary(ctx, req)
+}
+
+// RefreshStatusBar calls ariadne.v1.SettingsService.RefreshStatusBar.
+func (c *settingsServiceClient) RefreshStatusBar(ctx context.Context, req *connect.Request[v1.RefreshStatusBarRequest]) (*connect.Response[v1.RefreshStatusBarResponse], error) {
+	return c.refreshStatusBar.CallUnary(ctx, req)
+}
+
 // SettingsServiceHandler is an implementation of the ariadne.v1.SettingsService service.
 type SettingsServiceHandler interface {
 	GetConcurrency(context.Context, *connect.Request[v1.GetConcurrencyRequest]) (*connect.Response[v1.GetConcurrencyResponse], error)
@@ -484,6 +548,10 @@ type SettingsServiceHandler interface {
 	DeletePushSubscription(context.Context, *connect.Request[v1.DeletePushSubscriptionRequest]) (*connect.Response[v1.DeletePushSubscriptionResponse], error)
 	TestNotification(context.Context, *connect.Request[v1.TestNotificationRequest]) (*connect.Response[v1.TestNotificationResponse], error)
 	ReportNotificationPresence(context.Context, *connect.Request[v1.ReportNotificationPresenceRequest]) (*connect.Response[v1.ReportNotificationPresenceResponse], error)
+	GetStatusBarSettings(context.Context, *connect.Request[v1.GetStatusBarSettingsRequest]) (*connect.Response[v1.GetStatusBarSettingsResponse], error)
+	SaveStatusBarSettings(context.Context, *connect.Request[v1.SaveStatusBarSettingsRequest]) (*connect.Response[v1.SaveStatusBarSettingsResponse], error)
+	CheckStatusBarProvider(context.Context, *connect.Request[v1.CheckStatusBarProviderRequest]) (*connect.Response[v1.CheckStatusBarProviderResponse], error)
+	RefreshStatusBar(context.Context, *connect.Request[v1.RefreshStatusBarRequest]) (*connect.Response[v1.RefreshStatusBarResponse], error)
 }
 
 // NewSettingsServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -643,6 +711,30 @@ func NewSettingsServiceHandler(svc SettingsServiceHandler, opts ...connect.Handl
 		connect.WithSchema(settingsServiceMethods.ByName("ReportNotificationPresence")),
 		connect.WithHandlerOptions(opts...),
 	)
+	settingsServiceGetStatusBarSettingsHandler := connect.NewUnaryHandler(
+		SettingsServiceGetStatusBarSettingsProcedure,
+		svc.GetStatusBarSettings,
+		connect.WithSchema(settingsServiceMethods.ByName("GetStatusBarSettings")),
+		connect.WithHandlerOptions(opts...),
+	)
+	settingsServiceSaveStatusBarSettingsHandler := connect.NewUnaryHandler(
+		SettingsServiceSaveStatusBarSettingsProcedure,
+		svc.SaveStatusBarSettings,
+		connect.WithSchema(settingsServiceMethods.ByName("SaveStatusBarSettings")),
+		connect.WithHandlerOptions(opts...),
+	)
+	settingsServiceCheckStatusBarProviderHandler := connect.NewUnaryHandler(
+		SettingsServiceCheckStatusBarProviderProcedure,
+		svc.CheckStatusBarProvider,
+		connect.WithSchema(settingsServiceMethods.ByName("CheckStatusBarProvider")),
+		connect.WithHandlerOptions(opts...),
+	)
+	settingsServiceRefreshStatusBarHandler := connect.NewUnaryHandler(
+		SettingsServiceRefreshStatusBarProcedure,
+		svc.RefreshStatusBar,
+		connect.WithSchema(settingsServiceMethods.ByName("RefreshStatusBar")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/ariadne.v1.SettingsService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case SettingsServiceGetConcurrencyProcedure:
@@ -695,6 +787,14 @@ func NewSettingsServiceHandler(svc SettingsServiceHandler, opts ...connect.Handl
 			settingsServiceTestNotificationHandler.ServeHTTP(w, r)
 		case SettingsServiceReportNotificationPresenceProcedure:
 			settingsServiceReportNotificationPresenceHandler.ServeHTTP(w, r)
+		case SettingsServiceGetStatusBarSettingsProcedure:
+			settingsServiceGetStatusBarSettingsHandler.ServeHTTP(w, r)
+		case SettingsServiceSaveStatusBarSettingsProcedure:
+			settingsServiceSaveStatusBarSettingsHandler.ServeHTTP(w, r)
+		case SettingsServiceCheckStatusBarProviderProcedure:
+			settingsServiceCheckStatusBarProviderHandler.ServeHTTP(w, r)
+		case SettingsServiceRefreshStatusBarProcedure:
+			settingsServiceRefreshStatusBarHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -802,4 +902,20 @@ func (UnimplementedSettingsServiceHandler) TestNotification(context.Context, *co
 
 func (UnimplementedSettingsServiceHandler) ReportNotificationPresence(context.Context, *connect.Request[v1.ReportNotificationPresenceRequest]) (*connect.Response[v1.ReportNotificationPresenceResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ariadne.v1.SettingsService.ReportNotificationPresence is not implemented"))
+}
+
+func (UnimplementedSettingsServiceHandler) GetStatusBarSettings(context.Context, *connect.Request[v1.GetStatusBarSettingsRequest]) (*connect.Response[v1.GetStatusBarSettingsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ariadne.v1.SettingsService.GetStatusBarSettings is not implemented"))
+}
+
+func (UnimplementedSettingsServiceHandler) SaveStatusBarSettings(context.Context, *connect.Request[v1.SaveStatusBarSettingsRequest]) (*connect.Response[v1.SaveStatusBarSettingsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ariadne.v1.SettingsService.SaveStatusBarSettings is not implemented"))
+}
+
+func (UnimplementedSettingsServiceHandler) CheckStatusBarProvider(context.Context, *connect.Request[v1.CheckStatusBarProviderRequest]) (*connect.Response[v1.CheckStatusBarProviderResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ariadne.v1.SettingsService.CheckStatusBarProvider is not implemented"))
+}
+
+func (UnimplementedSettingsServiceHandler) RefreshStatusBar(context.Context, *connect.Request[v1.RefreshStatusBarRequest]) (*connect.Response[v1.RefreshStatusBarResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ariadne.v1.SettingsService.RefreshStatusBar is not implemented"))
 }

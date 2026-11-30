@@ -33,11 +33,16 @@ type luaProvider struct {
 	hasNetworkOrigin    bool
 	description         string
 	needsPluginSettings bool
+	scope               string
+	cacheScope          string
+	minIntervalSec      int
+	events              []string
 }
 
 type luaProgram struct {
 	mu             sync.Mutex
 	active         sync.WaitGroup
+	pluginID       string
 	proto          *lua.FunctionProto
 	life           context.Context
 	client         *http.Client
@@ -145,6 +150,7 @@ var luaGroups = []struct {
 	{"searches", []string{"search"}, []string{"check"}},
 	{"links", []string{"match", "preview"}, nil},
 	{"notifiers", []string{"send"}, []string{"check"}},
+	{"status_bars", []string{"render"}, []string{"check"}},
 }
 
 func compilePlugin(ctx context.Context, name string, source []byte) (plugin sdk.Plugin, err error) {
@@ -206,7 +212,7 @@ func compilePlugin(ctx context.Context, name string, source []byte) (plugin sdk.
 		}
 	}
 	return sdk.Plugin{ID: string(id), Name: title, Settings: schema, Setup: func(_ context.Context, pc sdk.PluginContext) (func(context.Context) error, error) {
-		program := &luaProgram{proto: proto, life: pc.Context, client: newPluginHTTP(), origins: origins, slots: make(chan struct{}, 8), settingsSchema: schema, settings: pc.Settings}
+		program := &luaProgram{pluginID: string(id), proto: proto, life: pc.Context, client: newPluginHTTP(), origins: origins, slots: make(chan struct{}, 8), settingsSchema: schema, settings: pc.Settings}
 		if err := pc.OnDispose(program.close); err != nil {
 			return nil, err
 		}
@@ -290,6 +296,49 @@ func luaProviders(values luaValues, definition *lua.LTable) ([]luaProvider, erro
 					default:
 						return nil, fmt.Errorf("%s has an unsupported reasoningScope", kind)
 					}
+				}
+			}
+			if group.name == "status_bars" {
+				if raw := entry.RawGetString("scope"); raw != lua.LNil {
+					scope, ok := raw.(lua.LString)
+					if !ok {
+						return nil, fmt.Errorf("%s has an invalid scope", kind)
+					}
+					switch string(scope) {
+					case "all", "thread", "coordinator":
+						provider.scope = string(scope)
+					default:
+						return nil, fmt.Errorf("%s has an unsupported scope", kind)
+					}
+				}
+				if raw := entry.RawGetString("cacheScope"); raw != lua.LNil {
+					cacheScope, ok := raw.(lua.LString)
+					if !ok {
+						return nil, fmt.Errorf("%s has an invalid cacheScope", kind)
+					}
+					switch string(cacheScope) {
+					case "global", "project", "conversation":
+						provider.cacheScope = string(cacheScope)
+					default:
+						return nil, fmt.Errorf("%s has an unsupported cacheScope", kind)
+					}
+				}
+				if raw := entry.RawGetString("minIntervalSec"); raw != lua.LNil {
+					sec, ok := raw.(lua.LNumber)
+					if !ok || sec < 0 || sec > 86400 {
+						return nil, fmt.Errorf("%s has an invalid minIntervalSec", kind)
+					}
+					provider.minIntervalSec = int(sec)
+				}
+				if raw := entry.RawGetString("events"); raw != lua.LNil {
+					var events []string
+					if err := values.decode(raw, &events); err != nil || len(events) > 32 {
+						return nil, fmt.Errorf("%s has an invalid events list", kind)
+					}
+					for _, eventName := range events {
+						metadataBytes += len(eventName)
+					}
+					provider.events = events
 				}
 			}
 			if text, ok := entry.RawGetString("description").(lua.LString); ok {
@@ -470,11 +519,7 @@ func luaArgs(values luaValues, args []any) ([]lua.LValue, error) {
 	return result, nil
 }
 
-func (program *luaProgram) result(ctx context.Context, provider luaProvider, method string, callSettings map[string]any, out any, args ...any) error {
-	budget, allowHTTP := 30*time.Second, true
-	if method == "match" || method == "describe" {
-		budget, allowHTTP = 100*time.Millisecond, false
-	}
+func (program *luaProgram) resultWithBudget(ctx context.Context, provider luaProvider, method string, budget time.Duration, allowHTTP bool, callSettings map[string]any, out any, args ...any) error {
 	return program.call(ctx, provider, method, budget, allowHTTP, callSettings, func(values luaValues, fn *lua.LFunction) error {
 		input, err := luaArgs(values, args)
 		if err != nil {
@@ -486,4 +531,12 @@ func (program *luaProgram) result(ctx context.Context, provider luaProvider, met
 		}
 		return values.decode(state.Get(-1), out)
 	})
+}
+
+func (program *luaProgram) result(ctx context.Context, provider luaProvider, method string, callSettings map[string]any, out any, args ...any) error {
+	budget, allowHTTP := 30*time.Second, true
+	if method == "match" || method == "describe" {
+		budget, allowHTTP = 100*time.Millisecond, false
+	}
+	return program.resultWithBudget(ctx, provider, method, budget, allowHTTP, callSettings, out, args...)
 }

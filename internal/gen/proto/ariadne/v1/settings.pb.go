@@ -5781,12 +5781,740 @@ func (x *ReportNotificationPresenceResponse) GetOk() bool {
 	return false
 }
 
+type StatusBarEntryConfig struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Enabled       bool                   `protobuf:"varint,2,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	Scope         string                 `protobuf:"bytes,3,opt,name=scope,proto3" json:"scope,omitempty"`
+	Align         string                 `protobuf:"bytes,4,opt,name=align,proto3" json:"align,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StatusBarEntryConfig) Reset() {
+	*x = StatusBarEntryConfig{}
+	mi := &file_ariadne_v1_settings_proto_msgTypes[95]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StatusBarEntryConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StatusBarEntryConfig) ProtoMessage() {}
+
+func (x *StatusBarEntryConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_settings_proto_msgTypes[95]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StatusBarEntryConfig.ProtoReflect.Descriptor instead.
+func (*StatusBarEntryConfig) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{95}
+}
+
+func (x *StatusBarEntryConfig) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *StatusBarEntryConfig) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *StatusBarEntryConfig) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
+}
+
+func (x *StatusBarEntryConfig) GetAlign() string {
+	if x != nil {
+		return x.Align
+	}
+	return ""
+}
+
+type StatusBarProviderView struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Kind           string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	Title          *LocalizedText         `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	Description    *LocalizedText         `protobuf:"bytes,3,opt,name=description,proto3,oneof" json:"description,omitempty"`
+	Settings       *SettingsSchema        `protobuf:"bytes,4,opt,name=settings,proto3" json:"settings,omitempty"`
+	Scope          string                 `protobuf:"bytes,5,opt,name=scope,proto3" json:"scope,omitempty"`
+	CacheScope     string                 `protobuf:"bytes,6,opt,name=cache_scope,json=cacheScope,proto3" json:"cache_scope,omitempty"`
+	MinIntervalSec int32                  `protobuf:"varint,7,opt,name=min_interval_sec,json=minIntervalSec,proto3" json:"min_interval_sec,omitempty"`
+	UsesNetwork    bool                   `protobuf:"varint,8,opt,name=uses_network,json=usesNetwork,proto3" json:"uses_network,omitempty"`
+	SupportsCheck  bool                   `protobuf:"varint,9,opt,name=supports_check,json=supportsCheck,proto3" json:"supports_check,omitempty"`
+	PluginId       *string                `protobuf:"bytes,10,opt,name=plugin_id,json=pluginId,proto3,oneof" json:"plugin_id,omitempty"`
+	Values         *structpb.Struct       `protobuf:"bytes,11,opt,name=values,proto3" json:"values,omitempty"`
+	SecretsSet     []string               `protobuf:"bytes,12,rep,name=secrets_set,json=secretsSet,proto3" json:"secrets_set,omitempty"`
+	Ready          bool                   `protobuf:"varint,13,opt,name=ready,proto3" json:"ready,omitempty"`
+	LastError      *string                `protobuf:"bytes,14,opt,name=last_error,json=lastError,proto3,oneof" json:"last_error,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *StatusBarProviderView) Reset() {
+	*x = StatusBarProviderView{}
+	mi := &file_ariadne_v1_settings_proto_msgTypes[96]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StatusBarProviderView) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StatusBarProviderView) ProtoMessage() {}
+
+func (x *StatusBarProviderView) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_settings_proto_msgTypes[96]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StatusBarProviderView.ProtoReflect.Descriptor instead.
+func (*StatusBarProviderView) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{96}
+}
+
+func (x *StatusBarProviderView) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *StatusBarProviderView) GetTitle() *LocalizedText {
+	if x != nil {
+		return x.Title
+	}
+	return nil
+}
+
+func (x *StatusBarProviderView) GetDescription() *LocalizedText {
+	if x != nil {
+		return x.Description
+	}
+	return nil
+}
+
+func (x *StatusBarProviderView) GetSettings() *SettingsSchema {
+	if x != nil {
+		return x.Settings
+	}
+	return nil
+}
+
+func (x *StatusBarProviderView) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
+}
+
+func (x *StatusBarProviderView) GetCacheScope() string {
+	if x != nil {
+		return x.CacheScope
+	}
+	return ""
+}
+
+func (x *StatusBarProviderView) GetMinIntervalSec() int32 {
+	if x != nil {
+		return x.MinIntervalSec
+	}
+	return 0
+}
+
+func (x *StatusBarProviderView) GetUsesNetwork() bool {
+	if x != nil {
+		return x.UsesNetwork
+	}
+	return false
+}
+
+func (x *StatusBarProviderView) GetSupportsCheck() bool {
+	if x != nil {
+		return x.SupportsCheck
+	}
+	return false
+}
+
+func (x *StatusBarProviderView) GetPluginId() string {
+	if x != nil && x.PluginId != nil {
+		return *x.PluginId
+	}
+	return ""
+}
+
+func (x *StatusBarProviderView) GetValues() *structpb.Struct {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
+func (x *StatusBarProviderView) GetSecretsSet() []string {
+	if x != nil {
+		return x.SecretsSet
+	}
+	return nil
+}
+
+func (x *StatusBarProviderView) GetReady() bool {
+	if x != nil {
+		return x.Ready
+	}
+	return false
+}
+
+func (x *StatusBarProviderView) GetLastError() string {
+	if x != nil && x.LastError != nil {
+		return *x.LastError
+	}
+	return ""
+}
+
+type StatusBarProviderInput struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Values        *structpb.Struct       `protobuf:"bytes,1,opt,name=values,proto3" json:"values,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StatusBarProviderInput) Reset() {
+	*x = StatusBarProviderInput{}
+	mi := &file_ariadne_v1_settings_proto_msgTypes[97]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StatusBarProviderInput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StatusBarProviderInput) ProtoMessage() {}
+
+func (x *StatusBarProviderInput) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_settings_proto_msgTypes[97]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StatusBarProviderInput.ProtoReflect.Descriptor instead.
+func (*StatusBarProviderInput) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{97}
+}
+
+func (x *StatusBarProviderInput) GetValues() *structpb.Struct {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
+type StatusBarSettings struct {
+	state         protoimpl.MessageState   `protogen:"open.v1"`
+	Enabled       bool                     `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	Entries       []*StatusBarEntryConfig  `protobuf:"bytes,2,rep,name=entries,proto3" json:"entries,omitempty"`
+	Providers     []*StatusBarProviderView `protobuf:"bytes,3,rep,name=providers,proto3" json:"providers,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StatusBarSettings) Reset() {
+	*x = StatusBarSettings{}
+	mi := &file_ariadne_v1_settings_proto_msgTypes[98]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StatusBarSettings) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StatusBarSettings) ProtoMessage() {}
+
+func (x *StatusBarSettings) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_settings_proto_msgTypes[98]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StatusBarSettings.ProtoReflect.Descriptor instead.
+func (*StatusBarSettings) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{98}
+}
+
+func (x *StatusBarSettings) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *StatusBarSettings) GetEntries() []*StatusBarEntryConfig {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
+func (x *StatusBarSettings) GetProviders() []*StatusBarProviderView {
+	if x != nil {
+		return x.Providers
+	}
+	return nil
+}
+
+type GetStatusBarSettingsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetStatusBarSettingsRequest) Reset() {
+	*x = GetStatusBarSettingsRequest{}
+	mi := &file_ariadne_v1_settings_proto_msgTypes[99]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetStatusBarSettingsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetStatusBarSettingsRequest) ProtoMessage() {}
+
+func (x *GetStatusBarSettingsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_settings_proto_msgTypes[99]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetStatusBarSettingsRequest.ProtoReflect.Descriptor instead.
+func (*GetStatusBarSettingsRequest) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{99}
+}
+
+type GetStatusBarSettingsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	StatusBar     *StatusBarSettings     `protobuf:"bytes,1,opt,name=status_bar,json=statusBar,proto3" json:"status_bar,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetStatusBarSettingsResponse) Reset() {
+	*x = GetStatusBarSettingsResponse{}
+	mi := &file_ariadne_v1_settings_proto_msgTypes[100]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetStatusBarSettingsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetStatusBarSettingsResponse) ProtoMessage() {}
+
+func (x *GetStatusBarSettingsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_settings_proto_msgTypes[100]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetStatusBarSettingsResponse.ProtoReflect.Descriptor instead.
+func (*GetStatusBarSettingsResponse) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{100}
+}
+
+func (x *GetStatusBarSettingsResponse) GetStatusBar() *StatusBarSettings {
+	if x != nil {
+		return x.StatusBar
+	}
+	return nil
+}
+
+type SaveStatusBarSettingsRequest struct {
+	state         protoimpl.MessageState             `protogen:"open.v1"`
+	Enabled       bool                               `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	Entries       []*StatusBarEntryConfig            `protobuf:"bytes,2,rep,name=entries,proto3" json:"entries,omitempty"`
+	Providers     map[string]*StatusBarProviderInput `protobuf:"bytes,3,rep,name=providers,proto3" json:"providers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SaveStatusBarSettingsRequest) Reset() {
+	*x = SaveStatusBarSettingsRequest{}
+	mi := &file_ariadne_v1_settings_proto_msgTypes[101]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SaveStatusBarSettingsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SaveStatusBarSettingsRequest) ProtoMessage() {}
+
+func (x *SaveStatusBarSettingsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_settings_proto_msgTypes[101]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SaveStatusBarSettingsRequest.ProtoReflect.Descriptor instead.
+func (*SaveStatusBarSettingsRequest) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{101}
+}
+
+func (x *SaveStatusBarSettingsRequest) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *SaveStatusBarSettingsRequest) GetEntries() []*StatusBarEntryConfig {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
+func (x *SaveStatusBarSettingsRequest) GetProviders() map[string]*StatusBarProviderInput {
+	if x != nil {
+		return x.Providers
+	}
+	return nil
+}
+
+type SaveStatusBarSettingsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	StatusBar     *StatusBarSettings     `protobuf:"bytes,1,opt,name=status_bar,json=statusBar,proto3" json:"status_bar,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SaveStatusBarSettingsResponse) Reset() {
+	*x = SaveStatusBarSettingsResponse{}
+	mi := &file_ariadne_v1_settings_proto_msgTypes[102]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SaveStatusBarSettingsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SaveStatusBarSettingsResponse) ProtoMessage() {}
+
+func (x *SaveStatusBarSettingsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_settings_proto_msgTypes[102]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SaveStatusBarSettingsResponse.ProtoReflect.Descriptor instead.
+func (*SaveStatusBarSettingsResponse) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{102}
+}
+
+func (x *SaveStatusBarSettingsResponse) GetStatusBar() *StatusBarSettings {
+	if x != nil {
+		return x.StatusBar
+	}
+	return nil
+}
+
+type CheckStatusBarProviderRequest struct {
+	state         protoimpl.MessageState  `protogen:"open.v1"`
+	Kind          string                  `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	Draft         *StatusBarProviderInput `protobuf:"bytes,2,opt,name=draft,proto3,oneof" json:"draft,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CheckStatusBarProviderRequest) Reset() {
+	*x = CheckStatusBarProviderRequest{}
+	mi := &file_ariadne_v1_settings_proto_msgTypes[103]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CheckStatusBarProviderRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CheckStatusBarProviderRequest) ProtoMessage() {}
+
+func (x *CheckStatusBarProviderRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_settings_proto_msgTypes[103]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CheckStatusBarProviderRequest.ProtoReflect.Descriptor instead.
+func (*CheckStatusBarProviderRequest) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{103}
+}
+
+func (x *CheckStatusBarProviderRequest) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *CheckStatusBarProviderRequest) GetDraft() *StatusBarProviderInput {
+	if x != nil {
+		return x.Draft
+	}
+	return nil
+}
+
+type CheckStatusBarProviderResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	Status        *int32                 `protobuf:"varint,2,opt,name=status,proto3,oneof" json:"status,omitempty"`
+	Message       *LocalizedText         `protobuf:"bytes,3,opt,name=message,proto3,oneof" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CheckStatusBarProviderResponse) Reset() {
+	*x = CheckStatusBarProviderResponse{}
+	mi := &file_ariadne_v1_settings_proto_msgTypes[104]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CheckStatusBarProviderResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CheckStatusBarProviderResponse) ProtoMessage() {}
+
+func (x *CheckStatusBarProviderResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_settings_proto_msgTypes[104]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CheckStatusBarProviderResponse.ProtoReflect.Descriptor instead.
+func (*CheckStatusBarProviderResponse) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{104}
+}
+
+func (x *CheckStatusBarProviderResponse) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *CheckStatusBarProviderResponse) GetStatus() int32 {
+	if x != nil && x.Status != nil {
+		return *x.Status
+	}
+	return 0
+}
+
+func (x *CheckStatusBarProviderResponse) GetMessage() *LocalizedText {
+	if x != nil {
+		return x.Message
+	}
+	return nil
+}
+
+type RefreshStatusBarRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ConversationId string                 `protobuf:"bytes,1,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
+	ProviderKind   *string                `protobuf:"bytes,2,opt,name=provider_kind,json=providerKind,proto3,oneof" json:"provider_kind,omitempty"`
+	Force          bool                   `protobuf:"varint,3,opt,name=force,proto3" json:"force,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *RefreshStatusBarRequest) Reset() {
+	*x = RefreshStatusBarRequest{}
+	mi := &file_ariadne_v1_settings_proto_msgTypes[105]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RefreshStatusBarRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RefreshStatusBarRequest) ProtoMessage() {}
+
+func (x *RefreshStatusBarRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_settings_proto_msgTypes[105]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RefreshStatusBarRequest.ProtoReflect.Descriptor instead.
+func (*RefreshStatusBarRequest) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{105}
+}
+
+func (x *RefreshStatusBarRequest) GetConversationId() string {
+	if x != nil {
+		return x.ConversationId
+	}
+	return ""
+}
+
+func (x *RefreshStatusBarRequest) GetProviderKind() string {
+	if x != nil && x.ProviderKind != nil {
+		return *x.ProviderKind
+	}
+	return ""
+}
+
+func (x *RefreshStatusBarRequest) GetForce() bool {
+	if x != nil {
+		return x.Force
+	}
+	return false
+}
+
+type RefreshStatusBarResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	Update        *StatusBarUpdate       `protobuf:"bytes,2,opt,name=update,proto3,oneof" json:"update,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RefreshStatusBarResponse) Reset() {
+	*x = RefreshStatusBarResponse{}
+	mi := &file_ariadne_v1_settings_proto_msgTypes[106]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RefreshStatusBarResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RefreshStatusBarResponse) ProtoMessage() {}
+
+func (x *RefreshStatusBarResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_settings_proto_msgTypes[106]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RefreshStatusBarResponse.ProtoReflect.Descriptor instead.
+func (*RefreshStatusBarResponse) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_settings_proto_rawDescGZIP(), []int{106}
+}
+
+func (x *RefreshStatusBarResponse) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *RefreshStatusBarResponse) GetUpdate() *StatusBarUpdate {
+	if x != nil {
+		return x.Update
+	}
+	return nil
+}
+
 var File_ariadne_v1_settings_proto protoreflect.FileDescriptor
 
 const file_ariadne_v1_settings_proto_rawDesc = "" +
 	"\n" +
 	"\x19ariadne/v1/settings.proto\x12\n" +
-	"ariadne.v1\x1a\x17ariadne/v1/common.proto\x1a\x1cgoogle/protobuf/struct.proto\"\x89\x01\n" +
+	"ariadne.v1\x1a\x17ariadne/v1/common.proto\x1a\x1aariadne/v1/statusbar.proto\x1a\x1cgoogle/protobuf/struct.proto\"\x89\x01\n" +
 	"\rLocalizedText\x12=\n" +
 	"\x06values\x18\x01 \x03(\v2%.ariadne.v1.LocalizedText.ValuesEntryR\x06values\x1a9\n" +
 	"\vValuesEntry\x12\x10\n" +
@@ -6304,7 +7032,75 @@ const file_ariadne_v1_settings_proto_rawDesc = "" +
 	"\n" +
 	"_thread_id\"4\n" +
 	"\"ReportNotificationPresenceResponse\x12\x0e\n" +
-	"\x02ok\x18\x01 \x01(\bR\x02ok2\x94\x13\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\"l\n" +
+	"\x14StatusBarEntryConfig\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
+	"\aenabled\x18\x02 \x01(\bR\aenabled\x12\x14\n" +
+	"\x05scope\x18\x03 \x01(\tR\x05scope\x12\x14\n" +
+	"\x05align\x18\x04 \x01(\tR\x05align\"\xdc\x04\n" +
+	"\x15StatusBarProviderView\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12/\n" +
+	"\x05title\x18\x02 \x01(\v2\x19.ariadne.v1.LocalizedTextR\x05title\x12@\n" +
+	"\vdescription\x18\x03 \x01(\v2\x19.ariadne.v1.LocalizedTextH\x00R\vdescription\x88\x01\x01\x126\n" +
+	"\bsettings\x18\x04 \x01(\v2\x1a.ariadne.v1.SettingsSchemaR\bsettings\x12\x14\n" +
+	"\x05scope\x18\x05 \x01(\tR\x05scope\x12\x1f\n" +
+	"\vcache_scope\x18\x06 \x01(\tR\n" +
+	"cacheScope\x12(\n" +
+	"\x10min_interval_sec\x18\a \x01(\x05R\x0eminIntervalSec\x12!\n" +
+	"\fuses_network\x18\b \x01(\bR\vusesNetwork\x12%\n" +
+	"\x0esupports_check\x18\t \x01(\bR\rsupportsCheck\x12 \n" +
+	"\tplugin_id\x18\n" +
+	" \x01(\tH\x01R\bpluginId\x88\x01\x01\x12/\n" +
+	"\x06values\x18\v \x01(\v2\x17.google.protobuf.StructR\x06values\x12\x1f\n" +
+	"\vsecrets_set\x18\f \x03(\tR\n" +
+	"secretsSet\x12\x14\n" +
+	"\x05ready\x18\r \x01(\bR\x05ready\x12\"\n" +
+	"\n" +
+	"last_error\x18\x0e \x01(\tH\x02R\tlastError\x88\x01\x01B\x0e\n" +
+	"\f_descriptionB\f\n" +
+	"\n" +
+	"_plugin_idB\r\n" +
+	"\v_last_error\"I\n" +
+	"\x16StatusBarProviderInput\x12/\n" +
+	"\x06values\x18\x01 \x01(\v2\x17.google.protobuf.StructR\x06values\"\xaa\x01\n" +
+	"\x11StatusBarSettings\x12\x18\n" +
+	"\aenabled\x18\x01 \x01(\bR\aenabled\x12:\n" +
+	"\aentries\x18\x02 \x03(\v2 .ariadne.v1.StatusBarEntryConfigR\aentries\x12?\n" +
+	"\tproviders\x18\x03 \x03(\v2!.ariadne.v1.StatusBarProviderViewR\tproviders\"\x1d\n" +
+	"\x1bGetStatusBarSettingsRequest\"\\\n" +
+	"\x1cGetStatusBarSettingsResponse\x12<\n" +
+	"\n" +
+	"status_bar\x18\x01 \x01(\v2\x1d.ariadne.v1.StatusBarSettingsR\tstatusBar\"\xad\x02\n" +
+	"\x1cSaveStatusBarSettingsRequest\x12\x18\n" +
+	"\aenabled\x18\x01 \x01(\bR\aenabled\x12:\n" +
+	"\aentries\x18\x02 \x03(\v2 .ariadne.v1.StatusBarEntryConfigR\aentries\x12U\n" +
+	"\tproviders\x18\x03 \x03(\v27.ariadne.v1.SaveStatusBarSettingsRequest.ProvidersEntryR\tproviders\x1a`\n" +
+	"\x0eProvidersEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x128\n" +
+	"\x05value\x18\x02 \x01(\v2\".ariadne.v1.StatusBarProviderInputR\x05value:\x028\x01\"]\n" +
+	"\x1dSaveStatusBarSettingsResponse\x12<\n" +
+	"\n" +
+	"status_bar\x18\x01 \x01(\v2\x1d.ariadne.v1.StatusBarSettingsR\tstatusBar\"|\n" +
+	"\x1dCheckStatusBarProviderRequest\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12=\n" +
+	"\x05draft\x18\x02 \x01(\v2\".ariadne.v1.StatusBarProviderInputH\x00R\x05draft\x88\x01\x01B\b\n" +
+	"\x06_draft\"\x9e\x01\n" +
+	"\x1eCheckStatusBarProviderResponse\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x1b\n" +
+	"\x06status\x18\x02 \x01(\x05H\x00R\x06status\x88\x01\x01\x128\n" +
+	"\amessage\x18\x03 \x01(\v2\x19.ariadne.v1.LocalizedTextH\x01R\amessage\x88\x01\x01B\t\n" +
+	"\a_statusB\n" +
+	"\n" +
+	"\b_message\"\x94\x01\n" +
+	"\x17RefreshStatusBarRequest\x12'\n" +
+	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x12(\n" +
+	"\rprovider_kind\x18\x02 \x01(\tH\x00R\fproviderKind\x88\x01\x01\x12\x14\n" +
+	"\x05force\x18\x03 \x01(\bR\x05forceB\x10\n" +
+	"\x0e_provider_kind\"o\n" +
+	"\x18RefreshStatusBarResponse\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\x128\n" +
+	"\x06update\x18\x02 \x01(\v2\x1b.ariadne.v1.StatusBarUpdateH\x00R\x06update\x88\x01\x01B\t\n" +
+	"\a_update2\xbd\x16\n" +
 	"\x0fSettingsService\x12W\n" +
 	"\x0eGetConcurrency\x12!.ariadne.v1.GetConcurrencyRequest\x1a\".ariadne.v1.GetConcurrencyResponse\x12Z\n" +
 	"\x0fSaveConcurrency\x12\".ariadne.v1.SaveConcurrencyRequest\x1a#.ariadne.v1.SaveConcurrencyResponse\x12]\n" +
@@ -6330,7 +7126,11 @@ const file_ariadne_v1_settings_proto_rawDesc = "" +
 	"\x0fUnsubscribePush\x12\".ariadne.v1.UnsubscribePushRequest\x1a#.ariadne.v1.UnsubscribePushResponse\x12o\n" +
 	"\x16DeletePushSubscription\x12).ariadne.v1.DeletePushSubscriptionRequest\x1a*.ariadne.v1.DeletePushSubscriptionResponse\x12]\n" +
 	"\x10TestNotification\x12#.ariadne.v1.TestNotificationRequest\x1a$.ariadne.v1.TestNotificationResponse\x12{\n" +
-	"\x1aReportNotificationPresence\x12-.ariadne.v1.ReportNotificationPresenceRequest\x1a..ariadne.v1.ReportNotificationPresenceResponseB\xaa\x01\n" +
+	"\x1aReportNotificationPresence\x12-.ariadne.v1.ReportNotificationPresenceRequest\x1a..ariadne.v1.ReportNotificationPresenceResponse\x12i\n" +
+	"\x14GetStatusBarSettings\x12'.ariadne.v1.GetStatusBarSettingsRequest\x1a(.ariadne.v1.GetStatusBarSettingsResponse\x12l\n" +
+	"\x15SaveStatusBarSettings\x12(.ariadne.v1.SaveStatusBarSettingsRequest\x1a).ariadne.v1.SaveStatusBarSettingsResponse\x12o\n" +
+	"\x16CheckStatusBarProvider\x12).ariadne.v1.CheckStatusBarProviderRequest\x1a*.ariadne.v1.CheckStatusBarProviderResponse\x12]\n" +
+	"\x10RefreshStatusBar\x12#.ariadne.v1.RefreshStatusBarRequest\x1a$.ariadne.v1.RefreshStatusBarResponseB\xaa\x01\n" +
 	"\x0ecom.ariadne.v1B\rSettingsProtoP\x01Z@github.com/daidr/Ariadne/internal/gen/proto/ariadne/v1;ariadnev1\xa2\x02\x03AXX\xaa\x02\n" +
 	"Ariadne.V1\xca\x02\n" +
 	"Ariadne\\V1\xe2\x02\x16Ariadne\\V1\\GPBMetadata\xea\x02\vAriadne::V1b\x06proto3"
@@ -6347,7 +7147,7 @@ func file_ariadne_v1_settings_proto_rawDescGZIP() []byte {
 	return file_ariadne_v1_settings_proto_rawDescData
 }
 
-var file_ariadne_v1_settings_proto_msgTypes = make([]protoimpl.MessageInfo, 104)
+var file_ariadne_v1_settings_proto_msgTypes = make([]protoimpl.MessageInfo, 117)
 var file_ariadne_v1_settings_proto_goTypes = []any{
 	(*LocalizedText)(nil),                      // 0: ariadne.v1.LocalizedText
 	(*StringList)(nil),                         // 1: ariadne.v1.StringList
@@ -6444,33 +7244,47 @@ var file_ariadne_v1_settings_proto_goTypes = []any{
 	(*TestNotificationResponse)(nil),           // 92: ariadne.v1.TestNotificationResponse
 	(*ReportNotificationPresenceRequest)(nil),  // 93: ariadne.v1.ReportNotificationPresenceRequest
 	(*ReportNotificationPresenceResponse)(nil), // 94: ariadne.v1.ReportNotificationPresenceResponse
-	nil,                     // 95: ariadne.v1.LocalizedText.ValuesEntry
-	nil,                     // 96: ariadne.v1.SettingsSchema.PropertiesEntry
-	nil,                     // 97: ariadne.v1.InputSettings.KeysEntry
-	nil,                     // 98: ariadne.v1.SaveInputSettingsRequest.KeysEntry
-	nil,                     // 99: ariadne.v1.SaveSearchSettingsRequest.ServicesEntry
-	nil,                     // 100: ariadne.v1.CheckSearchSettingsRequest.ServicesEntry
-	nil,                     // 101: ariadne.v1.McpServerView.ToolsEntry
-	nil,                     // 102: ariadne.v1.McpServerInput.ToolsEntry
-	nil,                     // 103: ariadne.v1.SaveNotificationSettingsRequest.NotifiersEntry
-	(*structpb.Value)(nil),  // 104: google.protobuf.Value
-	(*structpb.Struct)(nil), // 105: google.protobuf.Struct
-	(*LocalizedError)(nil),  // 106: ariadne.v1.LocalizedError
+	(*StatusBarEntryConfig)(nil),               // 95: ariadne.v1.StatusBarEntryConfig
+	(*StatusBarProviderView)(nil),              // 96: ariadne.v1.StatusBarProviderView
+	(*StatusBarProviderInput)(nil),             // 97: ariadne.v1.StatusBarProviderInput
+	(*StatusBarSettings)(nil),                  // 98: ariadne.v1.StatusBarSettings
+	(*GetStatusBarSettingsRequest)(nil),        // 99: ariadne.v1.GetStatusBarSettingsRequest
+	(*GetStatusBarSettingsResponse)(nil),       // 100: ariadne.v1.GetStatusBarSettingsResponse
+	(*SaveStatusBarSettingsRequest)(nil),       // 101: ariadne.v1.SaveStatusBarSettingsRequest
+	(*SaveStatusBarSettingsResponse)(nil),      // 102: ariadne.v1.SaveStatusBarSettingsResponse
+	(*CheckStatusBarProviderRequest)(nil),      // 103: ariadne.v1.CheckStatusBarProviderRequest
+	(*CheckStatusBarProviderResponse)(nil),     // 104: ariadne.v1.CheckStatusBarProviderResponse
+	(*RefreshStatusBarRequest)(nil),            // 105: ariadne.v1.RefreshStatusBarRequest
+	(*RefreshStatusBarResponse)(nil),           // 106: ariadne.v1.RefreshStatusBarResponse
+	nil,                                        // 107: ariadne.v1.LocalizedText.ValuesEntry
+	nil,                                        // 108: ariadne.v1.SettingsSchema.PropertiesEntry
+	nil,                                        // 109: ariadne.v1.InputSettings.KeysEntry
+	nil,                                        // 110: ariadne.v1.SaveInputSettingsRequest.KeysEntry
+	nil,                                        // 111: ariadne.v1.SaveSearchSettingsRequest.ServicesEntry
+	nil,                                        // 112: ariadne.v1.CheckSearchSettingsRequest.ServicesEntry
+	nil,                                        // 113: ariadne.v1.McpServerView.ToolsEntry
+	nil,                                        // 114: ariadne.v1.McpServerInput.ToolsEntry
+	nil,                                        // 115: ariadne.v1.SaveNotificationSettingsRequest.NotifiersEntry
+	nil,                                        // 116: ariadne.v1.SaveStatusBarSettingsRequest.ProvidersEntry
+	(*structpb.Value)(nil),                     // 117: google.protobuf.Value
+	(*structpb.Struct)(nil),                    // 118: google.protobuf.Struct
+	(*LocalizedError)(nil),                     // 119: ariadne.v1.LocalizedError
+	(*StatusBarUpdate)(nil),                    // 120: ariadne.v1.StatusBarUpdate
 }
 var file_ariadne_v1_settings_proto_depIdxs = []int32{
-	95,  // 0: ariadne.v1.LocalizedText.values:type_name -> ariadne.v1.LocalizedText.ValuesEntry
+	107, // 0: ariadne.v1.LocalizedText.values:type_name -> ariadne.v1.LocalizedText.ValuesEntry
 	2,   // 1: ariadne.v1.SecretPairList.items:type_name -> ariadne.v1.SecretPair
 	0,   // 2: ariadne.v1.SettingField.title:type_name -> ariadne.v1.LocalizedText
 	0,   // 3: ariadne.v1.SettingField.description:type_name -> ariadne.v1.LocalizedText
-	104, // 4: ariadne.v1.SettingField.default_value:type_name -> google.protobuf.Value
-	96,  // 5: ariadne.v1.SettingsSchema.properties:type_name -> ariadne.v1.SettingsSchema.PropertiesEntry
+	117, // 4: ariadne.v1.SettingField.default_value:type_name -> google.protobuf.Value
+	108, // 5: ariadne.v1.SettingsSchema.properties:type_name -> ariadne.v1.SettingsSchema.PropertiesEntry
 	6,   // 6: ariadne.v1.GetConcurrencyResponse.concurrency:type_name -> ariadne.v1.ConcurrencySettings
 	6,   // 7: ariadne.v1.SaveConcurrencyResponse.concurrency:type_name -> ariadne.v1.ConcurrencySettings
 	11,  // 8: ariadne.v1.InputSettings.snippets:type_name -> ariadne.v1.Snippet
-	97,  // 9: ariadne.v1.InputSettings.keys:type_name -> ariadne.v1.InputSettings.KeysEntry
+	109, // 9: ariadne.v1.InputSettings.keys:type_name -> ariadne.v1.InputSettings.KeysEntry
 	12,  // 10: ariadne.v1.GetInputSettingsResponse.input:type_name -> ariadne.v1.InputSettings
 	11,  // 11: ariadne.v1.SaveInputSettingsRequest.snippets:type_name -> ariadne.v1.Snippet
-	98,  // 12: ariadne.v1.SaveInputSettingsRequest.keys:type_name -> ariadne.v1.SaveInputSettingsRequest.KeysEntry
+	110, // 12: ariadne.v1.SaveInputSettingsRequest.keys:type_name -> ariadne.v1.SaveInputSettingsRequest.KeysEntry
 	12,  // 13: ariadne.v1.SaveInputSettingsResponse.input:type_name -> ariadne.v1.InputSettings
 	17,  // 14: ariadne.v1.CommandRuleList.items:type_name -> ariadne.v1.CommandRule
 	17,  // 15: ariadne.v1.WorkSettings.rules:type_name -> ariadne.v1.CommandRule
@@ -6484,22 +7298,22 @@ var file_ariadne_v1_settings_proto_depIdxs = []int32{
 	0,   // 23: ariadne.v1.SearchServiceView.description:type_name -> ariadne.v1.LocalizedText
 	5,   // 24: ariadne.v1.SearchServiceView.settings:type_name -> ariadne.v1.SettingsSchema
 	26,  // 25: ariadne.v1.SearchServiceView.capabilities:type_name -> ariadne.v1.SearchCapabilities
-	105, // 26: ariadne.v1.SearchServiceView.values:type_name -> google.protobuf.Struct
+	118, // 26: ariadne.v1.SearchServiceView.values:type_name -> google.protobuf.Struct
 	0,   // 27: ariadne.v1.SearchSettings.plugins:type_name -> ariadne.v1.LocalizedText
 	27,  // 28: ariadne.v1.SearchSettings.services:type_name -> ariadne.v1.SearchServiceView
 	28,  // 29: ariadne.v1.GetSearchSettingsResponse.search:type_name -> ariadne.v1.SearchSettings
-	99,  // 30: ariadne.v1.SaveSearchSettingsRequest.services:type_name -> ariadne.v1.SaveSearchSettingsRequest.ServicesEntry
+	111, // 30: ariadne.v1.SaveSearchSettingsRequest.services:type_name -> ariadne.v1.SaveSearchSettingsRequest.ServicesEntry
 	28,  // 31: ariadne.v1.SaveSearchSettingsResponse.search:type_name -> ariadne.v1.SearchSettings
-	100, // 32: ariadne.v1.CheckSearchSettingsRequest.services:type_name -> ariadne.v1.CheckSearchSettingsRequest.ServicesEntry
+	112, // 32: ariadne.v1.CheckSearchSettingsRequest.services:type_name -> ariadne.v1.CheckSearchSettingsRequest.ServicesEntry
 	0,   // 33: ariadne.v1.CheckSearchSettingsResponse.message:type_name -> ariadne.v1.LocalizedText
 	0,   // 34: ariadne.v1.ModelKind.title:type_name -> ariadne.v1.LocalizedText
 	5,   // 35: ariadne.v1.ModelKind.settings:type_name -> ariadne.v1.SettingsSchema
-	105, // 36: ariadne.v1.ModelProviderView.settings:type_name -> google.protobuf.Struct
-	105, // 37: ariadne.v1.ModelProviderView.extra_body:type_name -> google.protobuf.Struct
+	118, // 36: ariadne.v1.ModelProviderView.settings:type_name -> google.protobuf.Struct
+	118, // 37: ariadne.v1.ModelProviderView.extra_body:type_name -> google.protobuf.Struct
 	37,  // 38: ariadne.v1.ModelProviderView.header_items:type_name -> ariadne.v1.ProviderHeaderView
-	105, // 39: ariadne.v1.ModelProviderInput.settings:type_name -> google.protobuf.Struct
+	118, // 39: ariadne.v1.ModelProviderInput.settings:type_name -> google.protobuf.Struct
 	2,   // 40: ariadne.v1.ModelProviderInput.headers:type_name -> ariadne.v1.SecretPair
-	105, // 41: ariadne.v1.ModelProviderInput.extra_body:type_name -> google.protobuf.Struct
+	118, // 41: ariadne.v1.ModelProviderInput.extra_body:type_name -> google.protobuf.Struct
 	2,   // 42: ariadne.v1.ModelProviderInput.env:type_name -> ariadne.v1.SecretPair
 	35,  // 43: ariadne.v1.ModelEntry.price:type_name -> ariadne.v1.ModelPrice
 	1,   // 44: ariadne.v1.ModelEntry.efforts:type_name -> ariadne.v1.StringList
@@ -6511,7 +7325,7 @@ var file_ariadne_v1_settings_proto_depIdxs = []int32{
 	38,  // 50: ariadne.v1.ModelSettings.providers:type_name -> ariadne.v1.ModelProviderView
 	40,  // 51: ariadne.v1.ModelSettings.models:type_name -> ariadne.v1.ModelEntry
 	42,  // 52: ariadne.v1.ModelSettings.roles:type_name -> ariadne.v1.ModelRoles
-	106, // 53: ariadne.v1.ModelProblem.problem:type_name -> ariadne.v1.LocalizedError
+	119, // 53: ariadne.v1.ModelProblem.problem:type_name -> ariadne.v1.LocalizedError
 	43,  // 54: ariadne.v1.GetModelSettingsResponse.settings:type_name -> ariadne.v1.ModelSettings
 	39,  // 55: ariadne.v1.SaveModelSettingsRequest.providers:type_name -> ariadne.v1.ModelProviderInput
 	40,  // 56: ariadne.v1.SaveModelSettingsRequest.models:type_name -> ariadne.v1.ModelEntry
@@ -6522,7 +7336,7 @@ var file_ariadne_v1_settings_proto_depIdxs = []int32{
 	1,   // 61: ariadne.v1.ModelInfo.efforts:type_name -> ariadne.v1.StringList
 	49,  // 62: ariadne.v1.ListedModel.info:type_name -> ariadne.v1.ModelInfo
 	50,  // 63: ariadne.v1.ListedModelList.items:type_name -> ariadne.v1.ListedModel
-	105, // 64: ariadne.v1.DraftModelProviderInput.settings:type_name -> google.protobuf.Struct
+	118, // 64: ariadne.v1.DraftModelProviderInput.settings:type_name -> google.protobuf.Struct
 	3,   // 65: ariadne.v1.DraftModelProviderInput.env:type_name -> ariadne.v1.SecretPairList
 	3,   // 66: ariadne.v1.DraftModelProviderInput.headers:type_name -> ariadne.v1.SecretPairList
 	52,  // 67: ariadne.v1.ListProviderModelsRequest.provider:type_name -> ariadne.v1.DraftModelProviderInput
@@ -6532,10 +7346,10 @@ var file_ariadne_v1_settings_proto_depIdxs = []int32{
 	57,  // 71: ariadne.v1.ListFoundSetupsResponse.found:type_name -> ariadne.v1.FoundSetup
 	43,  // 72: ariadne.v1.UseFoundSetupResponse.settings:type_name -> ariadne.v1.ModelSettings
 	44,  // 73: ariadne.v1.UseFoundSetupResponse.problems:type_name -> ariadne.v1.ModelProblem
-	101, // 74: ariadne.v1.McpServerView.tools:type_name -> ariadne.v1.McpServerView.ToolsEntry
+	113, // 74: ariadne.v1.McpServerView.tools:type_name -> ariadne.v1.McpServerView.ToolsEntry
 	2,   // 75: ariadne.v1.McpServerInput.env:type_name -> ariadne.v1.SecretPair
 	2,   // 76: ariadne.v1.McpServerInput.headers:type_name -> ariadne.v1.SecretPair
-	102, // 77: ariadne.v1.McpServerInput.tools:type_name -> ariadne.v1.McpServerInput.ToolsEntry
+	114, // 77: ariadne.v1.McpServerInput.tools:type_name -> ariadne.v1.McpServerInput.ToolsEntry
 	65,  // 78: ariadne.v1.McpToolInfoList.items:type_name -> ariadne.v1.McpToolInfo
 	64,  // 79: ariadne.v1.McpServerStatus.info:type_name -> ariadne.v1.McpServerInfo
 	66,  // 80: ariadne.v1.McpServerStatus.tools:type_name -> ariadne.v1.McpToolInfoList
@@ -6550,14 +7364,14 @@ var file_ariadne_v1_settings_proto_depIdxs = []int32{
 	0,   // 89: ariadne.v1.NotifierServiceView.description:type_name -> ariadne.v1.LocalizedText
 	5,   // 90: ariadne.v1.NotifierServiceView.settings:type_name -> ariadne.v1.SettingsSchema
 	77,  // 91: ariadne.v1.NotifierServiceView.capabilities:type_name -> ariadne.v1.NotifierCapabilities
-	105, // 92: ariadne.v1.NotifierServiceView.values:type_name -> google.protobuf.Struct
-	105, // 93: ariadne.v1.NotifierServiceInput.values:type_name -> google.protobuf.Struct
+	118, // 92: ariadne.v1.NotifierServiceView.values:type_name -> google.protobuf.Struct
+	118, // 93: ariadne.v1.NotifierServiceInput.values:type_name -> google.protobuf.Struct
 	74,  // 94: ariadne.v1.NotificationSettings.subscriptions:type_name -> ariadne.v1.PushSubscriptionView
 	75,  // 95: ariadne.v1.NotificationSettings.webhooks:type_name -> ariadne.v1.WebhookView
 	78,  // 96: ariadne.v1.NotificationSettings.notifiers:type_name -> ariadne.v1.NotifierServiceView
 	80,  // 97: ariadne.v1.GetNotificationSettingsResponse.notifications:type_name -> ariadne.v1.NotificationSettings
 	76,  // 98: ariadne.v1.SaveNotificationSettingsRequest.webhooks:type_name -> ariadne.v1.WebhookInput
-	103, // 99: ariadne.v1.SaveNotificationSettingsRequest.notifiers:type_name -> ariadne.v1.SaveNotificationSettingsRequest.NotifiersEntry
+	115, // 99: ariadne.v1.SaveNotificationSettingsRequest.notifiers:type_name -> ariadne.v1.SaveNotificationSettingsRequest.NotifiersEntry
 	80,  // 100: ariadne.v1.SaveNotificationSettingsResponse.notifications:type_name -> ariadne.v1.NotificationSettings
 	74,  // 101: ariadne.v1.SubscribePushResponse.subscription:type_name -> ariadne.v1.PushSubscriptionView
 	74,  // 102: ariadne.v1.SubscribePushResponse.subscriptions:type_name -> ariadne.v1.PushSubscriptionView
@@ -6566,65 +7380,88 @@ var file_ariadne_v1_settings_proto_depIdxs = []int32{
 	76,  // 105: ariadne.v1.TestNotificationRequest.webhook_draft:type_name -> ariadne.v1.WebhookInput
 	79,  // 106: ariadne.v1.TestNotificationRequest.notifier_draft:type_name -> ariadne.v1.NotifierServiceInput
 	0,   // 107: ariadne.v1.TestNotificationResponse.message:type_name -> ariadne.v1.LocalizedText
-	4,   // 108: ariadne.v1.SettingsSchema.PropertiesEntry.value:type_name -> ariadne.v1.SettingField
-	105, // 109: ariadne.v1.SaveSearchSettingsRequest.ServicesEntry.value:type_name -> google.protobuf.Struct
-	105, // 110: ariadne.v1.CheckSearchSettingsRequest.ServicesEntry.value:type_name -> google.protobuf.Struct
-	79,  // 111: ariadne.v1.SaveNotificationSettingsRequest.NotifiersEntry.value:type_name -> ariadne.v1.NotifierServiceInput
-	7,   // 112: ariadne.v1.SettingsService.GetConcurrency:input_type -> ariadne.v1.GetConcurrencyRequest
-	9,   // 113: ariadne.v1.SettingsService.SaveConcurrency:input_type -> ariadne.v1.SaveConcurrencyRequest
-	13,  // 114: ariadne.v1.SettingsService.GetInputSettings:input_type -> ariadne.v1.GetInputSettingsRequest
-	15,  // 115: ariadne.v1.SettingsService.SaveInputSettings:input_type -> ariadne.v1.SaveInputSettingsRequest
-	22,  // 116: ariadne.v1.SettingsService.GetWorkSettings:input_type -> ariadne.v1.GetWorkSettingsRequest
-	24,  // 117: ariadne.v1.SettingsService.SaveWorkSettings:input_type -> ariadne.v1.SaveWorkSettingsRequest
-	29,  // 118: ariadne.v1.SettingsService.GetSearchSettings:input_type -> ariadne.v1.GetSearchSettingsRequest
-	31,  // 119: ariadne.v1.SettingsService.SaveSearchSettings:input_type -> ariadne.v1.SaveSearchSettingsRequest
-	33,  // 120: ariadne.v1.SettingsService.CheckSearchSettings:input_type -> ariadne.v1.CheckSearchSettingsRequest
-	45,  // 121: ariadne.v1.SettingsService.GetModelSettings:input_type -> ariadne.v1.GetModelSettingsRequest
-	47,  // 122: ariadne.v1.SettingsService.SaveModelSettings:input_type -> ariadne.v1.SaveModelSettingsRequest
-	53,  // 123: ariadne.v1.SettingsService.ListProviderModels:input_type -> ariadne.v1.ListProviderModelsRequest
-	55,  // 124: ariadne.v1.SettingsService.GetModelInfo:input_type -> ariadne.v1.GetModelInfoRequest
-	58,  // 125: ariadne.v1.SettingsService.ListFoundSetups:input_type -> ariadne.v1.ListFoundSetupsRequest
-	60,  // 126: ariadne.v1.SettingsService.UseFoundSetup:input_type -> ariadne.v1.UseFoundSetupRequest
-	68,  // 127: ariadne.v1.SettingsService.GetMcpSettings:input_type -> ariadne.v1.GetMcpSettingsRequest
-	70,  // 128: ariadne.v1.SettingsService.SaveMcpSettings:input_type -> ariadne.v1.SaveMcpSettingsRequest
-	72,  // 129: ariadne.v1.SettingsService.CheckMcpServer:input_type -> ariadne.v1.CheckMcpServerRequest
-	81,  // 130: ariadne.v1.SettingsService.GetNotificationSettings:input_type -> ariadne.v1.GetNotificationSettingsRequest
-	83,  // 131: ariadne.v1.SettingsService.SaveNotificationSettings:input_type -> ariadne.v1.SaveNotificationSettingsRequest
-	85,  // 132: ariadne.v1.SettingsService.SubscribePush:input_type -> ariadne.v1.SubscribePushRequest
-	87,  // 133: ariadne.v1.SettingsService.UnsubscribePush:input_type -> ariadne.v1.UnsubscribePushRequest
-	89,  // 134: ariadne.v1.SettingsService.DeletePushSubscription:input_type -> ariadne.v1.DeletePushSubscriptionRequest
-	91,  // 135: ariadne.v1.SettingsService.TestNotification:input_type -> ariadne.v1.TestNotificationRequest
-	93,  // 136: ariadne.v1.SettingsService.ReportNotificationPresence:input_type -> ariadne.v1.ReportNotificationPresenceRequest
-	8,   // 137: ariadne.v1.SettingsService.GetConcurrency:output_type -> ariadne.v1.GetConcurrencyResponse
-	10,  // 138: ariadne.v1.SettingsService.SaveConcurrency:output_type -> ariadne.v1.SaveConcurrencyResponse
-	14,  // 139: ariadne.v1.SettingsService.GetInputSettings:output_type -> ariadne.v1.GetInputSettingsResponse
-	16,  // 140: ariadne.v1.SettingsService.SaveInputSettings:output_type -> ariadne.v1.SaveInputSettingsResponse
-	23,  // 141: ariadne.v1.SettingsService.GetWorkSettings:output_type -> ariadne.v1.GetWorkSettingsResponse
-	25,  // 142: ariadne.v1.SettingsService.SaveWorkSettings:output_type -> ariadne.v1.SaveWorkSettingsResponse
-	30,  // 143: ariadne.v1.SettingsService.GetSearchSettings:output_type -> ariadne.v1.GetSearchSettingsResponse
-	32,  // 144: ariadne.v1.SettingsService.SaveSearchSettings:output_type -> ariadne.v1.SaveSearchSettingsResponse
-	34,  // 145: ariadne.v1.SettingsService.CheckSearchSettings:output_type -> ariadne.v1.CheckSearchSettingsResponse
-	46,  // 146: ariadne.v1.SettingsService.GetModelSettings:output_type -> ariadne.v1.GetModelSettingsResponse
-	48,  // 147: ariadne.v1.SettingsService.SaveModelSettings:output_type -> ariadne.v1.SaveModelSettingsResponse
-	54,  // 148: ariadne.v1.SettingsService.ListProviderModels:output_type -> ariadne.v1.ListProviderModelsResponse
-	56,  // 149: ariadne.v1.SettingsService.GetModelInfo:output_type -> ariadne.v1.GetModelInfoResponse
-	59,  // 150: ariadne.v1.SettingsService.ListFoundSetups:output_type -> ariadne.v1.ListFoundSetupsResponse
-	61,  // 151: ariadne.v1.SettingsService.UseFoundSetup:output_type -> ariadne.v1.UseFoundSetupResponse
-	69,  // 152: ariadne.v1.SettingsService.GetMcpSettings:output_type -> ariadne.v1.GetMcpSettingsResponse
-	71,  // 153: ariadne.v1.SettingsService.SaveMcpSettings:output_type -> ariadne.v1.SaveMcpSettingsResponse
-	73,  // 154: ariadne.v1.SettingsService.CheckMcpServer:output_type -> ariadne.v1.CheckMcpServerResponse
-	82,  // 155: ariadne.v1.SettingsService.GetNotificationSettings:output_type -> ariadne.v1.GetNotificationSettingsResponse
-	84,  // 156: ariadne.v1.SettingsService.SaveNotificationSettings:output_type -> ariadne.v1.SaveNotificationSettingsResponse
-	86,  // 157: ariadne.v1.SettingsService.SubscribePush:output_type -> ariadne.v1.SubscribePushResponse
-	88,  // 158: ariadne.v1.SettingsService.UnsubscribePush:output_type -> ariadne.v1.UnsubscribePushResponse
-	90,  // 159: ariadne.v1.SettingsService.DeletePushSubscription:output_type -> ariadne.v1.DeletePushSubscriptionResponse
-	92,  // 160: ariadne.v1.SettingsService.TestNotification:output_type -> ariadne.v1.TestNotificationResponse
-	94,  // 161: ariadne.v1.SettingsService.ReportNotificationPresence:output_type -> ariadne.v1.ReportNotificationPresenceResponse
-	137, // [137:162] is the sub-list for method output_type
-	112, // [112:137] is the sub-list for method input_type
-	112, // [112:112] is the sub-list for extension type_name
-	112, // [112:112] is the sub-list for extension extendee
-	0,   // [0:112] is the sub-list for field type_name
+	0,   // 108: ariadne.v1.StatusBarProviderView.title:type_name -> ariadne.v1.LocalizedText
+	0,   // 109: ariadne.v1.StatusBarProviderView.description:type_name -> ariadne.v1.LocalizedText
+	5,   // 110: ariadne.v1.StatusBarProviderView.settings:type_name -> ariadne.v1.SettingsSchema
+	118, // 111: ariadne.v1.StatusBarProviderView.values:type_name -> google.protobuf.Struct
+	118, // 112: ariadne.v1.StatusBarProviderInput.values:type_name -> google.protobuf.Struct
+	95,  // 113: ariadne.v1.StatusBarSettings.entries:type_name -> ariadne.v1.StatusBarEntryConfig
+	96,  // 114: ariadne.v1.StatusBarSettings.providers:type_name -> ariadne.v1.StatusBarProviderView
+	98,  // 115: ariadne.v1.GetStatusBarSettingsResponse.status_bar:type_name -> ariadne.v1.StatusBarSettings
+	95,  // 116: ariadne.v1.SaveStatusBarSettingsRequest.entries:type_name -> ariadne.v1.StatusBarEntryConfig
+	116, // 117: ariadne.v1.SaveStatusBarSettingsRequest.providers:type_name -> ariadne.v1.SaveStatusBarSettingsRequest.ProvidersEntry
+	98,  // 118: ariadne.v1.SaveStatusBarSettingsResponse.status_bar:type_name -> ariadne.v1.StatusBarSettings
+	97,  // 119: ariadne.v1.CheckStatusBarProviderRequest.draft:type_name -> ariadne.v1.StatusBarProviderInput
+	0,   // 120: ariadne.v1.CheckStatusBarProviderResponse.message:type_name -> ariadne.v1.LocalizedText
+	120, // 121: ariadne.v1.RefreshStatusBarResponse.update:type_name -> ariadne.v1.StatusBarUpdate
+	4,   // 122: ariadne.v1.SettingsSchema.PropertiesEntry.value:type_name -> ariadne.v1.SettingField
+	118, // 123: ariadne.v1.SaveSearchSettingsRequest.ServicesEntry.value:type_name -> google.protobuf.Struct
+	118, // 124: ariadne.v1.CheckSearchSettingsRequest.ServicesEntry.value:type_name -> google.protobuf.Struct
+	79,  // 125: ariadne.v1.SaveNotificationSettingsRequest.NotifiersEntry.value:type_name -> ariadne.v1.NotifierServiceInput
+	97,  // 126: ariadne.v1.SaveStatusBarSettingsRequest.ProvidersEntry.value:type_name -> ariadne.v1.StatusBarProviderInput
+	7,   // 127: ariadne.v1.SettingsService.GetConcurrency:input_type -> ariadne.v1.GetConcurrencyRequest
+	9,   // 128: ariadne.v1.SettingsService.SaveConcurrency:input_type -> ariadne.v1.SaveConcurrencyRequest
+	13,  // 129: ariadne.v1.SettingsService.GetInputSettings:input_type -> ariadne.v1.GetInputSettingsRequest
+	15,  // 130: ariadne.v1.SettingsService.SaveInputSettings:input_type -> ariadne.v1.SaveInputSettingsRequest
+	22,  // 131: ariadne.v1.SettingsService.GetWorkSettings:input_type -> ariadne.v1.GetWorkSettingsRequest
+	24,  // 132: ariadne.v1.SettingsService.SaveWorkSettings:input_type -> ariadne.v1.SaveWorkSettingsRequest
+	29,  // 133: ariadne.v1.SettingsService.GetSearchSettings:input_type -> ariadne.v1.GetSearchSettingsRequest
+	31,  // 134: ariadne.v1.SettingsService.SaveSearchSettings:input_type -> ariadne.v1.SaveSearchSettingsRequest
+	33,  // 135: ariadne.v1.SettingsService.CheckSearchSettings:input_type -> ariadne.v1.CheckSearchSettingsRequest
+	45,  // 136: ariadne.v1.SettingsService.GetModelSettings:input_type -> ariadne.v1.GetModelSettingsRequest
+	47,  // 137: ariadne.v1.SettingsService.SaveModelSettings:input_type -> ariadne.v1.SaveModelSettingsRequest
+	53,  // 138: ariadne.v1.SettingsService.ListProviderModels:input_type -> ariadne.v1.ListProviderModelsRequest
+	55,  // 139: ariadne.v1.SettingsService.GetModelInfo:input_type -> ariadne.v1.GetModelInfoRequest
+	58,  // 140: ariadne.v1.SettingsService.ListFoundSetups:input_type -> ariadne.v1.ListFoundSetupsRequest
+	60,  // 141: ariadne.v1.SettingsService.UseFoundSetup:input_type -> ariadne.v1.UseFoundSetupRequest
+	68,  // 142: ariadne.v1.SettingsService.GetMcpSettings:input_type -> ariadne.v1.GetMcpSettingsRequest
+	70,  // 143: ariadne.v1.SettingsService.SaveMcpSettings:input_type -> ariadne.v1.SaveMcpSettingsRequest
+	72,  // 144: ariadne.v1.SettingsService.CheckMcpServer:input_type -> ariadne.v1.CheckMcpServerRequest
+	81,  // 145: ariadne.v1.SettingsService.GetNotificationSettings:input_type -> ariadne.v1.GetNotificationSettingsRequest
+	83,  // 146: ariadne.v1.SettingsService.SaveNotificationSettings:input_type -> ariadne.v1.SaveNotificationSettingsRequest
+	85,  // 147: ariadne.v1.SettingsService.SubscribePush:input_type -> ariadne.v1.SubscribePushRequest
+	87,  // 148: ariadne.v1.SettingsService.UnsubscribePush:input_type -> ariadne.v1.UnsubscribePushRequest
+	89,  // 149: ariadne.v1.SettingsService.DeletePushSubscription:input_type -> ariadne.v1.DeletePushSubscriptionRequest
+	91,  // 150: ariadne.v1.SettingsService.TestNotification:input_type -> ariadne.v1.TestNotificationRequest
+	93,  // 151: ariadne.v1.SettingsService.ReportNotificationPresence:input_type -> ariadne.v1.ReportNotificationPresenceRequest
+	99,  // 152: ariadne.v1.SettingsService.GetStatusBarSettings:input_type -> ariadne.v1.GetStatusBarSettingsRequest
+	101, // 153: ariadne.v1.SettingsService.SaveStatusBarSettings:input_type -> ariadne.v1.SaveStatusBarSettingsRequest
+	103, // 154: ariadne.v1.SettingsService.CheckStatusBarProvider:input_type -> ariadne.v1.CheckStatusBarProviderRequest
+	105, // 155: ariadne.v1.SettingsService.RefreshStatusBar:input_type -> ariadne.v1.RefreshStatusBarRequest
+	8,   // 156: ariadne.v1.SettingsService.GetConcurrency:output_type -> ariadne.v1.GetConcurrencyResponse
+	10,  // 157: ariadne.v1.SettingsService.SaveConcurrency:output_type -> ariadne.v1.SaveConcurrencyResponse
+	14,  // 158: ariadne.v1.SettingsService.GetInputSettings:output_type -> ariadne.v1.GetInputSettingsResponse
+	16,  // 159: ariadne.v1.SettingsService.SaveInputSettings:output_type -> ariadne.v1.SaveInputSettingsResponse
+	23,  // 160: ariadne.v1.SettingsService.GetWorkSettings:output_type -> ariadne.v1.GetWorkSettingsResponse
+	25,  // 161: ariadne.v1.SettingsService.SaveWorkSettings:output_type -> ariadne.v1.SaveWorkSettingsResponse
+	30,  // 162: ariadne.v1.SettingsService.GetSearchSettings:output_type -> ariadne.v1.GetSearchSettingsResponse
+	32,  // 163: ariadne.v1.SettingsService.SaveSearchSettings:output_type -> ariadne.v1.SaveSearchSettingsResponse
+	34,  // 164: ariadne.v1.SettingsService.CheckSearchSettings:output_type -> ariadne.v1.CheckSearchSettingsResponse
+	46,  // 165: ariadne.v1.SettingsService.GetModelSettings:output_type -> ariadne.v1.GetModelSettingsResponse
+	48,  // 166: ariadne.v1.SettingsService.SaveModelSettings:output_type -> ariadne.v1.SaveModelSettingsResponse
+	54,  // 167: ariadne.v1.SettingsService.ListProviderModels:output_type -> ariadne.v1.ListProviderModelsResponse
+	56,  // 168: ariadne.v1.SettingsService.GetModelInfo:output_type -> ariadne.v1.GetModelInfoResponse
+	59,  // 169: ariadne.v1.SettingsService.ListFoundSetups:output_type -> ariadne.v1.ListFoundSetupsResponse
+	61,  // 170: ariadne.v1.SettingsService.UseFoundSetup:output_type -> ariadne.v1.UseFoundSetupResponse
+	69,  // 171: ariadne.v1.SettingsService.GetMcpSettings:output_type -> ariadne.v1.GetMcpSettingsResponse
+	71,  // 172: ariadne.v1.SettingsService.SaveMcpSettings:output_type -> ariadne.v1.SaveMcpSettingsResponse
+	73,  // 173: ariadne.v1.SettingsService.CheckMcpServer:output_type -> ariadne.v1.CheckMcpServerResponse
+	82,  // 174: ariadne.v1.SettingsService.GetNotificationSettings:output_type -> ariadne.v1.GetNotificationSettingsResponse
+	84,  // 175: ariadne.v1.SettingsService.SaveNotificationSettings:output_type -> ariadne.v1.SaveNotificationSettingsResponse
+	86,  // 176: ariadne.v1.SettingsService.SubscribePush:output_type -> ariadne.v1.SubscribePushResponse
+	88,  // 177: ariadne.v1.SettingsService.UnsubscribePush:output_type -> ariadne.v1.UnsubscribePushResponse
+	90,  // 178: ariadne.v1.SettingsService.DeletePushSubscription:output_type -> ariadne.v1.DeletePushSubscriptionResponse
+	92,  // 179: ariadne.v1.SettingsService.TestNotification:output_type -> ariadne.v1.TestNotificationResponse
+	94,  // 180: ariadne.v1.SettingsService.ReportNotificationPresence:output_type -> ariadne.v1.ReportNotificationPresenceResponse
+	100, // 181: ariadne.v1.SettingsService.GetStatusBarSettings:output_type -> ariadne.v1.GetStatusBarSettingsResponse
+	102, // 182: ariadne.v1.SettingsService.SaveStatusBarSettings:output_type -> ariadne.v1.SaveStatusBarSettingsResponse
+	104, // 183: ariadne.v1.SettingsService.CheckStatusBarProvider:output_type -> ariadne.v1.CheckStatusBarProviderResponse
+	106, // 184: ariadne.v1.SettingsService.RefreshStatusBar:output_type -> ariadne.v1.RefreshStatusBarResponse
+	156, // [156:185] is the sub-list for method output_type
+	127, // [127:156] is the sub-list for method input_type
+	127, // [127:127] is the sub-list for extension type_name
+	127, // [127:127] is the sub-list for extension extendee
+	0,   // [0:127] is the sub-list for field type_name
 }
 
 func init() { file_ariadne_v1_settings_proto_init() }
@@ -6633,6 +7470,7 @@ func file_ariadne_v1_settings_proto_init() {
 		return
 	}
 	file_ariadne_v1_common_proto_init()
+	file_ariadne_v1_statusbar_proto_init()
 	file_ariadne_v1_settings_proto_msgTypes[2].OneofWrappers = []any{}
 	file_ariadne_v1_settings_proto_msgTypes[4].OneofWrappers = []any{}
 	file_ariadne_v1_settings_proto_msgTypes[20].OneofWrappers = []any{}
@@ -6665,13 +7503,18 @@ func file_ariadne_v1_settings_proto_init() {
 	file_ariadne_v1_settings_proto_msgTypes[91].OneofWrappers = []any{}
 	file_ariadne_v1_settings_proto_msgTypes[92].OneofWrappers = []any{}
 	file_ariadne_v1_settings_proto_msgTypes[93].OneofWrappers = []any{}
+	file_ariadne_v1_settings_proto_msgTypes[96].OneofWrappers = []any{}
+	file_ariadne_v1_settings_proto_msgTypes[103].OneofWrappers = []any{}
+	file_ariadne_v1_settings_proto_msgTypes[104].OneofWrappers = []any{}
+	file_ariadne_v1_settings_proto_msgTypes[105].OneofWrappers = []any{}
+	file_ariadne_v1_settings_proto_msgTypes[106].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ariadne_v1_settings_proto_rawDesc), len(file_ariadne_v1_settings_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   104,
+			NumMessages:   117,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

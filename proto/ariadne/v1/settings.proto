@@ -3,6 +3,7 @@ syntax = "proto3";
 package ariadne.v1;
 
 import "ariadne/v1/common.proto";
+import "ariadne/v1/statusbar.proto";
 import "google/protobuf/struct.proto";
 
 // SettingsService manages application-wide settings, models, search, work rules,
@@ -33,6 +34,10 @@ service SettingsService {
   rpc DeletePushSubscription(DeletePushSubscriptionRequest) returns (DeletePushSubscriptionResponse);
   rpc TestNotification(TestNotificationRequest) returns (TestNotificationResponse);
   rpc ReportNotificationPresence(ReportNotificationPresenceRequest) returns (ReportNotificationPresenceResponse);
+  rpc GetStatusBarSettings(GetStatusBarSettingsRequest) returns (GetStatusBarSettingsResponse);
+  rpc SaveStatusBarSettings(SaveStatusBarSettingsRequest) returns (SaveStatusBarSettingsResponse);
+  rpc CheckStatusBarProvider(CheckStatusBarProviderRequest) returns (CheckStatusBarProviderResponse);
+  rpc RefreshStatusBar(RefreshStatusBarRequest) returns (RefreshStatusBarResponse);
 }
 
 // LocalizedText maps BCP-47 locale tags (e.g. "zh-CN", "en") to display text.
@@ -619,4 +624,78 @@ message ReportNotificationPresenceRequest {
 
 message ReportNotificationPresenceResponse {
   bool ok = 1;
+}
+
+// --- Status Bar ---
+
+message StatusBarEntryConfig {
+  string id = 1;
+  bool enabled = 2;
+  string scope = 3;
+  string align = 4;
+}
+
+message StatusBarProviderView {
+  string kind = 1;
+  LocalizedText title = 2;
+  optional LocalizedText description = 3;
+  SettingsSchema settings = 4;
+  string scope = 5;
+  string cache_scope = 6;
+  int32 min_interval_sec = 7;
+  bool uses_network = 8;
+  bool supports_check = 9;
+  optional string plugin_id = 10;
+  google.protobuf.Struct values = 11;
+  repeated string secrets_set = 12;
+  bool ready = 13;
+  optional string last_error = 14;
+}
+
+message StatusBarProviderInput {
+  google.protobuf.Struct values = 1;
+}
+
+message StatusBarSettings {
+  bool enabled = 1;
+  repeated StatusBarEntryConfig entries = 2;
+  repeated StatusBarProviderView providers = 3;
+}
+
+message GetStatusBarSettingsRequest {}
+
+message GetStatusBarSettingsResponse {
+  StatusBarSettings status_bar = 1;
+}
+
+message SaveStatusBarSettingsRequest {
+  bool enabled = 1;
+  repeated StatusBarEntryConfig entries = 2;
+  map<string, StatusBarProviderInput> providers = 3;
+}
+
+message SaveStatusBarSettingsResponse {
+  StatusBarSettings status_bar = 1;
+}
+
+message CheckStatusBarProviderRequest {
+  string kind = 1;
+  optional StatusBarProviderInput draft = 2;
+}
+
+message CheckStatusBarProviderResponse {
+  bool ok = 1;
+  optional int32 status = 2;
+  optional LocalizedText message = 3;
+}
+
+message RefreshStatusBarRequest {
+  string conversation_id = 1;
+  optional string provider_kind = 2;
+  bool force = 3;
+}
+
+message RefreshStatusBarResponse {
+  bool ok = 1;
+  optional StatusBarUpdate update = 2;
 }
