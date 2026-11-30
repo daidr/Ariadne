@@ -336,7 +336,7 @@ function modelBrief(model: DraftModel) {
                 {{ tm(problemOf(model)!) }}
               </DouText>
               <template v-if="model.open">
-                <DouDivider />
+                <DouDivider class="settings-model-divider" />
                 <div class="settings-model-more">
                   <div class="settings-model-grid">
                     <DouFormItem :label="t('settings.contextTokens')">
@@ -371,7 +371,7 @@ function modelBrief(model: DraftModel) {
                       :placeholder="t('settings.modelNotePlaceholder')"
                     />
                   </DouFormItem>
-                  <DouDivider />
+                  <DouDivider class="settings-model-divider" />
                   <div class="settings-price-section">
                     <DouSpace justify="between" align="center" wrap block>
                       <DouText size="sm" weight="medium" variant="secondary">
@@ -552,6 +552,10 @@ function modelBrief(model: DraftModel) {
   flex-direction: column;
   gap: 10px;
   min-width: 0;
+}
+
+.settings-model-divider {
+  --dou-divider-spacing: 0px;
 }
 
 .settings-model-row {

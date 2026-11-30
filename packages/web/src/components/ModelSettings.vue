@@ -1244,7 +1244,7 @@ async function saveModels(): Promise<boolean> {
                 </template>
               </DouMenu>
 
-              <DouDivider />
+              <DouDivider class="model-master-divider" />
 
               <DouSpace justify="between" align="center" block class="model-master-head">
                 <DouSpace :size="6" align="center">
@@ -1521,6 +1521,10 @@ async function saveModels(): Promise<boolean> {
 .model-master-head {
   flex: none;
   padding-inline: 2px;
+}
+
+.model-master-divider {
+  --dou-divider-spacing: 0px;
 }
 
 .model-provider-scroll {

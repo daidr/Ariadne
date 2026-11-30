@@ -106,7 +106,7 @@ const emit = defineEmits<{
     </DouForm>
 
     <template v-if="overviewModels.length">
-      <DouDivider />
+      <DouDivider class="roles-divider" />
       <section class="roles-overview">
         <DouSpace :size="6" align="center">
           <DouText size="sm" weight="medium">{{ t('settings.configuredModels') }}</DouText>
@@ -156,6 +156,10 @@ const emit = defineEmits<{
 
 .roles-slots {
   max-width: 160px;
+}
+
+.roles-divider {
+  --dou-divider-spacing: 0px;
 }
 
 .roles-overview {
