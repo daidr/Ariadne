@@ -1,5 +1,13 @@
 # 更新日志
 
+## 0.1.0-alpha.29 (2026-11-30)
+
+- refactor(web): 重构模型与提供方配置为主从分栏工作台 (#295)
+- feat(statusbar): 新增插件化会话状态栏与设置页签 (#296)
+- feat(compaction): 压缩摘要请求复用会话热前缀缓存 (#293)
+- feat(runner,browser): 将大工具输出落盘机制推广至 MCP 与 browser 工具 (#292)
+- Merge pull request #290 from daidr/release/alpha
+
 ## 0.1.0-alpha.28 (2026-11-29)
 
 - feat(providers): support request template variables and per-header secret toggle (#291)
