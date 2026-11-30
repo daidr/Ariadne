@@ -22,6 +22,12 @@ import (
 	"github.com/daidr/Ariadne/internal/textutil"
 )
 
+const (
+	maxBrowserTextUnits = 1 << 20
+	maxSnapshotLines    = 4000
+	maxSnapshotBytes    = 512 << 10
+)
+
 type Action struct {
 	Name, URL, ColorScheme, Text, Key, Option, Script string
 	Width, Height, Ref, By, Millis                    int
@@ -162,7 +168,7 @@ func (p *Page) act(ctx context.Context, action Action) (Result, error) {
 		return p.selectOption(ctx, action.Ref, action.Option)
 	case "evaluate":
 		source, _ := json.Marshal(action.Script)
-		out, err := chromedp.Run(ctx, chromedp.Evaluate[string]("(async()=>{const v=await(0,eval)("+string(source)+");return (JSON.stringify(v)??'null').slice(0,20000)})()", chromedp.EvalAwaitPromise))
+		out, err := chromedp.Run(ctx, chromedp.Evaluate[string](fmt.Sprintf("(async()=>{const v=await(0,eval)(%s);return (JSON.stringify(v)??'null').slice(0,%d)})()", string(source), maxBrowserTextUnits), chromedp.EvalAwaitPromise))
 		return Result{Text: out}, err
 	case "console", "network":
 		p.logMu.Lock()
@@ -175,7 +181,7 @@ func (p *Page) act(ctx context.Context, action Action) (Result, error) {
 		if result == "" {
 			result = "No messages."
 		}
-		return Result{Text: textutil.HeadUnits(result, 20000)}, nil
+		return Result{Text: textutil.HeadUnits(result, maxBrowserTextUnits)}, nil
 	case "screenshot":
 		return p.screenshot(ctx, action)
 	}
@@ -217,7 +223,7 @@ func (p *Page) snapshot(ctx context.Context) (string, error) {
 		}
 		out.WriteByte('\n')
 		lines++
-		if lines == 400 || out.Len() > 20000 {
+		if lines == maxSnapshotLines || out.Len() > maxSnapshotBytes {
 			out.WriteString("[Snapshot truncated]\n")
 			break
 		}

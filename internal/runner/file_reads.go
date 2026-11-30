@@ -34,6 +34,40 @@ func (turn *turn) readFileTool() tool {
 	return entry
 }
 
+func requireToolOutputSource(input args) error {
+	if text(input, "source") != toolOutputSourceName {
+		return errors.New(`no workspace file source is configured; pass source="tool-output" to read saved tool outputs`)
+	}
+	return nil
+}
+
+func (turn *turn) toolOutputReadFileTool() tool {
+	sourceField := args{"type": "string", "enum": []string{toolOutputSourceName}, "description": `Pass "tool-output" to read saved tool outputs from this conversation.`}
+	entry := specification("read_file", `Read numbered lines of a saved tool output file using source="tool-output" (defaults to 2000 lines or 50 KiB per call; offset is 1-based). Use the returned offset for more lines.`,
+		args{"path": field("string"), "source": sourceField, "offset": field("integer"), "limit": field("integer")},
+		[]string{"path", "source"}, nil)
+	entry.readOnly = true
+	entry.call = func(ctx context.Context, input args) (string, []any, error) {
+		if err := requireToolOutputSource(input); err != nil {
+			return "", nil, err
+		}
+		return turn.readFile(ctx, input)
+	}
+	return entry
+}
+
+func (turn *turn) toolOutputSearchTool() tool {
+	sourceField := args{"type": "string", "enum": []string{toolOutputSourceName}, "description": `Pass "tool-output" to search saved tool outputs from this conversation.`}
+	return readOnlySpec("search", `Search saved tool output files using source="tool-output" for a regular expression. Results include file paths and matching line numbers.`,
+		args{"path": field("string"), "source": sourceField, "pattern": field("string"), "glob": field("string"), "ignoreCase": field("boolean")},
+		[]string{"pattern", "source"}, func(ctx context.Context, input args) (string, error) {
+			if err := requireToolOutputSource(input); err != nil {
+				return "", err
+			}
+			return turn.searchFiles(ctx, input)
+		})
+}
+
 func workspaceImageType(path string) string {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".png":
@@ -60,7 +94,7 @@ func (turn *turn) readFile(ctx context.Context, input args) (string, []any, erro
 	image := workspaceImageType(path)
 	textMaxBytes := int64(1 << 20)
 	if _, ok := view.(*toolOutputView); ok {
-		textMaxBytes = maxSavedCommandOutputBytes
+		textMaxBytes = maxSavedToolOutputBytes
 	}
 	readMaxBytes := textMaxBytes
 	if image != "" {

@@ -114,3 +114,36 @@ func TestBrowserFlagsEnableScreenshotSurfaceAndDisableGPUOnWindows(t *testing.T)
 		}
 	}
 }
+
+func TestBrowserConsoleAndNetworkPreserveLargeLogs(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	p := &Page{}
+	for i := 0; i < 80; i++ {
+		line := fmt.Sprintf("entry-%03d %s", i, strings.Repeat("x", 500))
+		p.console.add(line)
+		p.network.add("200 GET https://example.test/" + line)
+	}
+
+	consoleRes, err := p.act(ctx, Action{Name: "console", All: true})
+	if err != nil {
+		t.Fatalf("console act failed: %v", err)
+	}
+	if len(consoleRes.Text) <= 30_000 {
+		t.Fatalf("expected console log > 30000 bytes to reach runner tool-output layer, got %d", len(consoleRes.Text))
+	}
+	if !strings.Contains(consoleRes.Text, "entry-000") || !strings.Contains(consoleRes.Text, "entry-079") {
+		t.Fatal("console log lost head or tail entries prematurely")
+	}
+
+	networkRes, err := p.act(ctx, Action{Name: "network", All: true})
+	if err != nil {
+		t.Fatalf("network act failed: %v", err)
+	}
+	if len(networkRes.Text) <= 30_000 {
+		t.Fatalf("expected network log > 30000 bytes to reach runner tool-output layer, got %d", len(networkRes.Text))
+	}
+	if !strings.Contains(networkRes.Text, "entry-000") || !strings.Contains(networkRes.Text, "entry-079") {
+		t.Fatal("network log lost head or tail entries prematurely")
+	}
+}

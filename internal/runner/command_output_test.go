@@ -262,3 +262,122 @@ func TestCommandOutputMultibyteUTF16Consistency(t *testing.T) {
 		}
 	})
 }
+
+func TestSafeToolOutputFilePrefixesAndPruneAllKinds(t *testing.T) {
+	t.Parallel()
+	for _, valid := range []string{"cmd-1-abcd1234.txt", "mcp-1-abcd1234.txt", "browser-1-abcd1234.txt", "tool-1-abcd1234.txt", "mcp-a.txt"} {
+		if !isSafeToolOutputFile(valid) {
+			t.Fatalf("expected %q to be accepted as safe tool-output filename", valid)
+		}
+	}
+	for _, invalid := range []string{
+		"", "cmd-.txt", "mcp-.txt", "browser-.txt", "tool-.txt",
+		"secret.txt", "mcp-1.png", "../mcp-1.txt", "sub/mcp-1.txt", "mcp-..txt",
+		"browser-1.txt/evil", "cmd-1\n.txt", strings.Repeat("a", 130) + ".txt",
+	} {
+		if isSafeToolOutputFile(invalid) {
+			t.Fatalf("expected %q to be rejected as unsafe tool-output filename", invalid)
+		}
+	}
+
+	root := filepath.Join(t.TempDir(), toolOutputDirName)
+	convDir := filepath.Join(root, "thr_all_kinds")
+	if err := os.MkdirAll(convDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	expired := now.Add(-(toolOutputMaxAge + time.Hour))
+	fresh := now.Add(-time.Hour)
+
+	expiredFiles := []string{
+		filepath.Join(convDir, "cmd-old-11111111.txt"),
+		filepath.Join(convDir, "mcp-old-22222222.txt"),
+		filepath.Join(convDir, "browser-old-33333333.txt"),
+		filepath.Join(convDir, "tool-old-44444444.txt"),
+	}
+	freshFile := filepath.Join(convDir, "mcp-fresh-55555555.txt")
+	unmanagedFile := filepath.Join(convDir, "keep-me.txt")
+
+	for _, p := range append(append([]string{}, expiredFiles...), freshFile, unmanagedFile) {
+		if err := os.WriteFile(p, []byte("payload\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range append(append([]string{}, expiredFiles...), unmanagedFile) {
+		if err := os.Chtimes(p, expired, expired); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chtimes(freshFile, fresh, fresh); err != nil {
+		t.Fatal(err)
+	}
+
+	pruneToolOutputDir(root, now, toolOutputMaxAge)
+
+	for _, p := range expiredFiles {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("expected expired file %s to be pruned, stat err = %v", p, err)
+		}
+	}
+	for _, p := range []string{freshFile, unmanagedFile} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("expected %s to remain, stat err = %v", p, err)
+		}
+	}
+}
+
+func TestFormatToolTextOutputThresholdBoundaryAndCap(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	home := t.TempDir()
+	active := &turn{
+		Runner:       &Runner{Home: home},
+		conversation: core.ConversationView{ID: "thr_boundary", ProjectID: "prj_1", Role: "thread"},
+	}
+
+	// Exact limit (2000 UTF-16 units) must not truncate or persist.
+	exact := strings.Repeat("a", 2000)
+	gotExact := active.formatToolTextOutput("tool", exact, 2000)
+	if gotExact.truncated || gotExact.savedName != "" || gotExact.footer != "" || gotExact.excerpt != exact {
+		t.Fatalf("expected exact-limit output not to truncate: %+v", gotExact)
+	}
+	dir := filepath.Join(home, toolOutputDirName, "thr_boundary")
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("expected no tool-output dir at exact limit, stat err = %v", err)
+	}
+
+	// One UTF-16 unit over limit must truncate and persist.
+	over := strings.Repeat("a", 2001)
+	gotOver := active.formatToolTextOutput("tool", over, 2000)
+	if !gotOver.truncated || gotOver.savedName == "" || !strings.HasPrefix(gotOver.savedName, "tool-") {
+		t.Fatalf("expected over-limit output to truncate and persist: %+v", gotOver)
+	}
+	if gotUnits := outputUnits(gotOver.excerpt) + outputUnits(gotOver.footer); gotUnits > 2000 {
+		t.Fatalf("truncated output exceeded 2000 UTF-16 units: got %d", gotUnits)
+	}
+	if !strings.Contains(gotOver.excerpt, "bytes omitted") || strings.Contains(gotOver.excerpt, "0 lines /") {
+		t.Fatalf("unexpected single-line truncation notice: %q", gotOver.excerpt)
+	}
+
+	// Oversized payload (> 4 MiB) is capped on disk while remaining readable via source="tool-output".
+	huge := "HUGE_HEAD\n" + strings.Repeat("0123456789abcdef\n", 300_000) + "HUGE_TAIL\n"
+	if len(huge) <= maxSavedToolOutputBytes {
+		t.Fatalf("bad test fixture size: %d", len(huge))
+	}
+	gotHuge := active.formatToolTextOutput("mcp", huge, 2000)
+	if !gotHuge.truncated || gotHuge.savedName == "" {
+		t.Fatalf("expected huge output to persist: %+v", gotHuge)
+	}
+	savedPath := filepath.Join(dir, gotHuge.savedName)
+	info, err := os.Stat(savedPath)
+	if err != nil {
+		t.Fatalf("stat huge saved output: %v", err)
+	}
+	if info.Size() > maxSavedToolOutputBytes {
+		t.Fatalf("saved output exceeded 4 MiB cap: %d", info.Size())
+	}
+	tailHit, err := active.searchFiles(ctx, args{"source": toolOutputSourceName, "path": gotHuge.savedName, "pattern": "HUGE_TAIL"})
+	if err != nil || !strings.Contains(tailHit, "HUGE_TAIL") {
+		t.Fatalf("search for tail marker on capped output failed: %q, %v", tailHit, err)
+	}
+}
