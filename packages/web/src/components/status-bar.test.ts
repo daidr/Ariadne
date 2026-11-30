@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { DouForm } from 'dou-ui'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { api, type StatusBarItemView, type StatusBarSettings } from '../api'
 import { locale } from '../i18n'
@@ -183,18 +184,28 @@ describe('ConversationStatusBar component', () => {
     await flushPromises()
     expect(refreshSpy).toHaveBeenCalledWith('thr_1', { providerKind: undefined, force: true })
 
-    // Open quick config popover, toggle TTFT off, verify immediate save.
+    // Open quick config menu, toggle TTFT off, verify immediate save preserves unloaded plugins too.
+    state.statusBarSettings = makeSettings({
+      entries: [
+        ...defaultBuiltinEntries(),
+        { id: 'plugin:quota', enabled: true, scope: 'all', align: 'right' },
+        { id: 'plugin:unloaded', enabled: true, scope: 'all', align: 'right' },
+      ],
+    })
+    await flushPromises()
     await wrapper.find('[data-status-bar-config]').trigger('click')
     await flushPromises()
-    const ttftSwitch = document.body.querySelector<HTMLButtonElement>(
-      'button[role="switch"][aria-label="TTFT 首字延迟"]',
+    const ttftItem = document.body.querySelector<HTMLElement>(
+      '[data-status-bar-quick-entry="builtin.ttft"]',
     )
-    expect(ttftSwitch).toBeTruthy()
-    ttftSwitch!.click()
+    expect(ttftItem).toBeTruthy()
+    expect(ttftItem!.getAttribute('aria-checked')).toBe('true')
+    ttftItem!.click()
     await flushPromises()
     expect(saveSpy).toHaveBeenCalledTimes(1)
     const savedTTFT = saveSpy.mock.calls[0]![0].entries.find((e) => e.id === 'builtin.ttft')
     expect(savedTTFT?.enabled).toBe(false)
+    expect(saveSpy.mock.calls[0]![0].entries.some((e) => e.id === 'plugin:unloaded')).toBe(true)
 
     // Global disable hides the bar completely.
     state.statusBarSettings = makeSettings({ enabled: false })
@@ -226,10 +237,14 @@ describe('StatusBarSettings component', () => {
     expect(vm.dirty).toBe(false)
     expect(wrapper.find('[data-status-bar-entry="builtin.ttft"]').exists()).toBe(true)
     expect(wrapper.find('[data-status-bar-entry="plugin:quota"]').exists()).toBe(true)
+    // Provider settings fields must be wrapped inside DouForm so DouFormItem spacing applies.
+    expect(wrapper.findComponent(DouForm).exists()).toBe(true)
 
-    // Move second entry (builtin.tps) up to become first.
-    const tpsRow = wrapper.find('[data-status-bar-entry="builtin.tps"]')
-    await tpsRow.find('button[aria-label="上移"]').trigger('click')
+    // Reorder entries via DouSortable so builtin.tps becomes first.
+    const sortable = wrapper.findComponent({ name: 'DouSortable' })
+    expect(sortable.exists()).toBe(true)
+    const reordered = [initial.entries[1]!, initial.entries[0]!, ...initial.entries.slice(2)]
+    sortable.vm.$emit('update:modelValue', reordered)
     await flushPromises()
     expect(vm.dirty).toBe(true)
 
@@ -247,5 +262,41 @@ describe('StatusBarSettings component', () => {
     expect(saveSpy.mock.calls[0]![0].entries[0]!.id).toBe('builtin.tps')
     expect(vm.dirty).toBe(false)
     expect(state.statusBarSettings?.entries[0]!.id).toBe('builtin.tps')
+  })
+
+  test('removing an unloaded plugin entry marks dirty and persists removal on save', async () => {
+    const initial = makeSettings({
+      entries: [
+        ...defaultBuiltinEntries(),
+        { id: 'plugin:quota', enabled: true, scope: 'all', align: 'right' },
+        { id: 'plugin:gone', enabled: true, scope: 'thread', align: 'right' },
+      ],
+    })
+    vi.spyOn(api, 'getStatusBarSettings').mockResolvedValue(initial)
+    const saveSpy = vi.spyOn(api, 'saveStatusBarSettings').mockImplementation(async (input) => ({
+      enabled: input.enabled,
+      entries: input.entries,
+      providers: initial.providers,
+    }))
+
+    const wrapper = mount(StatusBarSettingsView, { attachTo: document.body })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    const vm = wrapper.vm as unknown as { dirty: boolean; save: () => Promise<boolean> }
+    expect(vm.dirty).toBe(false)
+    const goneRow = wrapper.find('[data-status-bar-entry="plugin:gone"]')
+    expect(goneRow.exists()).toBe(true)
+
+    await goneRow.find('button[aria-label="移除"]').trigger('click')
+    await flushPromises()
+    expect(vm.dirty).toBe(true)
+    expect(wrapper.find('[data-status-bar-entry="plugin:gone"]').exists()).toBe(false)
+
+    const ok = await vm.save()
+    expect(ok).toBe(true)
+    expect(saveSpy).toHaveBeenCalledTimes(1)
+    expect(saveSpy.mock.calls[0]![0].entries.some((e) => e.id === 'plugin:gone')).toBe(false)
+    expect(vm.dirty).toBe(false)
   })
 })

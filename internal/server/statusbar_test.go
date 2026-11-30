@@ -193,3 +193,164 @@ func TestStatusBarSettingsCheckRefreshAndStreamConnect(t *testing.T) {
 		t.Fatalf("did not receive replayed statusBar frame over StreamEvents (err=%v)", stream.Err())
 	}
 }
+
+func TestSaveWorkSettingsAndUpdateProjectRefreshStatusBar(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	now := time.UnixMilli(1800000000000)
+	repo, err := core.Open(t.Context(), core.Options{
+		Path: filepath.Join(dir, "ariadne.sqlite"),
+		Now:  func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+
+	if _, err := repo.Store.Append(t.Context(), []eventstore.NewEvent{
+		{Type: "project.created", ProjectID: "prj_u", Data: json.RawMessage(`{"name":"Alpha","coordinatorId":"crd_u"}`)},
+		{Type: "thread.created", ProjectID: "prj_u", Data: json.RawMessage(`{"threadId":"thr_u","title":"Thread U"}`)},
+		{Type: "turn.started", ProjectID: "prj_u", Data: json.RawMessage(`{"conversationId":"thr_u","turnId":"trn_u1","model":"gpt-test"}`)},
+		{Type: "turn.step", ProjectID: "prj_u", Data: json.RawMessage(`{"conversationId":"thr_u","sawSeq":1,"usage":{"input":50000,"output":500,"contextInput":50000}}`)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := settings.Open(filepath.Join(dir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Configure a model with 100k context so compactShare change directly affects builtin.context %.
+	if _, err := store.UpdateModels(settings.Object{
+		"providers": []any{
+			settings.Object{"id": "p1", "kind": "openai", "name": "P1", "settings": settings.Object{}},
+		},
+		"models": []any{
+			settings.Object{"id": "m1", "provider": "p1", "model": "gpt-test", "contextTokens": float64(100000)},
+		},
+		"roles": settings.Object{
+			"thread": settings.Object{"model": "m1"},
+		},
+	}, []sdk.ModelProviderInfo{{Kind: "openai"}}); err != nil {
+		t.Fatalf("UpdateModels: %v", err)
+	}
+
+	reg := statusbar.NewRegistry()
+	if _, err := reg.Register(sdk.StatusBarProvider{
+		Kind:       "proj-name",
+		Title:      sdk.LocalizedText{"en": "Project Name"},
+		CacheScope: statusbar.CacheScopeProject,
+		Render: func(_ context.Context, sbCtx sdk.StatusBarContext, _ map[string]any) ([]sdk.StatusBarItem, error) {
+			return []sdk.StatusBarItem{{ID: "name", Text: "P:" + sbCtx.Project.Name}}, nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.UpdateStatusBar(settings.Object{
+		"enabled": true,
+		"entries": []any{
+			settings.Object{"id": "builtin.context", "enabled": true, "scope": "all", "align": "left"},
+			settings.Object{"id": "plugin:proj-name", "enabled": true, "scope": "all", "align": "right"},
+		},
+	}, reg.Kinds(), reg.Validate); err != nil {
+		t.Fatal(err)
+	}
+
+	hub := realtime.NewHub()
+	defer hub.Close()
+	rt := realtime.NewState(hub)
+	sbService, err := statusbar.NewService(statusbar.Options{
+		Repository: repo,
+		Settings:   store,
+		Registry:   reg,
+		State:      rt,
+		Now:        func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	api, err := New(Options{
+		Repository: repo,
+		Settings:   store,
+		Hub:        hub,
+		State:      rt,
+		StatusBars: reg,
+		StatusBar:  sbService,
+		Token:      "test-token",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.Close()
+	srv := httptest.NewServer(api.handler)
+	defer srv.Close()
+
+	settingsClient := ariadnev1connect.NewSettingsServiceClient(
+		srv.Client(),
+		srv.URL+rpcPrefix,
+		connect.WithInterceptors(bearerClientInterceptor("test-token")),
+	)
+	projectClient := ariadnev1connect.NewProjectServiceClient(
+		srv.Client(),
+		srv.URL+rpcPrefix,
+		connect.WithInterceptors(bearerClientInterceptor("test-token")),
+	)
+
+	// Track thr_u with initial render (compactShare defaults to 0.75 => compactAt=75k => 50k/75k = 67%; project=Alpha).
+	initial, err := sbService.Refresh(t.Context(), "thr_u", "", true)
+	if err != nil {
+		t.Fatalf("initial Refresh: %v", err)
+	}
+	findText := func(items []statusbar.ItemView, id string) string {
+		for _, item := range items {
+			if item.ID == id {
+				return item.Text
+			}
+		}
+		return ""
+	}
+	if got := findText(initial.Items, "builtin.context"); got != "Ctx 67%" {
+		t.Fatalf("expected initial Ctx 67%%, got %q (%+v)", got, initial.Items)
+	}
+	if got := findText(initial.Items, "plugin:proj-name:name"); got != "P:Alpha" {
+		t.Fatalf("expected initial P:Alpha, got %q (%+v)", got, initial.Items)
+	}
+
+	waitSnapshot := func(wantID, wantText string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			for snap := range rt.Snapshots("prj_u") {
+				if snap.Kind == "statusBar" && snap.ConversationID == "thr_u" {
+					if upd, ok := snap.Value.(*statusbar.Update); ok && findText(upd.Items, wantID) == wantText {
+						return
+					}
+				}
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for statusBar %s=%q", wantID, wantText)
+	}
+
+	// 1. SaveWorkSettings lowers compactShare to 0.5 => compactAt=50k => 50k/50k = 100%.
+	newShare := 0.5
+	if _, err := settingsClient.SaveWorkSettings(t.Context(), connect.NewRequest(&ariadnev1.SaveWorkSettingsRequest{
+		Limits: &ariadnev1.WorkLimitsInput{CompactShare: &newShare},
+	})); err != nil {
+		t.Fatalf("SaveWorkSettings: %v", err)
+	}
+	waitSnapshot("builtin.context", "Ctx 100%")
+
+	// 2. UpdateProject renames project to Beta => project-scoped plugin refreshes to P:Beta.
+	newName := "Beta"
+	if _, err := projectClient.UpdateProject(t.Context(), connect.NewRequest(&ariadnev1.UpdateProjectRequest{
+		ProjectId: "prj_u",
+		Name:      &newName,
+	})); err != nil {
+		t.Fatalf("UpdateProject: %v", err)
+	}
+	waitSnapshot("plugin:proj-name:name", "P:Beta")
+}

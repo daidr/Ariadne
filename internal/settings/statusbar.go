@@ -145,9 +145,10 @@ func decodeStatusBarRaw(config Object) StatusBarConfig {
 }
 
 // resolveStatusBarEntries merges saved entry order/settings with all built-ins and
-// currently registered plugin providers, filtering out unknown/unloaded plugin IDs from
-// active views while preserving saved preferences in config.json.
-func resolveStatusBarEntries(saved []StatusBarEntryConfig, kinds []sdk.StatusBarProviderInfo) []StatusBarEntryConfig {
+// currently registered plugin providers. When includeUnloaded is true (used by
+// PublicStatusBar for the settings UI), previously saved entries for unloaded plugins
+// are retained in order so users can inspect or permanently remove them.
+func resolveStatusBarEntries(saved []StatusBarEntryConfig, kinds []sdk.StatusBarProviderInfo, includeUnloaded bool) []StatusBarEntryConfig {
 	knownKinds := make(map[string]sdk.StatusBarProviderInfo, len(kinds))
 	for _, info := range kinds {
 		knownKinds[info.Kind] = info
@@ -164,7 +165,7 @@ func resolveStatusBarEntries(saved []StatusBarEntryConfig, kinds []sdk.StatusBar
 			continue
 		}
 		if kind, ok := StatusBarPluginKind(entry.ID); ok {
-			if _, exists := knownKinds[kind]; exists {
+			if _, exists := knownKinds[kind]; exists || includeUnloaded {
 				seen[entry.ID] = true
 				out = append(out, entry)
 			}
@@ -193,7 +194,7 @@ func resolveStatusBarEntries(saved []StatusBarEntryConfig, kinds []sdk.StatusBar
 
 func (store *Store) StatusBar(kinds []sdk.StatusBarProviderInfo) StatusBarConfig {
 	raw := decodeStatusBarRaw(store.snapshot())
-	raw.Entries = resolveStatusBarEntries(raw.Entries, kinds)
+	raw.Entries = resolveStatusBarEntries(raw.Entries, kinds, false)
 	return raw
 }
 
@@ -228,7 +229,8 @@ func (store *Store) PublicStatusBar(
 	ready func(string, Object) bool,
 	lastError func(string) string,
 ) PublicStatusBarView {
-	cfg := store.StatusBar(kinds)
+	cfg := decodeStatusBarRaw(store.snapshot())
+	cfg.Entries = resolveStatusBarEntries(cfg.Entries, kinds, true)
 	providers := make([]PublicStatusBarProviderView, 0, len(kinds))
 	for _, info := range kinds {
 		stored := cfg.Providers[info.Kind]
@@ -356,6 +358,16 @@ func (store *Store) UpdateStatusBar(input Object, kinds []sdk.StatusBarProviderI
 			if !ok || len(items) > maxStatusBarEntries {
 				return bad("entries")
 			}
+			prevUnloaded := map[string]bool{}
+			for _, raw := range list(before["entries"]) {
+				prev := object(raw)
+				id := textutil.Trim(text(prev["id"]))
+				if kind, isPlugin := StatusBarPluginKind(id); isPlugin {
+					if _, known := statusBarProviderInfo(kinds, kind); !known {
+						prevUnloaded[id] = true
+					}
+				}
+			}
 			seen := map[string]bool{}
 			encoded := make([]any, 0, len(items))
 			for index, raw := range items {
@@ -370,7 +382,7 @@ func (store *Store) UpdateStatusBar(input Object, kinds []sdk.StatusBarProviderI
 					if !isPlugin {
 						return bad(at + ".id")
 					}
-					if _, known := statusBarProviderInfo(kinds, kind); !known {
+					if _, known := statusBarProviderInfo(kinds, kind); !known && !prevUnloaded[id] {
 						return bad(at + ".id")
 					}
 				}
@@ -389,21 +401,6 @@ func (store *Store) UpdateStatusBar(input Object, kinds []sdk.StatusBarProviderI
 					"scope":   scope,
 					"align":   align,
 				})
-			}
-			// Preserve previously saved entries for currently unloaded plugins at the tail
-			// so re-enabling a plugin retains its preferences.
-			for _, raw := range list(before["entries"]) {
-				prev := object(raw)
-				id := textutil.Trim(text(prev["id"]))
-				if id == "" || seen[id] {
-					continue
-				}
-				if kind, isPlugin := StatusBarPluginKind(id); isPlugin {
-					if _, known := statusBarProviderInfo(kinds, kind); !known {
-						seen[id] = true
-						encoded = append(encoded, cloneMap(prev))
-					}
-				}
 			}
 			next["entries"] = encoded
 		}

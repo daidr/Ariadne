@@ -7,7 +7,17 @@ import {
   SettingsIcon,
   SlidersIcon,
 } from '@dou-ui/icons'
-import { DouButton, DouPopover, DouSwitch, DouText, toast, useClipboard } from 'dou-ui'
+import {
+  DouButton,
+  DouDropdown,
+  DouDropdownGroup,
+  DouDropdownItem,
+  DouPopover,
+  DouStatusDot,
+  DouText,
+  toast,
+  useClipboard,
+} from 'dou-ui'
 import {
   computed,
   inject,
@@ -41,6 +51,7 @@ import {
   isBuiltinStatusBarId,
   pluginKindFromEntryId,
   scopeMatchesRole,
+  statusBarEntryIcon,
   statusBarEntryTitle,
   statusBarIconComponent,
 } from './status-bar-meta'
@@ -88,10 +99,18 @@ const quickEntries = computed<StatusBarEntryConfig[]>(() => {
   })
 })
 
+function horizontalPadding(element: HTMLElement): number {
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return 0
+  const style = window.getComputedStyle(element)
+  const left = Number.parseFloat(style.paddingLeft)
+  const right = Number.parseFloat(style.paddingRight)
+  return (Number.isFinite(left) ? left : 0) + (Number.isFinite(right) ? right : 0)
+}
+
 function measureLayout() {
   const bar = barRef.value
   if (bar) {
-    containerWidth.value = bar.clientWidth
+    containerWidth.value = Math.max(0, bar.clientWidth - horizontalPadding(bar))
   }
   const measure = measureRef.value
   if (!measure) return
@@ -225,14 +244,9 @@ async function runAction(item: StatusBarItemView, action?: StatusBarAction) {
 async function toggleQuickEntry(entryId: string, enabled: boolean) {
   const current = state.statusBarSettings
   if (!current || savingQuick.value) return
-  const loadedKinds = new Set(current.providers.map((provider) => provider.kind))
-  const nextEntries = current.entries
-    .filter((entry) => {
-      if (isBuiltinStatusBarId(entry.id)) return true
-      const kind = pluginKindFromEntryId(entry.id)
-      return kind !== null && loadedKinds.has(kind)
-    })
-    .map((entry) => (entry.id === entryId ? { ...entry, enabled } : { ...entry }))
+  const nextEntries = current.entries.map((entry) =>
+    entry.id === entryId ? { ...entry, enabled } : { ...entry },
+  )
 
   savingQuick.value = true
   try {
@@ -250,6 +264,7 @@ async function toggleQuickEntry(entryId: string, enabled: boolean) {
 }
 
 async function refreshAllNow() {
+  quickConfigOpen.value = false
   if (refreshing.value) return
   refreshing.value = true
   try {
@@ -286,7 +301,7 @@ function itemLabel(id: string): string {
         class="status-bar-item"
         :data-sb-measure-id="item.id"
       >
-        <span v-if="item.dot" class="status-bar-dot" />
+        <DouStatusDot v-if="item.dot" size="sm" :tone="item.tone" class="status-bar-dot" />
         <component
           :is="statusBarIconComponent(item.icon)"
           v-if="statusBarIconComponent(item.icon)"
@@ -311,14 +326,19 @@ function itemLabel(id: string): string {
           <button
             type="button"
             class="status-bar-item is-interactive"
-            :class="[`is-${item.tone}`, { 'is-streaming': item.streaming }]"
+            :class="[
+              `is-${item.tone}`,
+              { 'is-streaming': item.streaming, 'is-open': openDetailId === item.id },
+            ]"
             :title="item.tooltip"
             :data-status-bar-item="item.id"
           >
-            <span
+            <DouStatusDot
               v-if="item.dot"
+              size="sm"
+              :tone="item.tone"
+              :ripple="item.streaming"
               class="status-bar-dot"
-              :class="[`is-${item.tone}`, { 'is-streaming': item.streaming }]"
               aria-hidden="true"
             />
             <component
@@ -331,8 +351,32 @@ function itemLabel(id: string): string {
           </button>
           <template #content>
             <div class="status-bar-detail">
-              <div v-if="item.detail.title" class="status-bar-detail-title">
-                {{ item.detail.title }}
+              <div
+                v-if="item.detail.title || canRunAction(item.action)"
+                class="status-bar-detail-head"
+                :class="{ 'has-rows': item.detail.rows.length > 0 }"
+              >
+                <DouText
+                  v-if="item.detail.title"
+                  size="sm"
+                  weight="medium"
+                  class="status-bar-detail-title"
+                >
+                  {{ item.detail.title }}
+                </DouText>
+                <DouButton
+                  v-if="canRunAction(item.action)"
+                  size="xs"
+                  variant="ghost"
+                  class="status-bar-detail-action"
+                  :loading="item.action!.kind === 'refresh' && refreshing"
+                  @click="runAction(item, item.action)"
+                >
+                  <template #leading>
+                    <component :is="actionIcon(item.action!)" />
+                  </template>
+                  {{ actionLabel(item.action!) }}
+                </DouButton>
               </div>
               <div v-if="item.detail.rows.length" class="status-bar-detail-rows">
                 <div
@@ -349,19 +393,6 @@ function itemLabel(id: string): string {
                   </span>
                 </div>
               </div>
-              <div v-if="canRunAction(item.action)" class="status-bar-detail-footer">
-                <DouButton
-                  size="sm"
-                  variant="outline"
-                  :loading="item.action!.kind === 'refresh' && refreshing"
-                  @click="runAction(item, item.action)"
-                >
-                  <template #leading>
-                    <component :is="actionIcon(item.action!)" />
-                  </template>
-                  {{ actionLabel(item.action!) }}
-                </DouButton>
-              </div>
             </div>
           </template>
         </DouPopover>
@@ -375,10 +406,12 @@ function itemLabel(id: string): string {
           :data-status-bar-item="item.id"
           @click="runAction(item, item.action)"
         >
-          <span
+          <DouStatusDot
             v-if="item.dot"
+            size="sm"
+            :tone="item.tone"
+            :ripple="item.streaming"
             class="status-bar-dot"
-            :class="[`is-${item.tone}`, { 'is-streaming': item.streaming }]"
             aria-hidden="true"
           />
           <component
@@ -397,10 +430,12 @@ function itemLabel(id: string): string {
           :title="item.tooltip"
           :data-status-bar-item="item.id"
         >
-          <span
+          <DouStatusDot
             v-if="item.dot"
+            size="sm"
+            :tone="item.tone"
+            :ripple="item.streaming"
             class="status-bar-dot"
-            :class="[`is-${item.tone}`, { 'is-streaming': item.streaming }]"
             aria-hidden="true"
           />
           <component
@@ -414,7 +449,7 @@ function itemLabel(id: string): string {
       </template>
     </div>
 
-    <div class="status-bar-spacer" />
+    <div class="status-bar-spacer" aria-hidden="true" />
 
     <div v-if="layout.right.length" class="status-bar-group is-right">
       <template v-for="item in layout.right" :key="item.id">
@@ -431,14 +466,19 @@ function itemLabel(id: string): string {
           <button
             type="button"
             class="status-bar-item is-interactive"
-            :class="[`is-${item.tone}`, { 'is-streaming': item.streaming }]"
+            :class="[
+              `is-${item.tone}`,
+              { 'is-streaming': item.streaming, 'is-open': openDetailId === item.id },
+            ]"
             :title="item.tooltip"
             :data-status-bar-item="item.id"
           >
-            <span
+            <DouStatusDot
               v-if="item.dot"
+              size="sm"
+              :tone="item.tone"
+              :ripple="item.streaming"
               class="status-bar-dot"
-              :class="[`is-${item.tone}`, { 'is-streaming': item.streaming }]"
               aria-hidden="true"
             />
             <component
@@ -451,8 +491,32 @@ function itemLabel(id: string): string {
           </button>
           <template #content>
             <div class="status-bar-detail">
-              <div v-if="item.detail.title" class="status-bar-detail-title">
-                {{ item.detail.title }}
+              <div
+                v-if="item.detail.title || canRunAction(item.action)"
+                class="status-bar-detail-head"
+                :class="{ 'has-rows': item.detail.rows.length > 0 }"
+              >
+                <DouText
+                  v-if="item.detail.title"
+                  size="sm"
+                  weight="medium"
+                  class="status-bar-detail-title"
+                >
+                  {{ item.detail.title }}
+                </DouText>
+                <DouButton
+                  v-if="canRunAction(item.action)"
+                  size="xs"
+                  variant="ghost"
+                  class="status-bar-detail-action"
+                  :loading="item.action!.kind === 'refresh' && refreshing"
+                  @click="runAction(item, item.action)"
+                >
+                  <template #leading>
+                    <component :is="actionIcon(item.action!)" />
+                  </template>
+                  {{ actionLabel(item.action!) }}
+                </DouButton>
               </div>
               <div v-if="item.detail.rows.length" class="status-bar-detail-rows">
                 <div
@@ -469,19 +533,6 @@ function itemLabel(id: string): string {
                   </span>
                 </div>
               </div>
-              <div v-if="canRunAction(item.action)" class="status-bar-detail-footer">
-                <DouButton
-                  size="sm"
-                  variant="outline"
-                  :loading="item.action!.kind === 'refresh' && refreshing"
-                  @click="runAction(item, item.action)"
-                >
-                  <template #leading>
-                    <component :is="actionIcon(item.action!)" />
-                  </template>
-                  {{ actionLabel(item.action!) }}
-                </DouButton>
-              </div>
             </div>
           </template>
         </DouPopover>
@@ -495,10 +546,12 @@ function itemLabel(id: string): string {
           :data-status-bar-item="item.id"
           @click="runAction(item, item.action)"
         >
-          <span
+          <DouStatusDot
             v-if="item.dot"
+            size="sm"
+            :tone="item.tone"
+            :ripple="item.streaming"
             class="status-bar-dot"
-            :class="[`is-${item.tone}`, { 'is-streaming': item.streaming }]"
             aria-hidden="true"
           />
           <component
@@ -517,10 +570,12 @@ function itemLabel(id: string): string {
           :title="item.tooltip"
           :data-status-bar-item="item.id"
         >
-          <span
+          <DouStatusDot
             v-if="item.dot"
+            size="sm"
+            :tone="item.tone"
+            :ripple="item.streaming"
             class="status-bar-dot"
-            :class="[`is-${item.tone}`, { 'is-streaming': item.streaming }]"
             aria-hidden="true"
           />
           <component
@@ -545,6 +600,7 @@ function itemLabel(id: string): string {
         <button
           type="button"
           class="status-bar-overflow-trigger"
+          :class="{ 'is-open': overflowOpen }"
           :aria-label="t('statusBar.moreItems', { count: layout.overflow.length })"
           :title="t('statusBar.moreItems', { count: layout.overflow.length })"
           data-status-bar-overflow
@@ -555,11 +611,17 @@ function itemLabel(id: string): string {
           <div class="status-bar-overflow-list">
             <div v-for="item in layout.overflow" :key="item.id" class="status-bar-overflow-entry">
               <div class="status-bar-overflow-head">
-                <span class="status-bar-item" :class="`is-${item.tone}`">
-                  <span
+                <span
+                  class="status-bar-overflow-item"
+                  :class="`is-${item.tone}`"
+                  :title="item.text"
+                >
+                  <DouStatusDot
                     v-if="item.dot"
+                    size="sm"
+                    :tone="item.tone"
+                    :ripple="item.streaming"
                     class="status-bar-dot"
-                    :class="[`is-${item.tone}`, { 'is-streaming': item.streaming }]"
                     aria-hidden="true"
                   />
                   <component
@@ -572,14 +634,18 @@ function itemLabel(id: string): string {
                 </span>
                 <DouButton
                   v-if="canRunAction(item.action)"
-                  size="sm"
+                  size="xs"
                   variant="ghost"
+                  class="status-bar-detail-action"
                   @click="runAction(item, item.action)"
                 >
+                  <template #leading>
+                    <component :is="actionIcon(item.action!)" />
+                  </template>
                   {{ actionLabel(item.action!) }}
                 </DouButton>
               </div>
-              <div v-if="item.detail?.rows.length" class="status-bar-detail-rows is-nested">
+              <div v-if="item.detail?.rows.length" class="status-bar-detail-rows">
                 <div
                   v-for="(row, index) in item.detail.rows"
                   :key="index"
@@ -599,52 +665,43 @@ function itemLabel(id: string): string {
         </template>
       </DouPopover>
 
-      <DouPopover v-model:open="quickConfigOpen" trigger="click" placement="top-end" :width="248">
+      <DouDropdown v-model:open="quickConfigOpen" placement="top-end" :hide-on-select="false">
         <button
           type="button"
           class="status-bar-config-trigger"
+          :class="{ 'is-open': quickConfigOpen }"
           :aria-label="t('statusBar.quickConfig')"
           :title="t('statusBar.quickConfig')"
           data-status-bar-config
         >
           <SlidersIcon class="status-bar-icon" aria-hidden="true" />
         </button>
-        <template #content>
-          <div class="status-bar-quick">
-            <div class="status-bar-quick-head">
-              <DouText size="sm" weight="medium">{{ t('settings.tab.statusBar') }}</DouText>
-              <DouButton
-                size="sm"
-                variant="ghost"
-                :loading="refreshing"
-                :aria-label="t('statusBar.refresh')"
-                :title="t('statusBar.refresh')"
-                @click="refreshAllNow"
-              >
-                <RefreshIcon />
-              </DouButton>
-            </div>
-            <div class="status-bar-quick-list">
-              <label v-for="entry in quickEntries" :key="entry.id" class="status-bar-quick-row">
-                <span class="status-bar-quick-label">{{ itemLabel(entry.id) }}</span>
-                <DouSwitch
-                  :model-value="entry.enabled"
-                  size="sm"
-                  :disabled="savingQuick"
-                  :aria-label="itemLabel(entry.id)"
-                  @update:model-value="(value) => toggleQuickEntry(entry.id, Boolean(value))"
-                />
-              </label>
-            </div>
-            <div class="status-bar-quick-footer">
-              <DouButton size="sm" variant="ghost" @click="openFullSettings">
-                <template #leading><SettingsIcon /></template>
-                {{ t('statusBar.openFullSettings') }}
-              </DouButton>
-            </div>
-          </div>
+        <template #menu>
+          <DouDropdownGroup :label="t('settings.tab.statusBar')">
+            <DouDropdownItem
+              v-for="entry in quickEntries"
+              :key="entry.id"
+              :checked="entry.enabled"
+              :disabled="savingQuick"
+              :data-status-bar-quick-entry="entry.id"
+              @update:checked="(value) => toggleQuickEntry(entry.id, value)"
+            >
+              <template #prefix>
+                <component :is="statusBarEntryIcon(entry.id)" />
+              </template>
+              {{ itemLabel(entry.id) }}
+            </DouDropdownItem>
+          </DouDropdownGroup>
+          <DouDropdownItem divided :disabled="refreshing" @click="refreshAllNow">
+            <template #prefix><RefreshIcon /></template>
+            {{ t('statusBar.refresh') }}
+          </DouDropdownItem>
+          <DouDropdownItem @click="openFullSettings">
+            <template #prefix><SettingsIcon /></template>
+            {{ t('statusBar.openFullSettings') }}
+          </DouDropdownItem>
         </template>
-      </DouPopover>
+      </DouDropdown>
     </div>
   </div>
 </template>
@@ -658,7 +715,7 @@ function itemLabel(id: string): string {
   height: 16px;
   min-height: 16px;
   line-height: 16px;
-  padding: 0 6px;
+  padding: 0 10px;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   color: var(--dou-color-text-tertiary);
@@ -726,7 +783,7 @@ function itemLabel(id: string): string {
   font: inherit;
   white-space: nowrap;
   min-width: 0;
-  max-width: 100%;
+  max-width: 180px;
   transition:
     background-color 120ms ease,
     color 120ms ease;
@@ -745,11 +802,13 @@ function itemLabel(id: string): string {
   inset: -6px -2px;
 }
 
-.status-bar-item.is-interactive:hover {
+.status-bar-item.is-interactive:hover,
+.status-bar-item.is-open {
   background-color: var(--dou-color-bg-muted);
 }
 
-.status-bar-item.is-neutral.is-interactive:hover {
+.status-bar-item.is-neutral.is-interactive:hover,
+.status-bar-item.is-neutral.is-open {
   color: var(--dou-color-text-secondary);
 }
 
@@ -790,47 +849,8 @@ function itemLabel(id: string): string {
 }
 
 .status-bar-dot {
+  --dou-status-dot-size: 5px;
   flex: none;
-  width: 5px;
-  height: 5px;
-  border-radius: var(--dou-radius-full);
-  background-color: var(--dou-color-text-tertiary);
-}
-
-.status-bar-dot.is-primary {
-  background-color: var(--dou-color-primary);
-}
-
-.status-bar-dot.is-success {
-  background-color: var(--dou-color-success);
-}
-
-.status-bar-dot.is-warning {
-  background-color: var(--dou-color-warning);
-}
-
-.status-bar-dot.is-danger {
-  background-color: var(--dou-color-danger);
-}
-
-.status-bar-dot.is-streaming {
-  animation: status-bar-pulse 1.5s ease-in-out infinite;
-}
-
-@keyframes status-bar-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .status-bar-dot.is-streaming {
-    animation: none;
-  }
 }
 
 .status-bar-overflow-trigger {
@@ -840,7 +860,7 @@ function itemLabel(id: string): string {
   justify-content: center;
   height: 16px;
   padding: 0 5px;
-  border: none;
+  border: 1px solid var(--dou-color-border-subtle);
   border-radius: var(--dou-radius-control);
   background-color: var(--dou-color-bg-muted);
   color: var(--dou-color-text-secondary);
@@ -848,10 +868,13 @@ function itemLabel(id: string): string {
   cursor: pointer;
   transition:
     background-color 120ms ease,
+    border-color 120ms ease,
     color 120ms ease;
 }
 
-.status-bar-overflow-trigger:hover {
+.status-bar-overflow-trigger:hover,
+.status-bar-overflow-trigger.is-open {
+  border-color: var(--dou-color-border);
   color: var(--dou-color-text);
 }
 
@@ -867,7 +890,7 @@ function itemLabel(id: string): string {
   border-radius: var(--dou-radius-control);
   background: transparent;
   color: var(--dou-color-text-tertiary);
-  opacity: 0.65;
+  opacity: 0.7;
   cursor: pointer;
   transition:
     opacity 120ms ease,
@@ -876,7 +899,8 @@ function itemLabel(id: string): string {
 }
 
 .status-bar-config-trigger:hover,
-.status-bar-config-trigger:focus-visible {
+.status-bar-config-trigger:focus-visible,
+.status-bar-config-trigger.is-open {
   opacity: 1;
   background-color: var(--dou-color-bg-muted);
   color: var(--dou-color-text-secondary);
@@ -888,20 +912,33 @@ function itemLabel(id: string): string {
   gap: 8px;
 }
 
+.status-bar-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.status-bar-detail-head.has-rows {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--dou-color-border-subtle);
+}
+
 .status-bar-detail-title {
-  font-size: var(--dou-font-size-sm);
-  font-weight: 600;
+  min-width: 0;
   color: var(--dou-color-text);
+}
+
+.status-bar-detail-action {
+  flex: none;
+  margin-inline-end: -6px;
 }
 
 .status-bar-detail-rows {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-}
-
-.status-bar-detail-rows.is-nested {
-  padding-inline-start: 8px;
+  gap: 6px;
 }
 
 .status-bar-detail-row {
@@ -940,13 +977,6 @@ function itemLabel(id: string): string {
   color: var(--dou-color-danger-text);
 }
 
-.status-bar-detail-footer {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 6px;
-  border-top: 1px solid var(--dou-color-border-subtle);
-}
-
 .status-bar-overflow-list {
   display: flex;
   flex-direction: column;
@@ -956,11 +986,11 @@ function itemLabel(id: string): string {
 .status-bar-overflow-entry {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .status-bar-overflow-entry + .status-bar-overflow-entry {
-  padding-top: 8px;
+  padding-top: 10px;
   border-top: 1px solid var(--dou-color-border-subtle);
 }
 
@@ -968,56 +998,41 @@ function itemLabel(id: string): string {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
+  min-height: 22px;
+}
+
+.status-bar-overflow-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+  color: var(--dou-color-text);
+}
+
+.status-bar-overflow-item.is-primary {
+  color: var(--dou-color-primary-text);
+}
+
+.status-bar-overflow-item.is-success {
+  color: var(--dou-color-success-text);
+}
+
+.status-bar-overflow-item.is-warning {
+  color: var(--dou-color-warning-text);
+}
+
+.status-bar-overflow-item.is-danger {
+  color: var(--dou-color-danger-text);
 }
 
 .status-bar-overflow-text {
-  font-size: var(--dou-font-size-sm);
-  font-weight: 500;
-}
-
-.status-bar-quick {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.status-bar-quick-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.status-bar-quick-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-height: 260px;
-  overflow-y: auto;
-}
-
-.status-bar-quick-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: var(--dou-font-size-sm);
-  color: var(--dou-color-text);
-  cursor: pointer;
-}
-
-.status-bar-quick-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.status-bar-quick-footer {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 6px;
-  border-top: 1px solid var(--dou-color-border-subtle);
+  font-size: var(--dou-font-size-sm);
+  font-weight: 500;
 }
 </style>

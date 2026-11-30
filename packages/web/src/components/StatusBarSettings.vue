@@ -1,26 +1,40 @@
 <script setup lang="ts">
+import { CheckIcon, PlugIcon, RotateCcwIcon, SlidersIcon, TrashIcon } from '@dou-ui/icons'
 import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  CheckIcon,
-  PlugIcon,
-  RotateCcwIcon,
-  SlidersIcon,
-  TrashIcon,
-} from '@dou-ui/icons'
-import { DouAlert, DouButton, DouCard, DouSelect, DouSwitch, DouTag, DouText, toast } from 'dou-ui'
-import { computed, onMounted, ref, watch } from 'vue'
+  DouAlert,
+  DouButton,
+  DouCard,
+  DouForm,
+  DouSegmentedControl,
+  DouSelect,
+  DouSortable,
+  DouSortableHandle,
+  DouSwitch,
+  DouTag,
+  DouText,
+  toast,
+} from 'dou-ui'
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+  useTemplateRef,
+  watch,
+} from 'vue'
 import {
   api,
   ApiError,
   type StatusBarAlign,
   type StatusBarEntryConfig,
+  type StatusBarItemView,
   type StatusBarProviderInput,
   type StatusBarProviderView,
   type StatusBarScope,
   type StatusBarSettings,
   type StatusBarSettingsInput,
-  type StatusBarTone,
 } from '../api'
 import { lt, t, tm } from '../i18n'
 import { pluginRevision } from '../plugin-config'
@@ -28,6 +42,7 @@ import { applyStatusBarSettings, report } from '../store'
 import SettingsFields from './SettingsFields.vue'
 import {
   builtinStatusBarMeta,
+  computeVisibleStatusBarItems,
   defaultBuiltinEntries,
   isBuiltinStatusBarId,
   pluginKindFromEntryId,
@@ -44,7 +59,7 @@ const entries = ref<StatusBarEntryConfig[]>([])
 const providers = ref<StatusBarProviderView[]>([])
 const providerDrafts = ref<Record<string, Record<string, unknown>>>({})
 const testingKind = ref<string | null>(null)
-const error = ref<string | null>(null)
+const loadError = ref<string | null>(null)
 
 const scopeOptions = computed(() => [
   { value: 'all' as StatusBarScope, label: t('statusBar.scope.all') },
@@ -125,36 +140,18 @@ function applyLoaded(data: StatusBarSettings, preserveDrafts: boolean) {
 }
 
 function buildInput(): StatusBarSettingsInput {
-  const loadedKinds = new Set(providers.value.map((provider) => provider.kind))
-  const validEntries: StatusBarEntryConfig[] = []
-  for (const entry of entries.value) {
-    if (isBuiltinStatusBarId(entry.id)) {
-      validEntries.push({ ...entry })
-      continue
-    }
-    const kind = pluginKindFromEntryId(entry.id)
-    if (kind && loadedKinds.has(kind)) {
-      validEntries.push({ ...entry })
-    }
-  }
   const providerInputs: Record<string, StatusBarProviderInput> = {}
   for (const provider of providers.value) {
     providerInputs[provider.kind] = payloadForProvider(provider)
   }
   return {
     enabled: enabled.value,
-    entries: validEntries,
+    entries: entries.value.map((entry) => ({ ...entry })),
     providers: providerInputs,
   }
 }
 
 function snapshotOf(data: StatusBarSettings): string {
-  const loadedKinds = new Set(data.providers.map((provider) => provider.kind))
-  const validEntries = data.entries.filter((entry) => {
-    if (isBuiltinStatusBarId(entry.id)) return true
-    const kind = pluginKindFromEntryId(entry.id)
-    return kind !== null && loadedKinds.has(kind)
-  })
   const providerInputs: Record<string, StatusBarProviderInput> = {}
   for (const provider of data.providers) {
     const values: Record<string, unknown> = {}
@@ -166,7 +163,7 @@ function snapshotOf(data: StatusBarSettings): string {
   }
   return JSON.stringify({
     enabled: data.enabled,
-    entries: validEntries,
+    entries: data.entries.map((entry) => ({ ...entry })),
     providers: providerInputs,
   })
 }
@@ -177,13 +174,13 @@ const dirty = computed(() => {
 })
 
 async function reload(preserveDrafts = false) {
-  error.value = null
+  loadError.value = null
   try {
     const data = await api.getStatusBarSettings()
     applyLoaded(data, preserveDrafts)
     applyStatusBarSettings(data)
   } catch (cause) {
-    error.value = cause instanceof ApiError ? tm(cause.localized) : String(cause)
+    loadError.value = cause instanceof ApiError ? tm(cause.localized) : String(cause)
   }
 }
 
@@ -192,17 +189,14 @@ watch(pluginRevision, () => {
   if (loaded.value) void reload(true)
 })
 
-function moveEntry(index: number, delta: -1 | 1) {
-  const target = index + delta
-  if (target < 0 || target >= entries.value.length) return
-  const next = [...entries.value]
-  const [item] = next.splice(index, 1)
-  next.splice(target, 0, item!)
-  entries.value = next
-}
-
 function removeEntry(index: number) {
   entries.value.splice(index, 1)
+}
+
+function setEntryAlign(entry: StatusBarEntryConfig, value: string | number | boolean | undefined) {
+  if (value === 'left' || value === 'right') {
+    entry.align = value
+  }
 }
 
 function resetDefaults() {
@@ -239,24 +233,17 @@ function clearProviderSecret(kind: string, key: string) {
   draft[key] = null
 }
 
+function secretsSetForProvider(provider: StatusBarProviderView): string[] {
+  const draft = providerDrafts.value[provider.kind] ?? {}
+  return provider.secretsSet.filter((key) => draft[key] !== null)
+}
+
 function hasSettingsFields(provider: StatusBarProviderView): boolean {
   return Object.keys(provider.settings.properties ?? {}).length > 0
 }
 
-function cacheScopeLabel(scope: StatusBarProviderView['cacheScope']): string {
-  switch (scope) {
-    case 'global':
-      return t('statusBar.cacheScope.global')
-    case 'project':
-      return t('statusBar.cacheScope.project')
-    default:
-      return t('statusBar.cacheScope.conversation')
-  }
-}
-
 async function checkProvider(provider: StatusBarProviderView) {
   testingKind.value = provider.kind
-  error.value = null
   try {
     const result = await api.checkStatusBarProvider(provider.kind, payloadForProvider(provider))
     const detail = result.message ? lt(result.message) : undefined
@@ -272,26 +259,27 @@ async function checkProvider(provider: StatusBarProviderView) {
   }
 }
 
-interface PreviewChip {
-  id: string
-  icon?: string
-  text: string
-  tone: StatusBarTone
-  align: StatusBarAlign
-}
+const previewBarRef = useTemplateRef<HTMLElement>('previewBar')
+const previewMeasureRef = useTemplateRef<HTMLElement>('previewMeasure')
+const previewContainerWidth = shallowRef(0)
+const previewWidths = ref<Map<string, number>>(new Map())
+let previewResizeObserver: ResizeObserver | undefined
 
-const previewChips = computed<PreviewChip[]>(() => {
-  const list: PreviewChip[] = []
+const previewItems = computed<StatusBarItemView[]>(() => {
+  const list: StatusBarItemView[] = []
   for (const entry of entries.value) {
     if (!entry.enabled || isMissingPluginEntry(entry)) continue
     const builtin = builtinStatusBarMeta(entry.id)
     if (builtin) {
       list.push({
         id: entry.id,
+        providerId: entry.id,
         icon: builtin.icon,
         text: builtin.previewText,
         tone: builtin.previewTone,
+        dot: false,
         align: entry.align,
+        streaming: false,
       })
       continue
     }
@@ -299,30 +287,82 @@ const previewChips = computed<PreviewChip[]>(() => {
     if (provider) {
       list.push({
         id: entry.id,
+        providerId: entry.id,
         icon: 'plug',
         text: lt(provider.title) ?? provider.kind,
         tone: provider.lastError ? 'danger' : provider.ready ? 'primary' : 'neutral',
+        dot: false,
         align: entry.align,
+        streaming: false,
       })
     }
   }
   return list
 })
 
-const previewLeft = computed(() => previewChips.value.filter((item) => item.align !== 'right'))
-const previewRight = computed(() => previewChips.value.filter((item) => item.align === 'right'))
+const previewLayout = computed(() =>
+  computeVisibleStatusBarItems(
+    previewItems.value,
+    previewWidths.value,
+    previewContainerWidth.value,
+  ),
+)
+
+function measurePreviewLayout() {
+  const bar = previewBarRef.value
+  if (bar) {
+    previewContainerWidth.value = bar.clientWidth
+  }
+  const measure = previewMeasureRef.value
+  if (!measure) return
+  const next = new Map<string, number>()
+  for (const node of measure.querySelectorAll<HTMLElement>('[data-sb-preview-measure-id]')) {
+    const id = node.dataset.sbPreviewMeasureId
+    if (!id) continue
+    const width = Math.ceil(node.getBoundingClientRect().width)
+    if (width > 0) next.set(id, width)
+  }
+  previewWidths.value = next
+}
+
+function attachPreviewObserver() {
+  previewResizeObserver?.disconnect()
+  previewResizeObserver = undefined
+  const bar = previewBarRef.value
+  if (!bar) return
+  measurePreviewLayout()
+  if (typeof ResizeObserver !== 'undefined') {
+    previewResizeObserver = new ResizeObserver(() => measurePreviewLayout())
+    previewResizeObserver.observe(bar)
+  }
+}
+
+watch(
+  () => [
+    previewBarRef.value,
+    enabled.value,
+    previewItems.value.map((item) => `${item.id}:${item.text}:${item.align}`).join('|'),
+  ],
+  () => {
+    void nextTick(attachPreviewObserver)
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  previewResizeObserver?.disconnect()
+})
 
 async function save(): Promise<boolean> {
   if (!loaded.value) return true
   if (!dirty.value) return true
-  error.value = null
   try {
     const saved = await api.saveStatusBarSettings(buildInput())
     applyLoaded(saved, false)
     applyStatusBarSettings(saved)
     return true
   } catch (cause) {
-    error.value = cause instanceof ApiError ? tm(cause.localized) : String(cause)
+    toast.danger(cause instanceof ApiError ? tm(cause.localized) : String(cause))
     return false
   }
 }
@@ -332,8 +372,6 @@ defineExpose({ save, dirty, reload })
 
 <template>
   <div class="sb-settings">
-    <DouAlert v-if="error" tone="danger">{{ error }}</DouAlert>
-
     <template v-if="loaded">
       <div class="sb-master">
         <DouText weight="medium">{{ t('statusBar.enabled') }}</DouText>
@@ -346,206 +384,220 @@ defineExpose({ save, dirty, reload })
         </div>
       </div>
 
-      <section v-if="enabled && previewChips.length" class="sb-section">
-        <DouText size="sm" variant="secondary">{{ t('statusBar.preview') }}</DouText>
-        <div class="sb-preview-shell" aria-hidden="true">
-          <div class="sb-preview-bar">
-            <div class="sb-preview-group">
-              <span
-                v-for="chip in previewLeft"
-                :key="chip.id"
-                class="sb-preview-chip"
-                :class="`is-${chip.tone}`"
-              >
-                <component
-                  :is="statusBarIconComponent(chip.icon)"
-                  v-if="statusBarIconComponent(chip.icon)"
-                  class="sb-preview-icon"
-                />
-                <span>{{ chip.text }}</span>
-              </span>
-            </div>
-            <div class="sb-preview-spacer" />
-            <div v-if="previewRight.length" class="sb-preview-group">
-              <span
-                v-for="chip in previewRight"
-                :key="chip.id"
-                class="sb-preview-chip"
-                :class="`is-${chip.tone}`"
-              >
-                <component
-                  :is="statusBarIconComponent(chip.icon)"
-                  v-if="statusBarIconComponent(chip.icon)"
-                  class="sb-preview-icon"
-                />
-                <span>{{ chip.text }}</span>
-              </span>
-            </div>
+      <div v-if="enabled && previewItems.length" class="sb-preview-shell" aria-hidden="true">
+        <div ref="previewBar" class="sb-preview-bar">
+          <div ref="previewMeasure" class="sb-preview-measure">
+            <span
+              v-for="chip in previewItems"
+              :key="`pm:${chip.id}`"
+              class="sb-preview-chip"
+              :data-sb-preview-measure-id="chip.id"
+            >
+              <component
+                :is="statusBarIconComponent(chip.icon)"
+                v-if="statusBarIconComponent(chip.icon)"
+                class="sb-preview-icon"
+              />
+              <span>{{ chip.text }}</span>
+            </span>
+          </div>
+          <div class="sb-preview-group">
+            <span
+              v-for="chip in previewLayout.left"
+              :key="chip.id"
+              class="sb-preview-chip"
+              :class="`is-${chip.tone}`"
+            >
+              <component
+                :is="statusBarIconComponent(chip.icon)"
+                v-if="statusBarIconComponent(chip.icon)"
+                class="sb-preview-icon"
+              />
+              <span>{{ chip.text }}</span>
+            </span>
+          </div>
+          <div class="sb-preview-spacer" />
+          <div v-if="previewLayout.right.length" class="sb-preview-group">
+            <span
+              v-for="chip in previewLayout.right"
+              :key="chip.id"
+              class="sb-preview-chip"
+              :class="`is-${chip.tone}`"
+            >
+              <component
+                :is="statusBarIconComponent(chip.icon)"
+                v-if="statusBarIconComponent(chip.icon)"
+                class="sb-preview-icon"
+              />
+              <span>{{ chip.text }}</span>
+            </span>
+          </div>
+          <div class="sb-preview-controls">
+            <span v-if="previewLayout.overflow.length" class="sb-preview-overflow">
+              +{{ previewLayout.overflow.length }}
+            </span>
             <SlidersIcon class="sb-preview-icon sb-preview-tail" />
           </div>
         </div>
-      </section>
+      </div>
 
       <section class="sb-section">
         <div class="sb-section-head">
-          <DouText size="sm" weight="medium">{{ t('statusBar.items') }}</DouText>
+          <DouText weight="medium">{{ t('statusBar.items') }}</DouText>
         </div>
-        <div class="sb-entry-list" :class="{ 'is-dimmed': !enabled }">
-          <div
-            v-for="(entry, index) in entries"
-            :key="entry.id"
-            class="sb-entry-row"
-            :data-status-bar-entry="entry.id"
-          >
-            <div class="sb-entry-lead">
-              <div class="sb-entry-order">
-                <DouButton
-                  size="sm"
-                  variant="ghost"
-                  :disabled="!enabled || index === 0"
-                  :aria-label="t('statusBar.moveUp')"
-                  :title="t('statusBar.moveUp')"
-                  @click="moveEntry(index, -1)"
-                >
-                  <ArrowUpIcon />
-                </DouButton>
-                <DouButton
-                  size="sm"
-                  variant="ghost"
-                  :disabled="!enabled || index === entries.length - 1"
-                  :aria-label="t('statusBar.moveDown')"
-                  :title="t('statusBar.moveDown')"
-                  @click="moveEntry(index, 1)"
-                >
-                  <ArrowDownIcon />
-                </DouButton>
-              </div>
-              <DouSwitch
-                v-model="entry.enabled"
-                size="sm"
-                :disabled="!enabled || isMissingPluginEntry(entry)"
-                :aria-label="statusBarEntryTitle(entry.id, providers)"
-              />
-              <component
-                :is="statusBarEntryIcon(entry.id)"
-                class="sb-entry-icon"
-                aria-hidden="true"
-              />
-              <DouText size="sm" class="sb-entry-name">
-                {{ statusBarEntryTitle(entry.id, providers) }}
-              </DouText>
-              <DouTag
-                v-if="!isBuiltinStatusBarId(entry.id) && !isMissingPluginEntry(entry)"
-                size="sm"
-                variant="outline"
-              >
-                {{ t('statusBar.tag.plugin') }}
-              </DouTag>
-              <DouTag v-if="providerOfEntry(entry)?.usesNetwork" size="sm" variant="outline">
-                {{ t('statusBar.tag.network') }}
-              </DouTag>
-              <DouTag v-if="isMissingPluginEntry(entry)" size="sm" tone="warning">
-                {{ t('statusBar.tag.missing') }}
-              </DouTag>
-            </div>
 
-            <div class="sb-entry-controls">
-              <DouSelect
-                v-model="entry.scope"
-                size="sm"
-                class="sb-select-scope"
-                :options="scopeOptions"
-                :disabled="!enabled || isMissingPluginEntry(entry)"
-              />
-              <DouSelect
-                v-model="entry.align"
-                size="sm"
-                class="sb-select-align"
-                :options="alignOptions"
-                :disabled="!enabled || isMissingPluginEntry(entry)"
-              />
-              <DouButton
-                v-if="isMissingPluginEntry(entry)"
-                size="sm"
-                variant="ghost"
-                tone="danger"
-                :aria-label="t('statusBar.removeMissing')"
-                :title="t('statusBar.removeMissing')"
-                @click="removeEntry(index)"
-              >
-                <TrashIcon />
-              </DouButton>
+        <DouSortable
+          v-model="entries"
+          item-key="id"
+          handle
+          :disabled="!enabled"
+          :item-label="(item) => statusBarEntryTitle(item.id, providers)"
+          class="sb-entry-list"
+          :class="{ 'is-dimmed': !enabled }"
+        >
+          <template #default="{ item: entry, index }">
+            <div
+              class="sb-entry-row"
+              :class="{ 'is-off': !entry.enabled || isMissingPluginEntry(entry) }"
+              :data-status-bar-entry="entry.id"
+            >
+              <div class="sb-entry-lead">
+                <DouSortableHandle
+                  :label="statusBarEntryTitle(entry.id, providers)"
+                  class="sb-entry-handle"
+                  :class="{ 'is-disabled': !enabled }"
+                />
+                <component
+                  :is="statusBarEntryIcon(entry.id)"
+                  class="sb-entry-icon"
+                  aria-hidden="true"
+                />
+                <DouText size="sm" class="sb-entry-name">
+                  {{ statusBarEntryTitle(entry.id, providers) }}
+                </DouText>
+                <DouTag
+                  v-if="!isBuiltinStatusBarId(entry.id) && !isMissingPluginEntry(entry)"
+                  size="sm"
+                  variant="outline"
+                >
+                  {{ t('statusBar.tag.plugin') }}
+                </DouTag>
+                <DouTag v-if="isMissingPluginEntry(entry)" size="sm" tone="warning">
+                  {{ t('statusBar.tag.missing') }}
+                </DouTag>
+              </div>
+
+              <div v-if="entry.enabled && !isMissingPluginEntry(entry)" class="sb-entry-options">
+                <DouSelect
+                  v-model="entry.scope"
+                  size="sm"
+                  class="sb-select-scope"
+                  :options="scopeOptions"
+                  :disabled="!enabled"
+                />
+                <DouSegmentedControl
+                  :model-value="entry.align"
+                  size="sm"
+                  class="sb-align-control"
+                  :options="alignOptions"
+                  :disabled="!enabled"
+                  @update:model-value="(value) => setEntryAlign(entry, value)"
+                />
+              </div>
+
+              <div class="sb-entry-toggle">
+                <DouButton
+                  v-if="isMissingPluginEntry(entry)"
+                  size="sm"
+                  variant="ghost"
+                  tone="danger"
+                  :aria-label="t('statusBar.removeMissing')"
+                  :title="t('statusBar.removeMissing')"
+                  @click="removeEntry(index)"
+                >
+                  <TrashIcon />
+                </DouButton>
+                <DouSwitch
+                  v-else
+                  v-model="entry.enabled"
+                  size="sm"
+                  :disabled="!enabled"
+                  :aria-label="statusBarEntryTitle(entry.id, providers)"
+                />
+              </div>
             </div>
-          </div>
-        </div>
+          </template>
+        </DouSortable>
       </section>
 
       <section v-if="providers.length" class="sb-section">
         <div class="sb-section-head">
-          <DouText size="sm" weight="medium">{{ t('statusBar.providers') }}</DouText>
+          <DouText weight="medium">{{ t('statusBar.providers') }}</DouText>
           <DouButton size="sm" variant="ghost" @click="emit('openPlugins')">
             <template #leading><PlugIcon /></template>
             {{ t('statusBar.openPlugins') }}
           </DouButton>
         </div>
 
-        <DouCard
-          v-for="provider in providers"
-          :key="provider.kind"
-          padding="sm"
-          class="sb-provider-card"
-        >
+        <DouCard v-for="provider in providers" :key="provider.kind" padding="sm">
           <div class="sb-provider-head">
-            <div class="sb-provider-title">
-              <PlugIcon class="sb-entry-icon" aria-hidden="true" />
-              <DouText weight="medium">{{ lt(provider.title) ?? provider.kind }}</DouText>
-              <DouTag
+            <div class="sb-provider-heading">
+              <div class="sb-provider-title">
+                <PlugIcon class="sb-entry-icon" aria-hidden="true" />
+                <DouText weight="medium">{{ lt(provider.title) ?? provider.kind }}</DouText>
+                <DouTag
+                  size="sm"
+                  :tone="provider.lastError ? 'danger' : provider.ready ? 'success' : 'warning'"
+                >
+                  {{
+                    provider.lastError
+                      ? t('statusBar.tag.error')
+                      : provider.ready
+                        ? t('statusBar.tag.ready')
+                        : t('statusBar.tag.needsSetup')
+                  }}
+                </DouTag>
+              </div>
+              <DouText
+                v-if="provider.description && lt(provider.description)"
                 size="sm"
-                :tone="provider.lastError ? 'danger' : provider.ready ? 'success' : 'warning'"
+                variant="secondary"
               >
-                {{
-                  provider.lastError
-                    ? t('statusBar.tag.error')
-                    : provider.ready
-                      ? t('statusBar.tag.ready')
-                      : t('statusBar.tag.needsSetup')
-                }}
-              </DouTag>
+                {{ lt(provider.description) }}
+              </DouText>
             </div>
-            <div class="sb-provider-tags">
-              <DouTag size="sm" variant="outline">
-                {{ cacheScopeLabel(provider.cacheScope) }}
-              </DouTag>
-              <DouTag v-if="provider.usesNetwork" size="sm" variant="outline">
-                {{ t('statusBar.tag.network') }}
-              </DouTag>
-              <DouTag v-if="provider.minIntervalSec > 0" size="sm" variant="outline">
-                {{ t('statusBar.tag.interval', { seconds: provider.minIntervalSec }) }}
-              </DouTag>
+
+            <div v-if="provider.supportsCheck" class="sb-provider-actions">
+              <DouButton
+                size="sm"
+                variant="ghost"
+                :loading="testingKind === provider.kind"
+                :disabled="testingKind !== null"
+                @click="checkProvider(provider)"
+              >
+                <template #leading><CheckIcon /></template>
+                {{ t('statusBar.check') }}
+              </DouButton>
             </div>
           </div>
 
-          <DouAlert v-if="provider.lastError" tone="danger">{{ provider.lastError }}</DouAlert>
+          <DouAlert v-if="provider.lastError" tone="danger" class="sb-provider-alert">
+            {{ provider.lastError }}
+          </DouAlert>
 
-          <SettingsFields
+          <DouForm
             v-if="hasSettingsFields(provider) && providerDrafts[provider.kind]"
-            :schema="provider.settings"
-            :values="providerDrafts[provider.kind]!"
-            :secrets-set="provider.secretsSet"
-            @clear-secret="(key) => clearProviderSecret(provider.kind, key)"
-          />
-
-          <div v-if="provider.supportsCheck" class="sb-provider-footer">
-            <DouButton
-              size="sm"
-              variant="outline"
-              :loading="testingKind === provider.kind"
-              @click="checkProvider(provider)"
-            >
-              <template #leading><CheckIcon /></template>
-              {{ t('statusBar.check') }}
-            </DouButton>
-          </div>
+            layout="vertical"
+            size="sm"
+            class="sb-provider-form"
+          >
+            <SettingsFields
+              :schema="provider.settings"
+              :values="providerDrafts[provider.kind]!"
+              :secrets-set="secretsSetForProvider(provider)"
+              @clear-secret="(key) => clearProviderSecret(provider.kind, key)"
+            />
+          </DouForm>
         </DouCard>
       </section>
 
@@ -556,11 +608,19 @@ defineExpose({ save, dirty, reload })
         </DouButton>
       </div>
     </template>
+
+    <DouAlert v-if="loadError" tone="danger">{{ loadError }}</DouAlert>
+    <div v-if="!loaded && loadError" class="sb-plugins-link">
+      <DouButton size="sm" @click="reload(false)">
+        {{ t('view.retry') }}
+      </DouButton>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .sb-settings {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -582,24 +642,25 @@ defineExpose({ save, dirty, reload })
 .sb-section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .sb-section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
 }
 
 .sb-preview-shell {
-  padding: 8px 10px;
+  padding: 8px 12px;
   border: 1px solid var(--dou-color-border-subtle);
   border-radius: var(--dou-radius-container);
-  background-color: var(--dou-color-bg-surface);
+  background-color: var(--dou-color-bg-canvas);
 }
 
 .sb-preview-bar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -609,6 +670,20 @@ defineExpose({ save, dirty, reload })
   font-variant-numeric: tabular-nums;
   color: var(--dou-color-text-tertiary);
   overflow: hidden;
+}
+
+.sb-preview-measure {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
 }
 
 .sb-preview-group {
@@ -621,12 +696,35 @@ defineExpose({ save, dirty, reload })
 
 .sb-preview-spacer {
   flex: 1 1 4px;
+  min-width: 4px;
+}
+
+.sb-preview-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  height: 16px;
+}
+
+.sb-preview-overflow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+  padding: 0 5px;
+  border: 1px solid var(--dou-color-border-subtle);
+  border-radius: var(--dou-radius-control);
+  background-color: var(--dou-color-bg-muted);
+  color: var(--dou-color-text-secondary);
+  white-space: nowrap;
 }
 
 .sb-preview-chip {
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  flex: none;
   white-space: nowrap;
 }
 
@@ -658,8 +756,7 @@ defineExpose({ save, dirty, reload })
 }
 
 .sb-entry-list {
-  display: flex;
-  flex-direction: column;
+  gap: 0;
   border: 1px solid var(--dou-color-border-subtle);
   border-radius: var(--dou-radius-container);
   background-color: var(--dou-color-bg-surface);
@@ -670,17 +767,26 @@ defineExpose({ save, dirty, reload })
   opacity: 0.6;
 }
 
+.sb-entry-list :deep(.dou-sortable__item) {
+  border-radius: 0;
+}
+
+.sb-entry-list :deep(.dou-sortable__item + .dou-sortable__item) {
+  border-top: 1px solid var(--dou-color-border-subtle);
+}
+
 .sb-entry-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  padding: 6px 10px;
+  gap: 8px 10px;
+  min-height: 40px;
+  padding: 6px 12px 6px 8px;
+  background-color: var(--dou-color-bg-surface);
 }
 
-.sb-entry-row + .sb-entry-row {
-  border-top: 1px solid var(--dou-color-border-subtle);
+.sb-entry-row.is-off .sb-entry-icon,
+.sb-entry-row.is-off .sb-entry-name {
+  color: var(--dou-color-text-tertiary);
 }
 
 .sb-entry-lead {
@@ -688,13 +794,12 @@ defineExpose({ save, dirty, reload })
   align-items: center;
   gap: 8px;
   min-width: 0;
-  flex: 1 1 200px;
+  flex: 1 1 auto;
 }
 
-.sb-entry-order {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
+.sb-entry-handle.is-disabled {
+  opacity: 0.4;
+  pointer-events: none;
 }
 
 .sb-entry-icon {
@@ -712,25 +817,53 @@ defineExpose({ save, dirty, reload })
   white-space: nowrap;
 }
 
-.sb-entry-controls {
+.sb-entry-options {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.sb-entry-toggle {
+  display: flex;
+  align-items: center;
   flex: 0 0 auto;
 }
 
 .sb-select-scope {
-  width: 108px;
+  width: 102px;
 }
 
-.sb-select-align {
-  width: 84px;
+.sb-align-control {
+  flex: none;
 }
 
-.sb-provider-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+@container (max-width: 480px) {
+  .sb-entry-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px 10px;
+    padding: 8px 12px 8px 8px;
+  }
+
+  .sb-entry-lead {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .sb-entry-toggle {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  .sb-entry-options {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    flex-wrap: wrap;
+    padding-inline-start: 28px;
+  }
 }
 
 .sb-provider-head {
@@ -738,25 +871,39 @@ defineExpose({ save, dirty, reload })
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 8px 12px;
+}
+
+.sb-provider-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
 .sb-provider-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.sb-provider-tags {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
 
-.sb-provider-footer {
-  display: flex;
-  justify-content: flex-end;
+.sb-provider-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.sb-provider-alert {
+  margin-top: 10px;
+}
+
+.sb-provider-form {
+  --dou-form-gap: 12px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--dou-color-border-subtle);
 }
 
 .sb-plugins-link {

@@ -120,7 +120,7 @@ export const BUILTIN_STATUS_BAR_LIST: readonly BuiltinStatusBarMeta[] = [
   {
     id: 'builtin.cache_rate',
     titleKey: 'statusBar.builtin.cacheRate',
-    icon: 'sparkles',
+    icon: 'database',
     defaultEnabled: false,
     defaultScope: 'all',
     defaultAlign: 'left',

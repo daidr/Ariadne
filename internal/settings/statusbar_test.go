@@ -84,15 +84,35 @@ func TestStatusBarSettingsDefaultsPersistenceAndUnloadedPreservation(t *testing.
 		t.Fatalf("unexpected active kinds: %+v", active)
 	}
 
-	// Saving while quota-bar plugin is temporarily unloaded preserves its saved entry preference.
+	// Unloaded plugin entry stays visible in PublicStatusBar (for settings UI)
+	// while excluded from active runtime StatusBar/ActiveStatusBarKinds views.
+	pub = store.PublicStatusBar(nil, nil, nil)
+	var unloadedEntry *StatusBarEntryConfig
+	for i := range pub.Entries {
+		if pub.Entries[i].ID == "plugin:quota-bar" {
+			unloadedEntry = &pub.Entries[i]
+			break
+		}
+	}
+	if unloadedEntry == nil || !unloadedEntry.Enabled || unloadedEntry.Scope != "thread" || unloadedEntry.Align != "left" {
+		t.Fatalf("expected unloaded plugin exposed in PublicStatusBar, got %+v", unloadedEntry)
+	}
+	for _, entry := range store.StatusBar(nil).Entries {
+		if entry.ID == "plugin:quota-bar" {
+			t.Fatalf("did not expect unloaded plugin in active StatusBar entries: %+v", entry)
+		}
+	}
+
+	// Saving while keeping the previously saved unloaded plugin entry preserves it.
 	err = store.UpdateStatusBar(Object{
 		"enabled": true,
 		"entries": []any{
 			Object{"id": "builtin.ttft", "enabled": true, "scope": "all", "align": "left"},
+			Object{"id": "plugin:quota-bar", "enabled": true, "scope": "thread", "align": "left"},
 		},
 	}, nil, nil)
 	if err != nil {
-		t.Fatalf("UpdateStatusBar without plugin failed: %v", err)
+		t.Fatalf("UpdateStatusBar keeping unloaded plugin failed: %v", err)
 	}
 
 	// When quota-bar returns, its enabled=true and scope=thread preferences are retained.
@@ -106,6 +126,34 @@ func TestStatusBarSettingsDefaultsPersistenceAndUnloadedPreservation(t *testing.
 	}
 	if restored == nil || !restored.Enabled || restored.Scope != "thread" || restored.Align != "left" {
 		t.Fatalf("expected unloaded plugin preference preserved, got %+v", restored)
+	}
+
+	// Omitting the previously saved unloaded plugin entry permanently removes it.
+	err = store.UpdateStatusBar(Object{
+		"enabled": true,
+		"entries": []any{
+			Object{"id": "builtin.ttft", "enabled": true, "scope": "all", "align": "left"},
+		},
+	}, nil, nil)
+	if err != nil {
+		t.Fatalf("UpdateStatusBar removing unloaded plugin failed: %v", err)
+	}
+	for _, entry := range store.PublicStatusBar(nil, nil, nil).Entries {
+		if entry.ID == "plugin:quota-bar" {
+			t.Fatalf("expected removed unloaded plugin to stay deleted, got %+v", entry)
+		}
+	}
+	// If quota-bar is loaded again later, it gets fresh defaults (scope=all, align=right).
+	pub = store.PublicStatusBar([]sdk.StatusBarProviderInfo{quotaInfo}, nil, nil)
+	restored = nil
+	for i := range pub.Entries {
+		if pub.Entries[i].ID == "plugin:quota-bar" {
+			restored = &pub.Entries[i]
+			break
+		}
+	}
+	if restored == nil || restored.Scope != "all" || restored.Align != "right" {
+		t.Fatalf("expected re-added plugin to use defaults after removal, got %+v", restored)
 	}
 
 	// Clearing secret with nil removes it, while empty string keeps existing secret.

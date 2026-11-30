@@ -409,7 +409,9 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 		}
 	}
 	result.Text = text.String()
-	completed = true
-	emitProgress(0, true, false, result.Usage)
+	if attempt.Err() == nil {
+		completed = true
+		emitProgress(0, true, false, result.Usage)
+	}
 	return result, nil, nil
 }

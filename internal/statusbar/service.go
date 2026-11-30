@@ -73,9 +73,12 @@ type trackedConversation struct {
 }
 
 type pluginCacheEntry struct {
+	gen         uint64
+	projectID   string
 	items       []ItemView
 	fetchedAt   time.Time
 	inFlight    bool
+	invalidated bool
 	waiters     []chan struct{}
 	lastError   string
 	failures    int
@@ -106,6 +109,7 @@ type Service struct {
 	metrics     map[string]*conversationMetrics
 	pending     map[string]*pendingRender
 	waitTimers  map[string]*time.Timer
+	cacheGen    uint64
 	pluginCache map[string]*pluginCacheEntry
 	providerErr map[string]string
 }
@@ -667,9 +671,42 @@ func (service *Service) CheckProvider(ctx context.Context, kind string, draft se
 	return service.registry.Check(checkCtx, kind, values)
 }
 
+func closeWaiters(waiters []chan struct{}) {
+	for _, ch := range waiters {
+		close(ch)
+	}
+}
+
+func (service *Service) evictProjectCacheLocked(projectID string) []chan struct{} {
+	var waiters []chan struct{}
+	for key, entry := range service.pluginCache {
+		if entry.projectID != projectID {
+			continue
+		}
+		entry.invalidated = true
+		entry.inFlight = false
+		if len(entry.waiters) > 0 {
+			waiters = append(waiters, entry.waiters...)
+			entry.waiters = nil
+		}
+		delete(service.pluginCache, key)
+	}
+	return waiters
+}
+
 // InvalidateAll clears plugin caches and refreshes all tracked conversations.
 func (service *Service) InvalidateAll() {
 	service.mu.Lock()
+	service.cacheGen++
+	var waiters []chan struct{}
+	for _, entry := range service.pluginCache {
+		entry.invalidated = true
+		entry.inFlight = false
+		if len(entry.waiters) > 0 {
+			waiters = append(waiters, entry.waiters...)
+			entry.waiters = nil
+		}
+	}
 	service.pluginCache = map[string]*pluginCacheEntry{}
 	service.providerErr = map[string]string{}
 	tracked := make([]struct{ projectID, convID string }, 0, len(service.tracked))
@@ -678,8 +715,31 @@ func (service *Service) InvalidateAll() {
 	}
 	service.mu.Unlock()
 
+	closeWaiters(waiters)
 	for _, item := range tracked {
 		service.scheduleRender(item.projectID, item.convID, "settings.changed", 0)
+	}
+}
+
+// InvalidateProject clears project- and conversation-scoped plugin caches for one
+// project and refreshes its tracked conversations.
+func (service *Service) InvalidateProject(projectID string) {
+	if projectID == "" {
+		return
+	}
+	service.mu.Lock()
+	waiters := service.evictProjectCacheLocked(projectID)
+	tracked := make([]string, 0, 4)
+	for convID, entry := range service.tracked {
+		if entry.projectID == projectID {
+			tracked = append(tracked, convID)
+		}
+	}
+	service.mu.Unlock()
+
+	closeWaiters(waiters)
+	for _, convID := range tracked {
+		service.scheduleRender(projectID, convID, "project.updated", 0)
 	}
 }
 
@@ -689,7 +749,6 @@ func (service *Service) DropProject(projectID string) {
 		return
 	}
 	service.mu.Lock()
-	removedConvs := []string{}
 	for convID, entry := range service.tracked {
 		if entry.projectID == projectID {
 			delete(service.tracked, convID)
@@ -701,23 +760,11 @@ func (service *Service) DropProject(projectID string) {
 				}
 				delete(service.pending, convID)
 			}
-			removedConvs = append(removedConvs, convID)
 		}
 	}
-	projectMarker := ":project:" + projectID
-	for key := range service.pluginCache {
-		if strings.HasSuffix(key, projectMarker) {
-			delete(service.pluginCache, key)
-			continue
-		}
-		for _, convID := range removedConvs {
-			if strings.HasSuffix(key, ":conversation:"+convID) {
-				delete(service.pluginCache, key)
-				break
-			}
-		}
-	}
+	waiters := service.evictProjectCacheLocked(projectID)
 	service.mu.Unlock()
+	closeWaiters(waiters)
 }
 
 func (service *Service) scheduleRender(projectID, conversationID, event string, delay time.Duration) {
@@ -812,6 +859,9 @@ func (service *Service) renderAndPublish(
 			continue
 		}
 		if settings.IsBuiltinStatusBarID(entry.ID) {
+			if entry.ID == "builtin.cost" && !service.options.Settings.ModelShowCost() {
+				continue
+			}
 			if rendered := renderBuiltinItem(entry.ID, sbCtx, entry.Align, locale); rendered != nil {
 				items = append(items, *rendered)
 			}
@@ -1075,7 +1125,7 @@ func pluginCacheKey(provider sdk.StatusBarProvider, sbCtx sdk.StatusBarContext) 
 }
 
 func pluginMatchesEvents(provider sdk.StatusBarProvider, events map[string]bool) bool {
-	if len(events) == 0 || events["init"] || events["manual"] || events["settings.changed"] {
+	if len(events) == 0 || events["init"] || events["manual"] || events["settings.changed"] || events["project.updated"] {
 		return true
 	}
 	if len(provider.Events) == 0 {
@@ -1114,11 +1164,18 @@ func (service *Service) resolvePluginItems(
 	if provider.UsesNetwork && ttl < time.Duration(MinNetworkIntervalSec)*time.Second {
 		ttl = time.Duration(MinNetworkIntervalSec) * time.Second
 	}
+	entryProjectID := ""
+	if provider.CacheScope != CacheScopeGlobal {
+		entryProjectID = sbCtx.Project.ID
+	}
 
 	service.mu.Lock()
 	entry := service.pluginCache[key]
 	if entry == nil {
-		entry = &pluginCacheEntry{}
+		entry = &pluginCacheEntry{
+			gen:       service.cacheGen,
+			projectID: entryProjectID,
+		}
 		service.pluginCache[key] = entry
 	}
 
@@ -1162,6 +1219,10 @@ func (service *Service) resolvePluginItems(
 			case <-ctx.Done():
 			}
 			service.mu.Lock()
+			if entry.invalidated || service.pluginCache[key] != entry {
+				service.mu.Unlock()
+				return nil
+			}
 			cached := cloneItemsWithAlign(entry.items, defaultAlign)
 			service.mu.Unlock()
 			return cached
@@ -1178,16 +1239,18 @@ func (service *Service) resolvePluginItems(
 	// so built-in TTFT/TPS never stalls on external HTTP calls.
 	if provider.UsesNetwork && !force {
 		entry.inFlight = true
+		fetchGen := entry.gen
 		var stale []ItemView
 		if entry.hasValue && now.Sub(entry.fetchedAt) <= ttl*maxStaleCacheMultiplier {
 			stale = cloneItemsWithAlign(entry.items, defaultAlign)
 		}
 		service.mu.Unlock()
-		service.launchAsyncPluginFetch(provider, key, sbCtx, values, defaultAlign)
+		service.launchAsyncPluginFetch(provider, key, entry, fetchGen, sbCtx, values, defaultAlign)
 		return stale
 	}
 
 	entry.inFlight = true
+	fetchGen := entry.gen
 	service.mu.Unlock()
 
 	timeout := localPluginTimeout
@@ -1197,11 +1260,15 @@ func (service *Service) resolvePluginItems(
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	items, err := executePluginRender(runCtx, provider, sbCtx, defaultAlign, values)
-	service.finishPluginFetch(provider, key, ttl, items, err)
+	applied := service.finishPluginFetch(provider, key, entry, fetchGen, ttl, items, err)
+	if !applied {
+		return nil
+	}
 	if err != nil {
 		service.mu.Lock()
 		var stale []ItemView
-		if entry.hasValue && (ttl == 0 || service.now().Sub(entry.fetchedAt) <= ttl*maxStaleCacheMultiplier) {
+		if !entry.invalidated && service.pluginCache[key] == entry && entry.hasValue &&
+			(ttl == 0 || service.now().Sub(entry.fetchedAt) <= ttl*maxStaleCacheMultiplier) {
 			stale = cloneItemsWithAlign(entry.items, defaultAlign)
 		}
 		service.mu.Unlock()
@@ -1213,6 +1280,8 @@ func (service *Service) resolvePluginItems(
 func (service *Service) launchAsyncPluginFetch(
 	provider sdk.StatusBarProvider,
 	key string,
+	entry *pluginCacheEntry,
+	expectedGen uint64,
 	sbCtx sdk.StatusBarContext,
 	values map[string]any,
 	defaultAlign string,
@@ -1222,15 +1291,15 @@ func (service *Service) launchAsyncPluginFetch(
 		defer service.wg.Done()
 		bg := service.backgroundContext()
 		if bg.Err() != nil {
-			service.finishPluginFetch(provider, key, time.Duration(provider.MinIntervalSec)*time.Second, nil, bg.Err())
+			service.finishPluginFetch(provider, key, entry, expectedGen, time.Duration(provider.MinIntervalSec)*time.Second, nil, bg.Err())
 			return
 		}
 		runCtx, cancel := context.WithTimeout(bg, networkPluginTimeout)
 		defer cancel()
 		ttl := time.Duration(max(provider.MinIntervalSec, MinNetworkIntervalSec)) * time.Second
 		items, err := executePluginRender(runCtx, provider, sbCtx, defaultAlign, values)
-		service.finishPluginFetch(provider, key, ttl, items, err)
-		if err != nil {
+		applied := service.finishPluginFetch(provider, key, entry, expectedGen, ttl, items, err)
+		if !applied || err != nil {
 			return
 		}
 		// Trigger re-render for affected tracked conversations.
@@ -1280,46 +1349,54 @@ func executePluginRender(
 func (service *Service) finishPluginFetch(
 	provider sdk.StatusBarProvider,
 	key string,
+	target *pluginCacheEntry,
+	expectedGen uint64,
 	ttl time.Duration,
 	items []ItemView,
 	err error,
-) {
+) bool {
 	now := service.now()
 	service.mu.Lock()
-	entry := service.pluginCache[key]
-	if entry == nil {
-		entry = &pluginCacheEntry{}
-		service.pluginCache[key] = entry
+	current := service.pluginCache[key]
+	if target == nil || current != target || target.invalidated || target.gen != expectedGen {
+		var stray []chan struct{}
+		if target != nil {
+			target.inFlight = false
+			stray = target.waiters
+			target.waiters = nil
+		}
+		service.mu.Unlock()
+		closeWaiters(stray)
+		return false
 	}
-	entry.inFlight = false
-	waiters := entry.waiters
-	entry.waiters = nil
+	target.inFlight = false
+	waiters := target.waiters
+	target.waiters = nil
 
 	if err != nil {
-		entry.failures++
-		entry.lastError = cleanSingleLine(err.Error(), 240)
-		service.providerErr[provider.Kind] = entry.lastError
+		target.failures++
+		target.lastError = cleanSingleLine(err.Error(), 240)
+		service.providerErr[provider.Kind] = target.lastError
 		baseBackoff := ttl
 		if baseBackoff < time.Duration(MinNetworkIntervalSec)*time.Second {
 			baseBackoff = time.Duration(MinNetworkIntervalSec) * time.Second
 		}
-		shift := min(entry.failures-1, 4)
+		shift := min(target.failures-1, 4)
 		backoff := min(baseBackoff*(1<<shift), maxFailureBackoff)
-		entry.nextRetryAt = now.Add(backoff)
+		target.nextRetryAt = now.Add(backoff)
 	} else {
-		entry.items = items
-		entry.fetchedAt = now
-		entry.hasValue = true
-		entry.failures = 0
-		entry.lastError = ""
-		entry.nextRetryAt = time.Time{}
+		target.items = items
+		target.fetchedAt = now
+		target.hasValue = true
+		target.failures = 0
+		target.lastError = ""
+		target.nextRetryAt = time.Time{}
 		delete(service.providerErr, provider.Kind)
 	}
 	service.mu.Unlock()
 
-	for _, ch := range waiters {
-		close(ch)
-	}
+	closeWaiters(waiters)
+	return true
 }
 
 func cloneItemsWithAlign(items []ItemView, defaultAlign string) []ItemView {

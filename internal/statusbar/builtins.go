@@ -165,6 +165,31 @@ func renderBuiltinItem(id string, ctx sdk.StatusBarContext, align string, locale
 		if m == nil {
 			return nil
 		}
+		if m.Streaming && m.WaitingFirstTokenMs != nil {
+			wait := *m.WaitingFirstTokenMs
+			text := "TTFT …"
+			if wait >= 1000 {
+				text = "TTFT " + formatDurationShort(wait, en) + "…"
+			}
+			return &ItemView{
+				ID:         id,
+				ProviderID: id,
+				Text:       text,
+				Tone:       "primary",
+				Dot:        true,
+				Icon:       "bolt",
+				Align:      align,
+				Streaming:  true,
+				Tooltip:    ltext(en, "正在等待模型返回首字", "Waiting for first token"),
+				Detail: &DetailView{
+					Title: ltext(en, "首字延迟（TTFT）", "Time to First Token"),
+					Rows: []DetailRowView{
+						{Label: ltext(en, "状态", "Status"), Value: ltext(en, "等待首字中", "Waiting for first token"), Tone: "primary"},
+						{Label: ltext(en, "已等待", "Elapsed"), Value: formatDurationShort(wait, en)},
+					},
+				},
+			}
+		}
 		if m.TTFTMs != nil {
 			ms := *m.TTFTMs
 			tone := "neutral"
@@ -207,31 +232,6 @@ func renderBuiltinItem(id string, ctx sdk.StatusBarContext, align string, locale
 				Detail: &DetailView{
 					Title: ltext(en, "首字延迟（TTFT）", "Time to First Token"),
 					Rows:  rows,
-				},
-			}
-		}
-		if m.Streaming && m.WaitingFirstTokenMs != nil {
-			wait := *m.WaitingFirstTokenMs
-			text := "TTFT …"
-			if wait >= 1000 {
-				text = "TTFT " + formatDurationShort(wait, en) + "…"
-			}
-			return &ItemView{
-				ID:         id,
-				ProviderID: id,
-				Text:       text,
-				Tone:       "primary",
-				Dot:        true,
-				Icon:       "bolt",
-				Align:      align,
-				Streaming:  true,
-				Tooltip:    ltext(en, "正在等待模型返回首字", "Waiting for first token"),
-				Detail: &DetailView{
-					Title: ltext(en, "首字延迟（TTFT）", "Time to First Token"),
-					Rows: []DetailRowView{
-						{Label: ltext(en, "状态", "Status"), Value: ltext(en, "等待首字中", "Waiting for first token"), Tone: "primary"},
-						{Label: ltext(en, "已等待", "Elapsed"), Value: formatDurationShort(wait, en)},
-					},
 				},
 			}
 		}
@@ -604,7 +604,7 @@ func renderBuiltinItem(id string, ctx sdk.StatusBarContext, align string, locale
 			ProviderID: id,
 			Text:       text,
 			Tone:       "neutral",
-			Icon:       "sparkles",
+			Icon:       "cpu",
 			Align:      align,
 			Tooltip:    cleanSingleLine(text, maxItemTooltipRunes),
 			Detail: &DetailView{
