@@ -266,6 +266,164 @@ describe('ConversationStatusBar component', () => {
     await flushPromises()
     expect(wrapper.find('[data-conversation-status-bar]').exists()).toBe(false)
   })
+
+  test('reuses a single ResizeObserver across updates, coalesces probe reads via rAF, and avoids forced reflow on resize', async () => {
+    const observerInstances: Array<{
+      callback: ResizeObserverCallback
+      observed: Element[]
+      disconnected: number
+    }> = []
+    class MockResizeObserver {
+      private record: (typeof observerInstances)[number]
+      constructor(callback: ResizeObserverCallback) {
+        this.record = { callback, observed: [], disconnected: 0 }
+        observerInstances.push(this.record)
+      }
+      observe(target: Element) {
+        this.record.observed.push(target)
+      }
+      unobserve() {}
+      disconnect() {
+        this.record.disconnected++
+      }
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver)
+
+    const rafQueue: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+    const flushRaf = () => {
+      const pending = rafQueue.splice(0)
+      for (const cb of pending) cb(performance.now())
+    }
+
+    const probeWidths = new Map<string, number>([
+      ['builtin.ttft', 80],
+      ['builtin.tps', 80],
+      ['builtin.context', 100],
+    ])
+    const measuredIds: string[] = []
+    const origRect = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const id = this.dataset?.sbMeasureId
+      if (id) {
+        measuredIds.push(id)
+        const width = probeWidths.get(id) ?? 0
+        return {
+          width,
+          height: 16,
+          top: 0,
+          left: 0,
+          bottom: 16,
+          right: width,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect
+      }
+      return origRect.call(this)
+    })
+    const getComputedStyleSpy = vi.spyOn(window, 'getComputedStyle')
+
+    state.statusBar['thr_perf'] = {
+      projectId: 'prj_1',
+      conversationId: 'thr_perf',
+      updatedAt: Date.now(),
+      items: [
+        makeItem({ id: 'builtin.ttft', text: 'TTFT 600ms', icon: 'bolt' }),
+        makeItem({ id: 'builtin.tps', text: '58.4 tok/s', icon: 'gauge' }),
+        makeItem({ id: 'builtin.context', text: 'Ctx 42%', icon: 'layers' }),
+      ],
+    }
+
+    try {
+      const wrapper = mount(ConversationStatusBar, {
+        props: { conversationId: 'thr_perf', threadId: 'thr_perf' },
+        attachTo: document.body,
+      })
+      wrappers.push(wrapper)
+      await flushPromises()
+
+      // Exactly one ResizeObserver is created on mount.
+      expect(observerInstances).toHaveLength(1)
+      expect(observerInstances[0]!.disconnected).toBe(0)
+
+      const barEl = wrapper.get('[data-conversation-status-bar]').element as HTMLElement
+      // ResizeObserver reports contentBoxSize directly — no getComputedStyle or probe reflow.
+      getComputedStyleSpy.mockClear()
+      observerInstances[0]!.callback(
+        [
+          {
+            target: barEl,
+            contentBoxSize: [{ inlineSize: 400, blockSize: 16 }],
+            contentRect: { width: 400, height: 16 } as DOMRectReadOnly,
+          } as unknown as ResizeObserverEntry,
+        ],
+        observerInstances[0] as unknown as ResizeObserver,
+      )
+      expect(getComputedStyleSpy).not.toHaveBeenCalled()
+
+      // First rAF measures each probe node once.
+      flushRaf()
+      await flushPromises()
+      expect(measuredIds).toEqual(['builtin.ttft', 'builtin.tps', 'builtin.context'])
+      expect(wrapper.find('[data-status-bar-overflow]').exists()).toBe(false)
+
+      // Container narrows -> ResizeObserver updates overflow without re-measuring probes or getComputedStyle.
+      measuredIds.length = 0
+      getComputedStyleSpy.mockClear()
+      observerInstances[0]!.callback(
+        [
+          {
+            target: barEl,
+            contentBoxSize: [{ inlineSize: 220, blockSize: 16 }],
+            contentRect: { width: 220, height: 16 } as DOMRectReadOnly,
+          } as unknown as ResizeObserverEntry,
+        ],
+        observerInstances[0] as unknown as ResizeObserver,
+      )
+      await flushPromises()
+      expect(measuredIds).toEqual([])
+      expect(getComputedStyleSpy).not.toHaveBeenCalled()
+      expect(wrapper.find('[data-status-bar-overflow]').exists()).toBe(true)
+
+      // Multiple streaming updates on builtin.tps within a single frame:
+      // - ResizeObserver is NOT recreated or disconnected
+      // - Updates coalesce into one rAF
+      // - Only the dirty probe (builtin.tps) is measured, never unchanged probes or getComputedStyle
+      for (const tps of ['59.1 tok/s', '60.4 tok/s', '61.2 tok/s', '62.8 tok/s']) {
+        state.statusBar['thr_perf'] = {
+          projectId: 'prj_1',
+          conversationId: 'thr_perf',
+          updatedAt: Date.now(),
+          items: [
+            makeItem({ id: 'builtin.ttft', text: 'TTFT 600ms', icon: 'bolt' }),
+            makeItem({ id: 'builtin.tps', text: tps, icon: 'gauge' }),
+            makeItem({ id: 'builtin.context', text: 'Ctx 42%', icon: 'layers' }),
+          ],
+        }
+        await flushPromises()
+      }
+      expect(observerInstances).toHaveLength(1)
+      expect(observerInstances[0]!.disconnected).toBe(0)
+      expect(rafQueue).toHaveLength(1)
+
+      flushRaf()
+      await flushPromises()
+      expect(measuredIds).toEqual(['builtin.tps'])
+      expect(getComputedStyleSpy).not.toHaveBeenCalled()
+
+      wrapper.unmount()
+      expect(observerInstances[0]!.disconnected).toBe(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })
 
 describe('StatusBarSettings component', () => {

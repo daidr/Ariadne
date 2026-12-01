@@ -22,7 +22,13 @@ import {
   type ChatInputOption,
   type ChatMessageProps,
 } from 'dou-ui'
-import type { ChangeTotals, MessageView, NoticeView, ReplyDraftBlock } from '@ariadne/core'
+import type {
+  ChangeTotals,
+  MessageView,
+  NoticeView,
+  ReplyDraft,
+  ReplyDraftBlock,
+} from '@ariadne/core'
 import {
   CheckCircleIcon,
   ChevronDownIcon,
@@ -38,6 +44,7 @@ import {
 } from '@dou-ui/icons'
 import {
   computed,
+  defineComponent,
   inject,
   nextTick,
   onBeforeUnmount,
@@ -46,6 +53,9 @@ import {
   useTemplateRef,
   watch,
   watchEffect,
+  type PropType,
+  type SlotsType,
+  type VNodeChild,
 } from 'vue'
 import { openSettingsKey } from '../open-settings'
 import { api, type Effort } from '../api'
@@ -100,6 +110,7 @@ import { hasOpenBranch } from '../review/merge-offered'
 import TurnChanges from './TurnChanges.vue'
 import { useMentions } from './mentions'
 import { elapsedText } from './command-text'
+import { useServerSecond } from '../server-clock'
 import ArtifactFeedbackNotice from './ArtifactFeedbackNotice.vue'
 import ArtifactNotice from './ArtifactNotice.vue'
 import RecapNotice from './RecapNotice.vue'
@@ -306,18 +317,21 @@ const reviewing = computed(() => (thread.value?.review?.reviewing ? thread.value
 // coordinator does, as its column sits beside threads that work too.
 const activity = computed(() =>
   // Once the reply shows, the line before the last tool calls is no longer what it does.
-  writing.value
+  activeDraftId.value !== null
     ? t('conversation.replying')
     : (view.value.conversation?.turn?.activity ??
       thread.value?.doing ??
       t(props.threadId ? 'conversation.working' : 'conversation.coordinatorWorking')),
 )
-const now = ref(Date.now())
-const clock = setInterval(() => (now.value = Date.now()), 1000)
-onBeforeUnmount(() => clearInterval(clock))
+const activeTurnStartedAt = computed(() =>
+  working.value && !thread.value?.stopped
+    ? (view.value.conversation?.turn?.startedAt ?? null)
+    : null,
+)
+const turnNow = useServerSecond(() => activeTurnStartedAt.value !== null)
 const elapsed = computed(() => {
-  const startedAt = view.value.conversation?.turn?.startedAt
-  return startedAt ? elapsedText(now.value - startedAt) : ''
+  const startedAt = activeTurnStartedAt.value
+  return startedAt ? elapsedText(turnNow.value - startedAt) : ''
 })
 // The model it uses now; a thread's picker also offers choosing thinking effort and returning to default.
 function formatModelEffort(label: string, effort: Effort | null | undefined): string {
@@ -430,20 +444,63 @@ async function reopen() {
   }
 }
 
+type TimelineMessageEntry = {
+  id: string
+  at: number
+  message: MessageView
+  notice: null
+  pending: boolean
+  draft?: boolean
+}
+
+type TimelineNoticeEntry = {
+  id: string
+  at: number
+  message: null
+  notice: NoticeView
+  pending: false
+}
+
+type TimelineEntry = TimelineMessageEntry | TimelineNoticeEntry
+
+const committedMessageIds = computed(() => {
+  const ids = new Set<string>()
+  for (const message of view.value.messages) {
+    ids.add(message.id)
+  }
+  return ids
+})
+
+const rawDraft = computed<ReplyDraft | null>(() => {
+  const id = conversationId.value
+  return id ? (state.writing[id] ?? null) : null
+})
+
+// Stable draft identity: only changes when a draft starts, finishes, or switches messageId.
+// Streaming text/block deltas keep these primitives equal so history computeds stay cached.
+const activeDraftId = computed<string | null>(() => {
+  const reply = rawDraft.value
+  if (!reply || committedMessageIds.value.has(reply.messageId)) return null
+  return reply.messageId
+})
+
+const activeDraftStartedAt = computed<number | null>(() =>
+  activeDraftId.value !== null ? (rawDraft.value?.startedAt ?? null) : null,
+)
+
 // The reply being written now, shown where its message will be: it keeps the message's id,
 // so the same bubble goes on once the message is posted and loaded.
-const writing = computed<MessageView | null>(() => {
+const activeDraftSlot = computed<TimelineMessageEntry | null>(() => {
   const id = conversationId.value
-  const reply = id ? state.writing[id] : undefined
-  if (!id || !reply || view.value.messages.some((message) => message.id === reply.messageId)) {
-    return null
-  }
-  return {
-    id: reply.messageId,
+  const messageId = activeDraftId.value
+  const startedAt = activeDraftStartedAt.value
+  if (!id || !messageId || startedAt === null) return null
+  const message: MessageView = {
+    id: messageId,
     conversationId: id,
     author: props.threadId ? 'thread' : 'coordinator',
     kind: 'chat',
-    content: reply.text,
+    content: '',
     blocks: [],
     ask: null,
     attachments: [],
@@ -453,11 +510,19 @@ const writing = computed<MessageView | null>(() => {
     relayedTo: [],
     replyTo: null,
     reactions: [],
-    createdAt: reply.startedAt,
+    createdAt: startedAt,
     editedAt: null,
     editReason: null,
     originalContent: null,
     editedSinceRead: false,
+  }
+  return {
+    id: messageId,
+    at: startedAt,
+    message,
+    notice: null,
+    pending: false,
+    draft: true,
   }
 })
 
@@ -473,62 +538,60 @@ function messageRenderKey(id: string): string {
   return reconciledPending.value.matchedKeys.get(id) ?? renderKeyOf(id)
 }
 
-// Messages and notices in the order they happened. A worktree removed after a merge goes
-// unsaid: the merge's own line says what happened.
-const timeline = computed(() =>
-  [
-    ...view.value.messages.flatMap(shownAs).map((message) => ({
-      id: message.id,
-      at: message.createdAt,
-      message,
-      notice: null,
-      pending: false,
-    })),
-    ...reconciledPending.value.visible.map((entry) => ({
+// Messages and notices in the order they happened, independent of streaming draft deltas.
+// A worktree removed after a merge goes unsaid: the merge's own line says what happened.
+const baseTimeline = computed<TimelineEntry[]>(() => {
+  const entries: TimelineEntry[] = []
+  for (const source of view.value.messages) {
+    for (const message of shownAs(source)) {
+      entries.push({
+        id: message.id,
+        at: message.createdAt,
+        message,
+        notice: null,
+        pending: false,
+      })
+    }
+  }
+  for (const entry of reconciledPending.value.visible) {
+    entries.push({
       id: entry.clientId,
       at: entry.message.createdAt,
       message: entry.message,
       notice: null,
       pending: true,
-    })),
-    ...view.value.notices
-      // Only a removal the user made is worth a line: the others follow from what they see.
-      .filter((notice) => notice.kind !== 'worktree-removed' || notice.reason === 'user')
-      // Hide withdrawn artifact feedback notices once rolled back before consumption.
-      .filter((notice) => notice.kind !== 'artifact-feedback' || !notice.withdrawn)
-      // A newer recap takes the place of the one before it.
-      .filter((notice) => notice.kind !== 'recap' || notice.id === recap.value)
-      .map((notice) => ({
-        id: notice.id,
-        at: notice.createdAt,
-        message: null,
-        notice,
-        pending: false,
-      })),
-    ...(writing.value
-      ? [
-          {
-            id: writing.value.id,
-            at: writing.value.createdAt,
-            message: writing.value,
-            notice: null,
-            pending: false,
-          },
-        ]
-      : []),
-  ].toSorted((a, b) => a.at - b.at),
-)
+    })
+  }
+  const latestRecapId = recap.value
+  for (const notice of view.value.notices) {
+    // Only a removal the user made is worth a line: the others follow from what they see.
+    if (notice.kind === 'worktree-removed' && notice.reason !== 'user') continue
+    // Hide withdrawn artifact feedback notices once rolled back before consumption.
+    if (notice.kind === 'artifact-feedback' && notice.withdrawn) continue
+    // A newer recap takes the place of the one before it.
+    if (notice.kind === 'recap' && notice.id !== latestRecapId) continue
+    entries.push({
+      id: notice.id,
+      at: notice.createdAt,
+      message: null,
+      notice,
+      pending: false,
+    })
+  }
+  entries.sort((a, b) => a.at - b.at)
+  return entries
+})
 
 type TurnChangesNotice = Extract<NoticeView, { kind: 'turn-changes' }>
 /**
  * What a turn changed goes under the reply it ended with, beside what it says; one with
  * no reply of its own stays a line of the log.
  */
-const shown = computed(() => {
+const baseShown = computed(() => {
   const changes = new Map<string, TurnChangesNotice>()
-  const items: typeof timeline.value = []
+  const items: TimelineEntry[] = []
   let reply: { id: string; at: number } | null = null
-  for (const item of timeline.value) {
+  for (const item of baseTimeline.value) {
     if (item.message) {
       const agent = item.message.author !== 'user' && item.message.kind !== 'relay'
       reply = agent ? { id: item.message.id, at: item.message.createdAt } : null
@@ -545,6 +608,34 @@ const shown = computed(() => {
     items.push(item)
   }
   return { items, changes }
+})
+
+const shown = computed(() => {
+  const base = baseShown.value
+  const draftSlot = activeDraftSlot.value
+  if (!draftSlot) return base
+  const baseItems = base.items
+  if (baseItems.length === 0 || baseItems[baseItems.length - 1]!.at <= draftSlot.at) {
+    return { items: [...baseItems, draftSlot], changes: base.changes }
+  }
+  let insertAt = baseItems.length
+  while (insertAt > 0 && baseItems[insertAt - 1]!.at > draftSlot.at) {
+    insertAt--
+  }
+  const items = baseItems.slice()
+  items.splice(insertAt, 0, draftSlot)
+  const next = items[insertAt + 1]
+  if (
+    next?.notice?.kind === 'turn-changes' &&
+    draftSlot.at >= (next.notice.startedAt ?? 0) &&
+    !base.changes.has(draftSlot.id)
+  ) {
+    const changes = new Map(base.changes)
+    changes.set(draftSlot.id, next.notice)
+    items.splice(insertAt + 1, 1)
+    return { items, changes }
+  }
+  return { items, changes: base.changes }
 })
 const entries = computed(() => [
   ...placeTodo(
@@ -651,25 +742,18 @@ function memoryNotice(notice: Extract<NoticeView, { kind: 'memory' | 'memory-eve
 }
 
 /** The files sent with it, the text, then tables, charts and steps, then what it asks. */
-function partsOf(message: MessageView): ChatMessageProps['parts'] {
-  // Still being written while it is the draft, not yet a message of the log.
-  const streaming =
-    message.id === writing.value?.id && !state.writing[message.conversationId]?.posted
+function partsOfMessage(message: MessageView): ChatMessageProps['parts'] {
   // The user's files lead, as they were sent before the words; an agent's follow its text.
   const files = message.attachments.length ? [{ type: 'attachments' }] : []
   const own = message.author === 'user'
   return [
     ...(message.replyTo ? [{ type: 'quote' }] : []),
     ...(own ? files : []),
-    ...(message.content ? [{ type: 'text' as const, text: message.content, streaming }] : []),
+    ...(message.content
+      ? [{ type: 'text' as const, text: message.content, streaming: false }]
+      : []),
     ...(own ? [] : files),
     ...(message.comments.length ? [{ type: 'comments' }] : []),
-    ...(message.id === writing.value?.id
-      ? (state.writing[message.conversationId]?.blocks ?? []).map((block) => ({
-          type: 'draft-block',
-          block,
-        }))
-      : []),
     ...message.blocks.map((_, index) => ({ type: 'block', index })),
     ...(message.ask ? [{ type: 'ask' }] : []),
     ...(shown.value.changes.has(message.id) ? [{ type: 'changes' }] : []),
@@ -677,12 +761,67 @@ function partsOf(message: MessageView): ChatMessageProps['parts'] {
   ]
 }
 
+function partsOfDraft(message: MessageView, reply: ReplyDraft | null): ChatMessageProps['parts'] {
+  // Still being written while it is the draft, not yet a message of the log.
+  const streaming = !reply?.posted
+  const blocks =
+    reply && reply.messageId === message.id
+      ? (reply.blocks ?? []).map((block) => ({ type: 'draft-block', block }))
+      : []
+  return [
+    ...(message.content ? [{ type: 'text' as const, text: message.content, streaming }] : []),
+    ...blocks,
+    ...(shown.value.changes.has(message.id) ? [{ type: 'changes' }] : []),
+  ]
+}
+
+interface MessageRowSlotProps {
+  message: MessageView
+  isDraft: boolean
+  parts: ChatMessageProps['parts']
+}
+
+/**
+ * Isolates reactive reads of `state.writing` to the active draft bubble so streaming chunks
+ * do not trigger `DouVirtualList` or historical message re-renders.
+ */
+const MessageRow = defineComponent({
+  name: 'MessageRow',
+  props: {
+    message: { type: Object as PropType<MessageView>, required: true },
+    draft: { type: Boolean, default: false },
+  },
+  slots: Object as SlotsType<{ default: (props: MessageRowSlotProps) => VNodeChild }>,
+  setup(rowProps, { slots }) {
+    const rowState = computed<MessageRowSlotProps>(() => {
+      if (!rowProps.draft) {
+        return {
+          message: rowProps.message,
+          isDraft: false,
+          parts: partsOfMessage(rowProps.message),
+        }
+      }
+      const reply = rawDraft.value
+      const liveMessage: MessageView =
+        reply && reply.messageId === rowProps.message.id
+          ? { ...rowProps.message, content: reply.text }
+          : rowProps.message
+      return {
+        message: liveMessage,
+        isDraft: true,
+        parts: partsOfDraft(liveMessage, reply),
+      }
+    })
+    return () => slots.default?.(rowState.value)
+  },
+})
+
 /**
  * Whether the user can put emojis on it: an agent's message of the log, not the one still
  * being written. Their own words (a relay's bubbles too) only show what agents put there.
  */
-function reactable(message: MessageView): boolean {
-  return message.author !== 'user' && message.kind !== 'relay' && message.id !== writing.value?.id
+function reactable(message: MessageView, isDraft = false): boolean {
+  return message.author !== 'user' && message.kind !== 'relay' && !isDraft
 }
 
 function sender(message: MessageView) {
@@ -958,7 +1097,7 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
     @pointerdown="lastPanel = kind"
   >
     <ConversationLog
-      v-if="timeline.length || todo.length || working || queued || wait || reviewing"
+      v-if="shown.items.length || todo.length || working || queued || wait || reviewing"
       :key="conversationId ?? undefined"
       ref="list"
       class="conversation-list"
@@ -1188,170 +1327,181 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
           </DouText>
         </div>
         <div
-          v-for="message in item.message ? [item.message] : []"
+          v-for="entryMessage in item.message ? [item.message] : []"
           v-else
-          :key="messageRenderKey(message.id)"
+          :key="messageRenderKey(entryMessage.id)"
         >
           <ConversationMarker
-            v-if="message.id === newMessagesAt || times.has(message.id)"
-            :at="message.createdAt"
-            :unread="message.id === newMessagesAt"
+            v-if="entryMessage.id === newMessagesAt || times.has(entryMessage.id)"
+            :at="entryMessage.createdAt"
+            :unread="entryMessage.id === newMessagesAt"
           />
           <!-- What the coordinator told a thread: there for whoever wants it, out of the way otherwise. -->
           <DouCollapse
-            v-if="message.kind === 'relay'"
+            v-if="entryMessage.kind === 'relay'"
             v-model="openRelays"
-            :data-message-id="message.id"
-            :class="['relay', { 'conversation-focused': focused === message.id }]"
+            :data-message-id="entryMessage.id"
+            :class="['relay', { 'conversation-focused': focused === entryMessage.id }]"
           >
             <DouCollapseItem
-              :value="message.id"
+              :value="entryMessage.id"
               :title="
-                message.id === autoBrief ? t('message.fromAutopilot') : t('message.fromCoordinator')
+                entryMessage.id === autoBrief
+                  ? t('message.fromAutopilot')
+                  : t('message.fromCoordinator')
               "
             >
-              <AgentText :content="message.content" class="relay-content" />
+              <AgentText :content="entryMessage.content" class="relay-content" />
             </DouCollapseItem>
           </DouCollapse>
-          <DouChatMessage
+          <MessageRow
             v-else
-            :sender="sender(message)"
-            :parts="partsOf(message)"
-            :markdown="sender(message) === 'assistant' && markdown"
-            :status="item.pending ? 'sending' : undefined"
-            :data-message-id="message.id"
-            :data-pending="item.pending ? '' : undefined"
-            :highlighted="!!focused && focused === relayIdOf(message.id)"
-            :reactions="shownReactions(message.reactions)"
-            :reactable="reactable(message)"
-            actions-visible="hover"
-            @react="(emoji, item) => react(message.id, emoji, !!item?.reacted)"
+            v-slot="{ message, isDraft, parts }"
+            :message="entryMessage"
+            :draft="item.draft"
           >
-            <template v-if="reactable(message)" #reaction-picker="{ react: pick }">
-              <div class="reaction-picker">
-                <DouButton
-                  v-for="emoji in commonEmojis"
-                  :key="emoji"
-                  variant="ghost"
-                  size="sm"
-                  :aria-label="t('message.reactWith', { emoji })"
-                  @click="pick(emoji)"
+            <DouChatMessage
+              :sender="sender(message)"
+              :parts="parts"
+              :markdown="sender(message) === 'assistant' && markdown"
+              :status="item.pending ? 'sending' : undefined"
+              :data-message-id="message.id"
+              :data-pending="item.pending ? '' : undefined"
+              :highlighted="!!focused && focused === relayIdOf(message.id)"
+              :reactions="shownReactions(message.reactions)"
+              :reactable="reactable(message, isDraft)"
+              actions-visible="hover"
+              @react="(emoji, reaction) => react(message.id, emoji, !!reaction?.reacted)"
+            >
+              <template v-if="reactable(message, isDraft)" #reaction-picker="{ react: pick }">
+                <div class="reaction-picker">
+                  <DouButton
+                    v-for="emoji in commonEmojis"
+                    :key="emoji"
+                    variant="ghost"
+                    size="sm"
+                    :aria-label="t('message.reactWith', { emoji })"
+                    @click="pick(emoji)"
+                  >
+                    {{ emoji }}
+                  </DouButton>
+                </div>
+              </template>
+              <template #markdown-link="{ node, href, external, children }">
+                <MessageLink
+                  :href="href"
+                  :external="external"
+                  :bare="isBare(node)"
+                  :children="children"
+                />
+              </template>
+              <template #markdown-image="{ src, alt, title }">
+                <!-- A workspace path becomes a stored file only once posted: none while written. -->
+                <MessageImage
+                  v-if="!isDraft || /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(src ?? '')"
+                  :src="src"
+                  :alt="alt"
+                  :title="title"
+                />
+              </template>
+              <template #part="{ part }">
+                <MessageQuote
+                  v-if="part.type === 'quote' && message.replyTo"
+                  :quote="message.replyTo"
+                  :conversation-id="message.conversationId"
+                />
+                <DouChatAttachments
+                  v-else-if="part.type === 'attachments'"
+                  :model-value="shownAttachments(message.attachments)"
+                  :removable="false"
+                  @open="(file) => openAttachment(message, file)"
+                />
+                <AskBlock
+                  v-else-if="part.type === 'ask' && message.ask"
+                  :attention-id="message.ask.attentionId"
+                  :block="message.ask.block"
+                  :answer="message.ask.answer"
+                  :withdrawn="message.ask.withdrawn"
                 >
-                  {{ emoji }}
-                </DouButton>
-              </div>
-            </template>
-            <template #markdown-link="{ node, href, external, children }">
-              <MessageLink
-                :href="href"
-                :external="external"
-                :bare="isBare(node)"
-                :children="children"
-              />
-            </template>
-            <template #markdown-image="{ src, alt, title }">
-              <!-- A workspace path becomes a stored file only once posted: none while written. -->
-              <MessageImage
-                v-if="message.id !== writing?.id || /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(src ?? '')"
-                :src="src"
-                :alt="alt"
-                :title="title"
-              />
-            </template>
-            <template #part="{ part }">
-              <MessageQuote
-                v-if="part.type === 'quote' && message.replyTo"
-                :quote="message.replyTo"
-                :conversation-id="message.conversationId"
-              />
-              <DouChatAttachments
-                v-else-if="part.type === 'attachments'"
-                :model-value="shownAttachments(message.attachments)"
-                :removable="false"
-                @open="(file) => openAttachment(message, file)"
-              />
-              <AskBlock
-                v-else-if="part.type === 'ask' && message.ask"
-                :attention-id="message.ask.attentionId"
-                :block="message.ask.block"
-                :answer="message.ask.answer"
-                :withdrawn="message.ask.withdrawn"
-              >
-                <!-- A source allowed for this thread alone can be taken back or kept. -->
-                <template v-if="ownReference(message.ask.attentionId)" #after>
-                  <span class="own-reference">
-                    <DouLink
-                      underline="hover"
-                      @click="
-                        removeThreadReference(threadId!, ownReference(message.ask.attentionId)!.id)
-                      "
-                      >{{ t('reference.own.revoke') }}</DouLink
-                    >
-                    <DouLink
-                      underline="hover"
-                      @click="
-                        keepThreadReference(threadId!, ownReference(message.ask.attentionId)!.id)
-                      "
-                      >{{ t('reference.own.keep') }}</DouLink
-                    >
-                  </span>
-                </template>
-                <template v-else-if="endedReference(message.ask.attentionId)" #after>
-                  <DouText variant="tertiary" size="sm">{{
-                    t(
-                      endedReference(message.ask.attentionId)!.kept
-                        ? 'reference.own.kept'
-                        : 'reference.own.revoked',
-                    )
-                  }}</DouText>
-                </template>
-              </AskBlock>
-              <LineComments
-                v-else-if="part.type === 'comments'"
-                :comments="message.comments"
-                :thread-id="message.conversationId"
-              />
-              <ShowBlock
-                v-else-if="part.type === 'block'"
-                :block="message.blocks[part.index as number]!"
-              />
-              <DraftBlock
-                v-else-if="part.type === 'draft-block'"
-                :block="part.block as ReplyDraftBlock"
-              />
-              <RelayedTo v-else-if="part.type === 'relayed'" :relays="message.relayedTo" />
-              <TurnChanges
-                v-else-if="part.type === 'changes' && shown.changes.has(message.id)"
-                :notice="shown.changes.get(message.id)!"
-                class="turn-changes"
-              />
-            </template>
-            <template v-if="message.editedAt" #trailing>
-              <!-- Right after the text, as chat apps do: why it changed and what it said before. -->
-              {{ ' ' }}
-              <DouPopover trigger="click" :title="t('message.editedTitle')" :width="360">
-                <DouLink class="edited-mark" underline="hover">{{ t('message.edited') }}</DouLink>
-                <template #content>
-                  <div class="edit-details">
-                    <DouText v-if="message.editReason" size="sm">
-                      {{ t('message.editReason') }}{{ message.editReason }}
-                    </DouText>
-                    <template v-if="message.originalContent !== null">
-                      <DouText variant="tertiary" size="sm">{{ t('message.original') }}</DouText>
-                      <AgentText
-                        v-if="message.author !== 'user'"
-                        :content="message.originalContent"
-                        class="edit-original edit-original-markdown"
-                      />
-                      <DouText v-else size="sm" class="edit-original">{{
-                        message.originalContent
-                      }}</DouText>
-                    </template>
-                  </div>
-                </template>
-              </DouPopover>
-            </template>
-          </DouChatMessage>
+                  <!-- A source allowed for this thread alone can be taken back or kept. -->
+                  <template v-if="ownReference(message.ask.attentionId)" #after>
+                    <span class="own-reference">
+                      <DouLink
+                        underline="hover"
+                        @click="
+                          removeThreadReference(
+                            threadId!,
+                            ownReference(message.ask.attentionId)!.id,
+                          )
+                        "
+                        >{{ t('reference.own.revoke') }}</DouLink
+                      >
+                      <DouLink
+                        underline="hover"
+                        @click="
+                          keepThreadReference(threadId!, ownReference(message.ask.attentionId)!.id)
+                        "
+                        >{{ t('reference.own.keep') }}</DouLink
+                      >
+                    </span>
+                  </template>
+                  <template v-else-if="endedReference(message.ask.attentionId)" #after>
+                    <DouText variant="tertiary" size="sm">{{
+                      t(
+                        endedReference(message.ask.attentionId)!.kept
+                          ? 'reference.own.kept'
+                          : 'reference.own.revoked',
+                      )
+                    }}</DouText>
+                  </template>
+                </AskBlock>
+                <LineComments
+                  v-else-if="part.type === 'comments'"
+                  :comments="message.comments"
+                  :thread-id="message.conversationId"
+                />
+                <ShowBlock
+                  v-else-if="part.type === 'block'"
+                  :block="message.blocks[part.index as number]!"
+                />
+                <DraftBlock
+                  v-else-if="part.type === 'draft-block'"
+                  :block="part.block as ReplyDraftBlock"
+                />
+                <RelayedTo v-else-if="part.type === 'relayed'" :relays="message.relayedTo" />
+                <TurnChanges
+                  v-else-if="part.type === 'changes' && shown.changes.has(message.id)"
+                  :notice="shown.changes.get(message.id)!"
+                  class="turn-changes"
+                />
+              </template>
+              <template v-if="message.editedAt" #trailing>
+                <!-- Right after the text, as chat apps do: why it changed and what it said before. -->
+                {{ ' ' }}
+                <DouPopover trigger="click" :title="t('message.editedTitle')" :width="360">
+                  <DouLink class="edited-mark" underline="hover">{{ t('message.edited') }}</DouLink>
+                  <template #content>
+                    <div class="edit-details">
+                      <DouText v-if="message.editReason" size="sm">
+                        {{ t('message.editReason') }}{{ message.editReason }}
+                      </DouText>
+                      <template v-if="message.originalContent !== null">
+                        <DouText variant="tertiary" size="sm">{{ t('message.original') }}</DouText>
+                        <AgentText
+                          v-if="message.author !== 'user'"
+                          :content="message.originalContent"
+                          class="edit-original edit-original-markdown"
+                        />
+                        <DouText v-else size="sm" class="edit-original">{{
+                          message.originalContent
+                        }}</DouText>
+                      </template>
+                    </div>
+                  </template>
+                </DouPopover>
+              </template>
+            </DouChatMessage>
+          </MessageRow>
         </div>
       </template>
     </ConversationLog>

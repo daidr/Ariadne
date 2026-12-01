@@ -21,10 +21,7 @@ import {
 import {
   computed,
   inject,
-  nextTick,
   onBeforeUnmount,
-  onMounted,
-  ref,
   shallowRef,
   useTemplateRef,
   watch,
@@ -69,7 +66,7 @@ const barRef = useTemplateRef<HTMLElement>('bar')
 const measureRef = useTemplateRef<HTMLElement>('measure')
 
 const containerWidth = shallowRef(0)
-const measuredWidths = ref<Map<string, number>>(new Map())
+const measuredWidths = shallowRef<ReadonlyMap<string, number>>(new Map())
 const openDetailId = shallowRef<string | null>(null)
 const overflowOpen = shallowRef(false)
 const quickConfigOpen = shallowRef(false)
@@ -107,52 +104,188 @@ function horizontalPadding(element: HTMLElement): number {
   return (Number.isFinite(left) ? left : 0) + (Number.isFinite(right) ? right : 0)
 }
 
-function measureLayout() {
+function sameWidths(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>): boolean {
+  if (a.size !== b.size) return false
+  for (const [id, width] of a) {
+    if (b.get(id) !== width) return false
+  }
+  return true
+}
+
+function readContainerWidth(bar: HTMLElement): number {
+  const clientWidth = bar.clientWidth
+  if (clientWidth <= 0) return 0
+  return Math.max(0, clientWidth - horizontalPadding(bar))
+}
+
+let measureRafId: number | null = null
+let containerMeasured = false
+const measuredSignatures = new Map<string, string>()
+
+function cancelScheduledMeasure() {
+  if (measureRafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(measureRafId)
+  }
+  measureRafId = null
+}
+
+function updateContainerWidth(width: number) {
+  const next = Math.max(0, Math.floor(width))
+  containerMeasured = true
+  if (containerWidth.value !== next) {
+    containerWidth.value = next
+  }
+}
+
+function measureItemWidths(forceAll = false) {
   const bar = barRef.value
-  if (bar) {
-    containerWidth.value = Math.max(0, bar.clientWidth - horizontalPadding(bar))
+  if (!bar) return
+  if (!containerMeasured) {
+    updateContainerWidth(readContainerWidth(bar))
   }
   const measure = measureRef.value
   if (!measure) return
+
+  const currentItems = items.value
+  if (currentItems.length === 0) {
+    measuredSignatures.clear()
+    if (measuredWidths.value.size > 0) {
+      measuredWidths.value = new Map()
+    }
+    return
+  }
+
+  const prev = measuredWidths.value
+  const nextSigs = new Map<string, string>()
+  const dirtyIds = new Set<string>()
+  for (const item of currentItems) {
+    const sig = `${item.text}\0${item.icon ?? ''}\0${item.dot ? 1 : 0}`
+    nextSigs.set(item.id, sig)
+    if (forceAll || measuredSignatures.get(item.id) !== sig || !prev.has(item.id)) {
+      dirtyIds.add(item.id)
+    }
+  }
+
+  let membershipChanged = prev.size !== nextSigs.size
+  if (!membershipChanged) {
+    for (const id of nextSigs.keys()) {
+      if (!prev.has(id)) {
+        membershipChanged = true
+        break
+      }
+    }
+  }
+  if (!membershipChanged && dirtyIds.size === 0) {
+    return
+  }
+
   const next = new Map<string, number>()
-  const nodes = measure.querySelectorAll<HTMLElement>('[data-sb-measure-id]')
-  for (const node of nodes) {
-    const id = node.dataset.sbMeasureId
-    if (!id) continue
-    const width = Math.ceil(node.getBoundingClientRect().width)
-    if (width > 0) next.set(id, width)
+  if (dirtyIds.size > 0) {
+    for (const child of measure.children) {
+      if (!(child instanceof HTMLElement)) continue
+      const id = child.dataset.sbMeasureId
+      if (!id || !nextSigs.has(id)) continue
+      if (dirtyIds.has(id)) {
+        const width = Math.ceil(child.getBoundingClientRect().width)
+        if (width > 0) next.set(id, width)
+      } else {
+        const cached = prev.get(id)
+        if (cached !== undefined) next.set(id, cached)
+      }
+    }
+  } else {
+    for (const id of nextSigs.keys()) {
+      const cached = prev.get(id)
+      if (cached !== undefined) next.set(id, cached)
+    }
   }
-  measuredWidths.value = next
+
+  measuredSignatures.clear()
+  for (const [id, sig] of nextSigs) {
+    if (next.has(id)) measuredSignatures.set(id, sig)
+  }
+
+  if (!sameWidths(prev, next)) {
+    measuredWidths.value = next
+  }
 }
 
-let resizeObserver: ResizeObserver | undefined
-
-function attachObserver() {
-  resizeObserver?.disconnect()
-  resizeObserver = undefined
-  const bar = barRef.value
-  if (!bar) return
-  measureLayout()
-  if (typeof ResizeObserver !== 'undefined') {
-    resizeObserver = new ResizeObserver(() => measureLayout())
-    resizeObserver.observe(bar)
+function scheduleMeasure(forceAll = false) {
+  if (!barRef.value) return
+  if (typeof requestAnimationFrame !== 'function') {
+    measureItemWidths(forceAll)
+    return
   }
+  if (measureRafId !== null) {
+    if (!forceAll) return
+    cancelScheduledMeasure()
+  }
+  measureRafId = requestAnimationFrame(() => {
+    measureRafId = null
+    measureItemWidths(forceAll)
+  })
 }
-
-onMounted(() => {
-  void nextTick(attachObserver)
-})
 
 watch(
-  () => [
-    visible.value,
-    items.value
-      .map((item) => `${item.id}:${item.text}:${item.icon ?? ''}:${item.dot ? 1 : 0}`)
-      .join('|'),
-  ],
-  () => {
-    void nextTick(attachObserver)
+  barRef,
+  (bar, _, cleanup) => {
+    cancelScheduledMeasure()
+    containerMeasured = false
+    measuredSignatures.clear()
+    if (!bar) {
+      containerWidth.value = 0
+      if (measuredWidths.value.size > 0) {
+        measuredWidths.value = new Map()
+      }
+      return
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver((entries) => {
+        const entry = entries[entries.length - 1]
+        if (entry) {
+          const boxInline = entry.contentBoxSize?.[0]?.inlineSize
+          const rectWidth = entry.contentRect?.width
+          const width =
+            typeof boxInline === 'number' && boxInline > 0
+              ? boxInline
+              : typeof rectWidth === 'number' && rectWidth > 0
+                ? rectWidth
+                : readContainerWidth(bar)
+          updateContainerWidth(width)
+        } else {
+          updateContainerWidth(readContainerWidth(bar))
+        }
+        if (
+          containerWidth.value > 0 &&
+          measuredWidths.value.size < items.value.length &&
+          measureRafId === null
+        ) {
+          measureItemWidths(false)
+        }
+      })
+      observer.observe(bar)
+      cleanup(() => observer.disconnect())
+    }
+    scheduleMeasure(true)
   },
+  { flush: 'post' },
+)
+
+const itemsMeasureKey = computed(() =>
+  visible.value
+    ? items.value
+        .map((item) => `${item.id}:${item.text}:${item.icon ?? ''}:${item.dot ? 1 : 0}`)
+        .join('|')
+    : '',
+)
+
+watch(
+  itemsMeasureKey,
+  (next, prev) => {
+    if (!next || next === prev || !barRef.value) return
+    scheduleMeasure(false)
+  },
+  { flush: 'post' },
 )
 
 watch(quickConfigOpen, (open) => {
@@ -162,7 +295,7 @@ watch(quickConfigOpen, (open) => {
 })
 
 onBeforeUnmount(() => {
-  resizeObserver?.disconnect()
+  cancelScheduledMeasure()
 })
 
 function actionLabel(action: StatusBarAction): string {
