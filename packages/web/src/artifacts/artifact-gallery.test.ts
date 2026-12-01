@@ -701,6 +701,55 @@ describe('ArtifactGallery interactions', () => {
     }
   })
 
+  test('keeps DouVirtualList virtualization active in time and project grouped views above threshold', async () => {
+    const nowTs = Date.now()
+    const items = Array.from({ length: 54 }, (_, i) => {
+      const bucketOffset = i < 18 ? 60_000 : i < 36 ? 2 * 86_400_000 : 20 * 86_400_000
+      const projectIdx = i % 3
+      return makeItem(`art_grp_${i}`, {
+        title: `分组产物 ${i}`,
+        updatedAt: nowTs - bucketOffset - i * 1000,
+        projectId: `prj_${projectIdx}`,
+        projectName: `项目 ${projectIdx}`,
+      })
+    })
+    const listSpy = vi.mocked(api.listGalleryArtifacts)
+    listSpy.mockReset()
+    listSpy.mockResolvedValue({
+      items,
+      nextPageToken: 'tok_more',
+      hasMore: true,
+      counts: sampleCounts,
+    })
+
+    galleryState.groupBy = 'time'
+    const wrapper = mountGallery('wide')
+    await flushPromises()
+    await nextTick()
+
+    const virtualList = wrapper.findComponent({ name: 'DouVirtualList' })
+    expect(virtualList.exists()).toBe(true)
+    const timeRows = virtualList.props('items') as Array<{ kind: string; key: string }>
+    expect(timeRows.some((r) => r.kind === 'group-header')).toBe(true)
+    expect(timeRows.at(-1)?.kind).toBe('load-more')
+    // Virtual list mounts only a small visible slice instead of all 54 cards.
+    expect(wrapper.findAllComponents({ name: 'GalleryCard' }).length).toBeLessThan(items.length)
+    expect(wrapper.findAll('.gallery-virtual-group .section-header').length).toBeGreaterThan(0)
+
+    // Switch to project grouping and list view: virtualization remains active with project headers.
+    galleryState.groupBy = 'project'
+    galleryState.viewMode = 'list'
+    await nextTick()
+    expect(wrapper.findComponent({ name: 'DouVirtualList' }).exists()).toBe(true)
+    const projectRows = wrapper.findComponent({ name: 'DouVirtualList' }).props('items') as Array<{
+      kind: string
+      key: string
+    }>
+    expect(projectRows.filter((r) => r.kind === 'group-header')).toHaveLength(3)
+    expect(wrapper.findAllComponents({ name: 'GalleryCard' }).length).toBeLessThan(items.length)
+    expect(wrapper.findAll('.gallery-virtual-group .section-icon').length).toBeGreaterThan(0)
+  })
+
   test('marks gallery stale on live events while unmounted and reloads on re-entry', async () => {
     vi.spyOn(api, 'listProjects').mockResolvedValue({ projects: [], lastSeq: 1 })
     vi.spyOn(api, 'getModelSettings').mockResolvedValue({

@@ -99,27 +99,51 @@ const sections = computed(() =>
   groupGalleryItems(galleryState.items, galleryState.groupBy, now.value),
 )
 
-const virtualized = computed(
-  () =>
-    galleryState.groupBy === 'none' && galleryState.items.length > ARTIFACT_VIRTUALIZE_THRESHOLD,
-)
+const virtualized = computed(() => galleryState.items.length > ARTIFACT_VIRTUALIZE_THRESHOLD)
 
 type VirtualRow =
+  | {
+      key: string
+      kind: 'group-header'
+      section: (typeof sections.value)[number]
+      first: boolean
+    }
   | { key: string; kind: 'items'; items: GalleryArtifactSummary[] }
   | { key: '__load_more__'; kind: 'load-more' }
 
 const virtualRows = computed<VirtualRow[]>(() => {
   if (!virtualized.value) return []
   const rows: VirtualRow[] = []
-  if (galleryState.viewMode === 'list') {
-    for (const item of galleryState.items) {
-      rows.push({ key: item.artifact.id, kind: 'items', items: [item] })
+  const grouped = galleryState.groupBy !== 'none'
+  const cols = galleryState.viewMode === 'list' ? 1 : Math.max(1, columns.value)
+
+  for (let sectionIdx = 0; sectionIdx < sections.value.length; sectionIdx++) {
+    const section = sections.value[sectionIdx]!
+    if (grouped) {
+      rows.push({
+        key: `__group__:${section.key}`,
+        kind: 'group-header',
+        section,
+        first: sectionIdx === 0,
+      })
     }
-  } else {
-    const cols = Math.max(1, columns.value)
-    for (let i = 0; i < galleryState.items.length; i += cols) {
-      const chunk = galleryState.items.slice(i, i + cols)
-      rows.push({ key: chunk[0]!.artifact.id, kind: 'items', items: chunk })
+    if (galleryState.viewMode === 'list') {
+      for (const item of section.items) {
+        rows.push({
+          key: `${section.key}:${item.artifact.id}`,
+          kind: 'items',
+          items: [item],
+        })
+      }
+    } else {
+      for (let i = 0; i < section.items.length; i += cols) {
+        const chunk = section.items.slice(i, i + cols)
+        rows.push({
+          key: `${section.key}:${chunk[0]!.artifact.id}`,
+          kind: 'items',
+          items: chunk,
+        })
+      }
     }
   }
   if (galleryState.hasMore) {
@@ -134,7 +158,9 @@ const estimatedRowHeight = computed(() => {
 })
 
 function estimateVirtualRowSize(row: VirtualRow): number {
-  return row.kind === 'load-more' ? 56 : estimatedRowHeight.value
+  if (row.kind === 'load-more') return 56
+  if (row.kind === 'group-header') return row.first ? 40 : 48
+  return estimatedRowHeight.value
 }
 
 const kindOptions = computed(() => {
@@ -249,6 +275,7 @@ function setGroupBy(value: unknown) {
   const next = String(value ?? 'none') as GalleryGroupBy
   if (galleryState.groupBy === next) return
   galleryState.groupBy = next
+  resetScroll()
   saveGalleryPrefs()
 }
 
@@ -741,11 +768,23 @@ onBeforeUnmount(() => {
               </DouButton>
             </div>
             <div
+              v-else-if="row.kind === 'group-header'"
+              class="gallery-virtual-group"
+              :class="{ 'is-first': row.first }"
+            >
+              <div class="section-header">
+                <FolderIcon v-if="row.section.projectId" class="section-icon" aria-hidden="true" />
+                <DouText weight="medium" size="sm">{{ sectionTitle(row.section) }}</DouText>
+                <DouBadge :value="row.section.items.length" tone="neutral" />
+              </div>
+            </div>
+            <div
               v-else-if="galleryState.viewMode === 'grid'"
               class="gallery-virtual-row"
               :style="{
                 gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
                 gap: `${cardGap}px`,
+                paddingBottom: `${cardGap}px`,
               }"
             >
               <GalleryCard
@@ -1209,9 +1248,17 @@ onBeforeUnmount(() => {
   min-height: 0;
 }
 
+.gallery-virtual-group {
+  padding-top: 8px;
+  padding-bottom: 12px;
+}
+
+.gallery-virtual-group.is-first {
+  padding-top: 0;
+}
+
 .gallery-virtual-row {
   display: grid;
-  padding-bottom: 16px;
 }
 
 .gallery-virtual-list-row {
