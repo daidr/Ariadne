@@ -64,10 +64,13 @@ func artifactEvent(w *projectionWriter, e eventstore.Event, d object) {
 			fingerprints = []any{}
 		}
 		w.run("INSERT INTO artifact_feedback (artifact_id, round, version, notify, items, images, fingerprints, event_seq, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", d["artifactId"], d["round"], d["version"], d["notify"], encoded(d["items"]), encoded(d["images"]), encoded(fingerprints), e.Seq, e.At)
+		w.run("UPDATE artifacts SET pending_feedback = (SELECT COUNT(*) FROM artifact_feedback WHERE artifact_id = ?1 AND done_at IS NULL AND withdrawn_at IS NULL) WHERE id = ?1", d["artifactId"])
 	case "artifact.feedback_done":
 		w.run("UPDATE artifact_feedback SET done_by = ?, done_at = ?, summary = ? WHERE artifact_id = ? AND round = ?", d["by"], e.At, d["summary"], d["artifactId"], d["round"])
+		w.run("UPDATE artifacts SET pending_feedback = (SELECT COUNT(*) FROM artifact_feedback WHERE artifact_id = ?1 AND done_at IS NULL AND withdrawn_at IS NULL) WHERE id = ?1", d["artifactId"])
 	case "artifact.feedback_withdrawn":
 		w.run("UPDATE artifact_feedback SET withdrawn_at = ? WHERE artifact_id = ? AND round = ?", e.At, d["artifactId"], d["round"])
+		w.run("UPDATE artifacts SET pending_feedback = (SELECT COUNT(*) FROM artifact_feedback WHERE artifact_id = ?1 AND done_at IS NULL AND withdrawn_at IS NULL) WHERE id = ?1", d["artifactId"])
 	}
 }
 func applyComment(w *projectionWriter, artifactID, by any, action object, at int64) {

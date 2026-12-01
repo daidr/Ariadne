@@ -119,9 +119,90 @@ func binaryAttachmentMIME(given, detected string, data []byte) string {
 	}
 }
 
+// Prepared holds pre-validated attachment metadata and digest computed outside
+// SQLite write transactions so Save and SavePreparedTx avoid hashing or content
+// sniffing while holding the database writer lock.
+type Prepared struct {
+	MIME   string
+	Digest string
+	Data   []byte
+}
+
+func resolveMIME(mime string, data []byte, allowAttachment bool) (string, error) {
+	given := textutil.Lower(textutil.Trim(strings.SplitN(mime, ";", 2)[0]))
+	detected := textutil.Lower(textutil.Trim(strings.SplitN(http.DetectContentType(data), ";", 2)[0]))
+	if IsImage(given) {
+		return given, nil
+	}
+	if !allowAttachment {
+		if given == "" {
+			given = "?"
+		}
+		return "", domainerr.New("error.fileType", map[string]any{"type": given})
+	}
+	switch {
+	case (given == "" || given == "application/octet-stream") && IsImage(detected):
+		return detected, nil
+	case (given == "" || given == "application/octet-stream") && len(data) >= 12 && string(data[4:12]) == "ftypavif":
+		return "image/avif", nil
+	case detected == "video/mp4" || detected == "video/webm":
+		return detected, nil
+	case isSpreadsheet(data):
+		return SpreadsheetMIME, nil
+	case detected == "application/zip" || bytes.HasPrefix(data, []byte("PK\x05\x06")):
+		if isSafeZipDocument(given) {
+			return given, nil
+		}
+		return "application/zip", nil
+	case detected == "application/pdf":
+		return "application/pdf", nil
+	case IsText(data) && (len(data) > 0 || given == "" || given == "application/octet-stream" || strings.HasPrefix(given, "text/")):
+		return "text/plain", nil
+	default:
+		return binaryAttachmentMIME(given, detected, data), nil
+	}
+}
+
+// Prepare validates size/type, sniffs MIME, and hashes attachment bytes so the
+// CPU-bound work happens before entering a SQLite write transaction.
+func Prepare(mime string, data []byte, allowAttachment bool) (Prepared, error) {
+	limit := MaxImageBytes
+	if allowAttachment {
+		limit = MaxFileBytes
+	}
+	if len(data) > limit {
+		return Prepared{}, domainerr.New("error.fileTooLarge", map[string]any{"max": limit / 1024 / 1024})
+	}
+	resolved, err := resolveMIME(mime, data, allowAttachment)
+	if err != nil {
+		return Prepared{}, err
+	}
+	hash := sha256.Sum256(data)
+	return Prepared{
+		MIME:   resolved,
+		Digest: hex.EncodeToString(hash[:]),
+		Data:   data,
+	}, nil
+}
+
 func (store Store) Save(ctx context.Context, project, mime string, data []byte, allowAttachment bool) (stored Stored, err error) {
+	prepared, prepErr := Prepare(mime, data, allowAttachment)
+	if prepErr != nil {
+		var domain *domainerr.Error
+		if errors.As(prepErr, &domain) && domain.Key == "error.fileTooLarge" {
+			return Stored{}, prepErr
+		}
+		var exists int
+		if err := store.Events.DB().QueryRowContext(ctx, "SELECT 1 FROM projects WHERE id = ?", project).Scan(&exists); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return Stored{}, domainerr.NotFound(project)
+			}
+			return Stored{}, err
+		}
+		return Stored{}, prepErr
+	}
 	err = store.Events.Within(ctx, func(tx *eventstore.Transaction) error {
-		stored, err = store.SaveTx(ctx, tx, project, mime, data, allowAttachment)
+		stored, err = store.SavePreparedTx(ctx, tx, project, prepared)
 		return err
 	})
 	if err != nil {
@@ -130,7 +211,40 @@ func (store Store) Save(ctx context.Context, project, mime string, data []byte, 
 	return stored, nil
 }
 
+// SavePreparedTx persists an attachment prepared outside the transaction so
+// deduplication and insertion commit atomically with the caller's events.
+func (store Store) SavePreparedTx(ctx context.Context, tx *eventstore.Transaction, project string, prepared Prepared) (Stored, error) {
+	var exists int
+	if err := tx.SQL().QueryRowContext(ctx, "SELECT 1 FROM projects WHERE id = ?", project).Scan(&exists); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Stored{}, domainerr.NotFound(project)
+		}
+		return Stored{}, err
+	}
+	var id string
+	err := tx.SQL().QueryRowContext(ctx, "SELECT id FROM files WHERE project_id = ? AND sha256 = ? AND mime = ?", project, prepared.Digest, prepared.MIME).Scan(&id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return Stored{}, err
+	}
+	if id == "" {
+		random := make([]byte, 18)
+		if _, err := rand.Read(random); err != nil {
+			return Stored{}, err
+		}
+		id = "fil_" + base64.RawURLEncoding.EncodeToString(random)
+		now := time.Now()
+		if store.Now != nil {
+			now = store.Now()
+		}
+		if _, err := tx.SQL().ExecContext(ctx, "INSERT INTO files (id, project_id, mime, size, sha256, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", id, project, prepared.MIME, len(prepared.Data), prepared.Digest, prepared.Data, now.UnixMilli()); err != nil {
+			return Stored{}, err
+		}
+	}
+	return Stored{ID: id, URL: "/api/files/" + id, MIME: prepared.MIME, Size: int64(len(prepared.Data))}, nil
+}
+
 // SaveTx lets an artifact and its inline images commit or roll back together.
+// Prefer Prepare + SavePreparedTx when the bytes are known before opening tx.
 func (store Store) SaveTx(ctx context.Context, tx *eventstore.Transaction, project, mime string, data []byte, allowAttachment bool) (Stored, error) {
 	limit := MaxImageBytes
 	if allowAttachment {
@@ -146,58 +260,11 @@ func (store Store) SaveTx(ctx context.Context, tx *eventstore.Transaction, proje
 		}
 		return Stored{}, err
 	}
-	given := textutil.Lower(textutil.Trim(strings.SplitN(mime, ";", 2)[0]))
-	detected := textutil.Lower(textutil.Trim(strings.SplitN(http.DetectContentType(data), ";", 2)[0]))
-	if IsImage(given) {
-		mime = given
-	} else if !allowAttachment {
-		if given == "" {
-			given = "?"
-		}
-		return Stored{}, domainerr.New("error.fileType", map[string]any{"type": given})
-	} else if (given == "" || given == "application/octet-stream") && IsImage(detected) {
-		mime = detected
-	} else if (given == "" || given == "application/octet-stream") && len(data) >= 12 && string(data[4:12]) == "ftypavif" {
-		mime = "image/avif"
-	} else if detected == "video/mp4" || detected == "video/webm" {
-		mime = detected
-	} else if isSpreadsheet(data) {
-		mime = SpreadsheetMIME
-	} else if detected == "application/zip" || bytes.HasPrefix(data, []byte("PK\x05\x06")) {
-		if isSafeZipDocument(given) {
-			mime = given
-		} else {
-			mime = "application/zip"
-		}
-	} else if detected == "application/pdf" {
-		mime = "application/pdf"
-	} else if IsText(data) && (len(data) > 0 || given == "" || given == "application/octet-stream" || strings.HasPrefix(given, "text/")) {
-		mime = "text/plain"
-	} else {
-		mime = binaryAttachmentMIME(given, detected, data)
-	}
-	hash := sha256.Sum256(data)
-	digest := hex.EncodeToString(hash[:])
-	var id string
-	err := tx.SQL().QueryRowContext(ctx, "SELECT id FROM files WHERE project_id = ? AND sha256 = ? AND mime = ?", project, digest, mime).Scan(&id)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	prepared, err := Prepare(mime, data, allowAttachment)
+	if err != nil {
 		return Stored{}, err
 	}
-	if id == "" {
-		random := make([]byte, 18)
-		if _, err := rand.Read(random); err != nil {
-			return Stored{}, err
-		}
-		id = "fil_" + base64.RawURLEncoding.EncodeToString(random)
-		now := time.Now()
-		if store.Now != nil {
-			now = store.Now()
-		}
-		if _, err := tx.SQL().ExecContext(ctx, "INSERT INTO files (id, project_id, mime, size, sha256, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", id, project, mime, len(data), digest, data, now.UnixMilli()); err != nil {
-			return Stored{}, err
-		}
-	}
-	return Stored{ID: id, URL: "/api/files/" + id, MIME: mime, Size: int64(len(data))}, nil
+	return store.SavePreparedTx(ctx, tx, project, prepared)
 }
 
 func (store Store) Info(ctx context.Context, project, id string) (*Info, error) {

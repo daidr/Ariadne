@@ -147,8 +147,16 @@ type ProjectDetailDelta struct {
 // Reader queries a consistent SQLite snapshot across the related views. It owns
 // no caches, so deleting projects also releases their data from the read path.
 type Reader struct {
-	DB  *sql.DB
-	Now func() time.Time
+	DB          *sql.DB
+	Now         func() time.Time
+	flushSearch func(context.Context) error
+}
+
+func (reader Reader) ensureSearchReady(ctx context.Context) error {
+	if reader.flushSearch == nil {
+		return nil
+	}
+	return reader.flushSearch(ctx)
 }
 
 func (reader Reader) now() int64 {
@@ -433,6 +441,42 @@ func needsMe(ctx context.Context, db queryer, projectID string, threads []Thread
 	return items, nil
 }
 
+const (
+	needsMeReadyReviewPredicate = `coalesce(review_of, '') = '' AND last_report = 'ready' AND stopped_reason IS NULL
+	 AND reviewing = 0
+	 AND (reviewed_at IS NULL OR reviewed_at < coalesce(reported_at, 0))
+	 AND (merged IS NULL OR coalesce(CAST(json_extract(merged, '$.at') AS INTEGER), 0) < coalesce(reported_at, 0))
+	 AND coalesce(json_extract(pull_request, '$.state'), '') NOT IN ('open', 'closed', 'merged')`
+	needsMeAsideDuePredicate = `coalesce(review_of, '') = '' AND aside_due = 1`
+	needsMeConvPredicate     = `role = 'thread' AND turn_id IS NULL AND pending_seq = 0
+	 AND (last_outcome = 'failed' OR (last_outcome IN ('completed', 'cancelled') AND unreported = 1))`
+	needsMeCandidateColumns = `t.id, t.started, t.last_report, t.reported_at, t.reported_head,
+	 t.merged, t.pull_request, t.check_failures, t.stopped_reason, t.reviewed_at, t.reviewing, t.aside_until, t.aside_due, t.review_of,
+	 c.turn_id, c.pending_seq, c.last_turn_at, c.last_outcome, c.wait_id`
+)
+
+func needsMeCandidatesQuery(columns, scopeExpr, orderBy string) string {
+	filter := ""
+	if scopeExpr != "" {
+		filter = scopeExpr + " AND "
+	}
+	query := `SELECT ` + columns + `
+	 FROM (
+	  SELECT project_id, id FROM threads WHERE ` + filter + needsMeReadyReviewPredicate + `
+	  UNION
+	  SELECT project_id, id FROM threads WHERE ` + filter + needsMeAsideDuePredicate + `
+	  UNION
+	  SELECT project_id, id FROM conversations WHERE ` + filter + needsMeConvPredicate + `
+	 ) cand
+	 JOIN threads t ON t.id = cand.id
+	 LEFT JOIN conversations c ON c.id = t.id
+	 WHERE coalesce(t.review_of, '') = ''`
+	if orderBy != "" {
+		query += " ORDER BY " + orderBy
+	}
+	return query
+}
+
 func needsMeLightweight(ctx context.Context, db queryer, projectID string, known map[string]bool) ([]object, error) {
 	attentions, err := openAttentions(ctx, db, projectID)
 	if err != nil {
@@ -440,13 +484,7 @@ func needsMeLightweight(ctx context.Context, db queryer, projectID string, known
 	}
 	asked := map[string]bool{}
 	items := attentionNeedsItems(attentions, known, asked)
-	candidates, err := records(ctx, db, `SELECT t.id, t.started, t.last_report, t.reported_at, t.reported_head,
-	 t.merged, t.pull_request, t.check_failures, t.stopped_reason, t.reviewed_at, t.reviewing, t.aside_until, t.aside_due, t.review_of,
-	 c.turn_id, c.pending_seq, c.last_turn_at, c.last_outcome, c.wait_id
-	 FROM threads t LEFT JOIN conversations c ON c.id = t.id
-	 WHERE t.project_id = ? AND coalesce(t.review_of, '') = ''
-	 AND (t.last_report = 'ready' OR c.last_outcome IN ('completed','cancelled','failed') OR t.aside_due = 1)
-	 ORDER BY t.id`, projectID)
+	candidates, err := records(ctx, db, needsMeCandidatesQuery(needsMeCandidateColumns, "project_id = ?", "t.id"), projectID, projectID, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -742,12 +780,7 @@ func projectNeedsCount(ctx context.Context, db queryer, projectID string) (int, 
 	count := len(attentions)
 	// Only stage and aside fields contribute to the badge. Message recency,
 	// workspace data, artifacts and todos belong to the full thread view.
-	candidates, err := records(ctx, db, `SELECT t.id, t.started, t.last_report, t.reported_at, t.reported_head,
-	 t.merged, t.pull_request, t.check_failures, t.stopped_reason, t.reviewed_at, t.reviewing, t.aside_until, t.aside_due, t.review_of,
-	 c.turn_id, c.pending_seq, c.last_turn_at, c.last_outcome, c.wait_id
-	 FROM threads t LEFT JOIN conversations c ON c.id = t.id
-	 WHERE t.project_id = ? AND coalesce(t.review_of, '') = ''
-	 AND (t.last_report = 'ready' OR c.last_outcome IN ('completed','cancelled','failed') OR t.aside_due = 1)`, projectID)
+	candidates, err := records(ctx, db, needsMeCandidatesQuery(needsMeCandidateColumns, "project_id = ?", ""), projectID, projectID, projectID)
 	if err != nil {
 		return 0, err
 	}
@@ -849,20 +882,9 @@ func (reader Reader) listProjects(ctx context.Context, filterIDsJSON, query stri
 		}
 		var candidateRows []record
 		if filterIDsJSON == "" {
-			candidateRows, err = records(ctx, tx, `SELECT t.project_id, t.id, t.started, t.last_report, t.reported_at, t.reported_head,
-			 t.merged, t.pull_request, t.check_failures, t.stopped_reason, t.reviewed_at, t.reviewing, t.aside_until, t.aside_due, t.review_of,
-			 c.turn_id, c.pending_seq, c.last_turn_at, c.last_outcome, c.wait_id
-			 FROM threads t LEFT JOIN conversations c ON c.id = t.id
-			 WHERE coalesce(t.review_of, '') = ''
-			 AND (t.last_report = 'ready' OR c.last_outcome IN ('completed','cancelled','failed') OR t.aside_due = 1)`)
+			candidateRows, err = records(ctx, tx, needsMeCandidatesQuery("t.project_id, "+needsMeCandidateColumns, "", ""))
 		} else {
-			candidateRows, err = records(ctx, tx, `SELECT t.project_id, t.id, t.started, t.last_report, t.reported_at, t.reported_head,
-			 t.merged, t.pull_request, t.check_failures, t.stopped_reason, t.reviewed_at, t.reviewing, t.aside_until, t.aside_due, t.review_of,
-			 c.turn_id, c.pending_seq, c.last_turn_at, c.last_outcome, c.wait_id
-			 FROM threads t LEFT JOIN conversations c ON c.id = t.id
-			 WHERE coalesce(t.review_of, '') = ''
-			 AND (t.last_report = 'ready' OR c.last_outcome IN ('completed','cancelled','failed') OR t.aside_due = 1)
-			 AND t.project_id IN (SELECT value FROM json_each(?))`, filterIDsJSON)
+			candidateRows, err = records(ctx, tx, needsMeCandidatesQuery("t.project_id, "+needsMeCandidateColumns, "project_id IN (SELECT value FROM json_each(?))", ""), filterIDsJSON, filterIDsJSON, filterIDsJSON)
 		}
 		if err != nil {
 			return err
@@ -1113,10 +1135,7 @@ func (reader Reader) ListAllNeedsMe(ctx context.Context) (result AllNeedsMeResul
 			})
 		}
 
-		candidateRows, err := records(ctx, tx, `SELECT `+needsMeThreadSummaryColumns+`
-		 FROM threads t LEFT JOIN conversations c ON c.id = t.id
-		 WHERE coalesce(t.review_of, '') = ''
-		 AND (t.last_report = 'ready' OR c.last_outcome IN ('completed','cancelled','failed') OR t.aside_due = 1)`)
+		candidateRows, err := records(ctx, tx, needsMeCandidatesQuery(needsMeThreadSummaryColumns, "", ""))
 		if err != nil {
 			return err
 		}

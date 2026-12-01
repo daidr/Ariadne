@@ -58,7 +58,12 @@ const (
 
 type Store struct {
 	db             *sql.DB
+	isMemory       bool
 	writeMu        sync.Mutex
+	backupMu       sync.Mutex
+	backupWG       sync.WaitGroup
+	closeCtx       context.Context
+	closeCancel    context.CancelFunc
 	watchMu        sync.Mutex
 	watches        map[uint64]chan struct{}
 	projectWatches map[string]map[uint64]chan struct{}
@@ -84,6 +89,11 @@ const schema = `CREATE TABLE IF NOT EXISTS events (
  at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_project ON events (project_id, seq);
+CREATE INDEX IF NOT EXISTS events_project_type_conv_seq ON events (project_id, type, json_extract(data, '$.conversationId'), seq DESC);
+CREATE INDEX IF NOT EXISTS events_project_conv_seq ON events (project_id, json_extract(data, '$.conversationId'), seq)
+ WHERE json_extract(data, '$.conversationId') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS events_research_steps ON events (project_id, json_extract(data, '$.conversationId'), json_extract(data, '$.toolCallId'), seq)
+ WHERE type = 'research.step';
 CREATE INDEX IF NOT EXISTS events_trace_starts ON events (project_id, json_extract(data, '$.conversationId'), seq)
  WHERE type = 'turn.started';
 CREATE INDEX IF NOT EXISTS events_trace_requests ON events (project_id, json_extract(data, '$.conversationId'), seq)
@@ -134,10 +144,20 @@ func Open(ctx context.Context, options Options) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	// One writer, a small reader pool; PRAGMAs apply to every physical connection.
-	db.SetMaxOpenConns(4)
-	db.SetMaxIdleConns(4)
-	store := &Store{db: db, watches: make(map[uint64]chan struct{}), projections: options.Projections, now: options.Now, check: options.Check}
+	// One writer, a dedicated backup connection when needed, and a small reader pool; PRAGMAs apply to every physical connection.
+	db.SetMaxOpenConns(6)
+	db.SetMaxIdleConns(6)
+	closeCtx, closeCancel := context.WithCancel(context.Background())
+	store := &Store{
+		db:          db,
+		isMemory:    options.Path == ":memory:",
+		closeCtx:    closeCtx,
+		closeCancel: closeCancel,
+		watches:     make(map[uint64]chan struct{}),
+		projections: options.Projections,
+		now:         options.Now,
+		check:       options.Check,
+	}
 	if store.now == nil {
 		store.now = time.Now
 	}
@@ -158,6 +178,7 @@ func Open(ctx context.Context, options Options) (*Store, error) {
 		store.recentMaxSeq = latest
 		return nil
 	}); err != nil {
+		closeCancel()
 		_ = db.Close()
 		return nil, fmt.Errorf("open event store: %w", err)
 	}
@@ -464,19 +485,32 @@ func (store *Store) Rebuild(ctx context.Context, reset func(context.Context, *sq
 }
 
 // Backup uses SQLite's consistent snapshot operation rather than copying a live
-// database file without its WAL. An existing destination is never overwritten.
+// database file without its WAL. For file-backed WAL databases, VACUUM INTO runs
+// on a read snapshot without holding writeMu so concurrent appends are not blocked.
+// An existing destination is never overwritten.
 func (store *Store) Backup(ctx context.Context, path string) (err error) {
-	store.writeMu.Lock()
-	defer store.writeMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	store.backupMu.Lock()
+	defer store.backupMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	store.watchMu.Lock()
-	closed := store.closed
-	store.watchMu.Unlock()
-	if closed {
+	if store.closed {
+		store.watchMu.Unlock()
 		return ErrClosed
 	}
+	store.backupWG.Add(1)
+	store.watchMu.Unlock()
+	defer store.backupWG.Done()
+
+	backupCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(store.closeCtx, cancel)
+	defer stop()
+
 	// SQLite accepts an existing empty destination, so reserve the name ourselves
 	// to protect even zero-byte files and concurrent backup requests.
 	reserved, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
@@ -498,7 +532,16 @@ func (store *Store) Backup(ctx context.Context, path string) (err error) {
 	if closeErr != nil {
 		return closeErr
 	}
-	_, err = store.db.ExecContext(ctx, "VACUUM INTO ?", path)
+	if store.isMemory {
+		// Shared-cache in-memory SQLite does not support WAL mode; serialize
+		// against writes to avoid SQLITE_LOCKED.
+		store.writeMu.Lock()
+		defer store.writeMu.Unlock()
+	}
+	_, err = store.db.ExecContext(backupCtx, "VACUUM INTO ?", path)
+	if err != nil && store.closeCtx.Err() != nil && ctx.Err() == nil {
+		return ErrClosed
+	}
 	return err
 }
 
@@ -673,8 +716,6 @@ func (store *Store) notify(projects []string) {
 }
 
 func (store *Store) Close() error {
-	store.writeMu.Lock()
-	defer store.writeMu.Unlock()
 	store.watchMu.Lock()
 	if store.closed {
 		store.watchMu.Unlock()
@@ -692,7 +733,16 @@ func (store *Store) Close() error {
 		}
 		delete(store.projectWatches, projectID)
 	}
+	closeCancel := store.closeCancel
 	store.watchMu.Unlock()
+
+	if closeCancel != nil {
+		closeCancel()
+	}
+	store.backupWG.Wait()
+
+	store.writeMu.Lock()
+	defer store.writeMu.Unlock()
 	store.recentMu.Lock()
 	store.recentClosed = true
 	clear(store.recent)

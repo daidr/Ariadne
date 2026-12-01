@@ -10,7 +10,7 @@ import (
 
 const (
 	defaultGalleryPageSize = 48
-	galleryArtifactColumns = "a.id, a.project_id, a.kind, a.title, a.node_id, a.version, a.preview, a.created_by, a.updated_by, a.open_comments, a.commented_at, a.created_at, a.updated_at, a.has_prototype, a.pending_actions, (SELECT COUNT(*) FROM artifact_feedback f WHERE f.artifact_id = a.id AND f.done_at IS NULL AND f.withdrawn_at IS NULL) AS pending_feedback"
+	galleryArtifactColumns = "a.id, a.project_id, a.kind, a.title, a.node_id, a.version, a.preview, a.created_by, a.updated_by, a.open_comments, a.commented_at, a.created_at, a.updated_at, a.has_prototype, a.pending_actions, a.pending_feedback"
 )
 
 type GalleryArtifactsQuery struct {
@@ -209,7 +209,7 @@ func appendGalleryFilters(where []string, args []any, q GalleryArtifactsQuery, i
 		case "has_comments":
 			where = append(where, "a.open_comments > 0")
 		case "feedback_pending":
-			where = append(where, "EXISTS (SELECT 1 FROM artifact_feedback f WHERE f.artifact_id = a.id AND f.done_at IS NULL AND f.withdrawn_at IS NULL)")
+			where = append(where, "a.pending_feedback > 0")
 		}
 	}
 	projForSearch := ""
@@ -298,6 +298,12 @@ func (reader Reader) ListGalleryArtifacts(ctx context.Context, q GalleryArtifact
 	if hasCursor {
 		cursor, err = decodeGalleryCursor(sort, q.PageToken)
 		if err != nil {
+			return GalleryArtifactPage{}, err
+		}
+	}
+
+	if len(searchTerms(q.Query)) > 0 {
+		if err := reader.ensureSearchReady(ctx); err != nil {
 			return GalleryArtifactPage{}, err
 		}
 	}
@@ -459,7 +465,7 @@ func computeGalleryCounts(ctx context.Context, db queryer, q GalleryArtifactsQue
 	statusWhere, statusArgs := appendGalleryFilters(nil, nil, q, true, true, false)
 	statusSQL := `SELECT
 		COALESCE(SUM(CASE WHEN a.pending_actions > 0 OR a.open_comments > 0 THEN 1 ELSE 0 END), 0) AS needs_me,
-		COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM artifact_feedback f WHERE f.artifact_id = a.id AND f.done_at IS NULL AND f.withdrawn_at IS NULL) THEN 1 ELSE 0 END), 0) AS feedback_pending
+		COALESCE(SUM(CASE WHEN a.pending_feedback > 0 THEN 1 ELSE 0 END), 0) AS feedback_pending
 		FROM artifacts a`
 	if len(statusWhere) > 0 {
 		statusSQL += " WHERE " + strings.Join(statusWhere, " AND ")

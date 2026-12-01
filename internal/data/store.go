@@ -254,19 +254,31 @@ func (store *Store) backup(ctx context.Context, auto bool, now time.Time) (Backu
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return BackupInfo{}, err
 		}
-		store.mu.Lock()
-		store.writingBackup = name
-		store.mu.Unlock()
-		defer func() { store.mu.Lock(); store.writingBackup = ""; store.mu.Unlock() }()
-		if err := store.options.Events.Backup(ctx, path); err != nil {
-			return BackupInfo{}, err
+		info, err := store.writeBackup(ctx, name, path, auto)
+		if errors.Is(err, os.ErrExist) {
+			continue
 		}
-		info, err := os.Stat(path)
-		if err != nil {
-			return BackupInfo{}, err
-		}
-		return BackupInfo{Name: name, Size: info.Size(), CreatedAt: info.ModTime().UnixMilli(), Auto: auto}, nil
+		return info, err
 	}
+}
+
+func (store *Store) writeBackup(ctx context.Context, name, path string, auto bool) (BackupInfo, error) {
+	store.mu.Lock()
+	store.writingBackup = name
+	store.mu.Unlock()
+	defer func() {
+		store.mu.Lock()
+		store.writingBackup = ""
+		store.mu.Unlock()
+	}()
+	if err := store.options.Events.Backup(ctx, path); err != nil {
+		return BackupInfo{}, err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return BackupInfo{}, err
+	}
+	return BackupInfo{Name: name, Size: info.Size(), CreatedAt: info.ModTime().UnixMilli(), Auto: auto}, nil
 }
 func (store *Store) DailyBackup(ctx context.Context, now time.Time) (*BackupInfo, error) {
 	store.backupMu.Lock()

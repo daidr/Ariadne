@@ -4,9 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/daidr/Ariadne/internal/domainerr"
 	"github.com/daidr/Ariadne/internal/eventstore"
@@ -90,14 +93,19 @@ func searchText(kind, content string) string {
 		return text
 	})
 }
+func markSearchDirty(w *projectionWriter, docID any, projectID string) {
+	w.run(`INSERT INTO search_dirty (doc_id, project_id, generation) VALUES (?, ?, 1)
+	 ON CONFLICT(doc_id) DO UPDATE SET project_id = excluded.project_id, generation = generation + 1`, docID, projectID)
+}
+
 func searchEvent(w *projectionWriter, e eventstore.Event, d object) {
-	put := func(kind string, refID, conversationID any, title, body string) {
+	put := func(kind string, refID, conversationID any) {
 		row := w.one("INSERT INTO search_docs (project_id, kind, ref_id, conversation_id, at) VALUES (?, ?, ?, ?, ?) RETURNING id", e.ProjectID, kind, refID, conversationID, e.At)
 		if row != nil {
-			w.run("INSERT INTO search_text (rowid, title, body) VALUES (?, ?, ?)", row["id"], title, body)
+			markSearchDirty(w, row["id"], e.ProjectID)
 		}
 	}
-	change := func(refID any, title *string, body string, at *int64) {
+	touch := func(refID any, at *int64) {
 		row := w.one("SELECT id FROM search_docs WHERE ref_id = ?", refID)
 		if row == nil {
 			return
@@ -105,31 +113,273 @@ func searchEvent(w *projectionWriter, e eventstore.Event, d object) {
 		if at != nil {
 			w.run("UPDATE search_docs SET at = ? WHERE id = ?", *at, row["id"])
 		}
-		if title == nil {
-			w.run("UPDATE search_text SET body = ? WHERE rowid = ?", body, row["id"])
-		} else {
-			w.run("UPDATE search_text SET title = ?, body = ? WHERE rowid = ?", *title, body, row["id"])
-		}
+		markSearchDirty(w, row["id"], e.ProjectID)
 	}
 	switch e.Type {
 	case "message.posted":
-		put("message", d["messageId"], d["conversationId"], "", d.str("content"))
+		put("message", d["messageId"], d["conversationId"])
 	case "message.edited":
-		change(d["messageId"], nil, d.str("content"), nil)
+		touch(d["messageId"], nil)
 	case "thread.created":
-		put("thread", d["threadId"], d["threadId"], d.str("title"), "")
+		put("thread", d["threadId"], d["threadId"])
 	case "thread.renamed":
-		if row := w.one("SELECT id FROM search_docs WHERE ref_id = ?", d["threadId"]); row != nil {
-			w.run("UPDATE search_text SET title = ? WHERE rowid = ?", d["title"], row["id"])
-		}
+		touch(d["threadId"], nil)
 	case "thread.reported":
-		change(d["threadId"], nil, d.str("headline"), &e.At)
+		touch(d["threadId"], &e.At)
 	case "artifact.created":
-		put("artifact", d["artifactId"], nil, d.str("title"), searchText(d.str("kind"), d.str("content")))
+		put("artifact", d["artifactId"], nil)
 	case "artifact.revised":
-		title := d.str("title")
-		change(d["artifactId"], &title, searchText(artifactKind(w, d["artifactId"]), d.str("content")), &e.At)
+		touch(d["artifactId"], &e.At)
 	}
+}
+
+const (
+	searchFlushDelay   = 80 * time.Millisecond
+	searchFlushMaxWait = 250 * time.Millisecond
+	searchBatchSize    = 64
+)
+
+// searchIndexer catches up search_text (FTS5 trigram) in asynchronous micro-batches
+// outside the main event-append transaction. Readers invoke Flush on demand when
+// a query needs up-to-date search results immediately.
+type searchIndexer struct {
+	store     *eventstore.Store
+	flushMu   sync.Mutex
+	closeOnce sync.Once
+	cancel    context.CancelFunc
+	done      chan struct{}
+}
+
+func newSearchIndexer(store *eventstore.Store) *searchIndexer {
+	ctx, cancel := context.WithCancel(context.Background())
+	watch, unwatch := store.Watch()
+	indexer := &searchIndexer{
+		store:  store,
+		cancel: cancel,
+		done:   make(chan struct{}),
+	}
+	go func() {
+		defer close(indexer.done)
+		defer unwatch()
+		indexer.run(ctx, watch)
+	}()
+	return indexer
+}
+
+func (indexer *searchIndexer) run(ctx context.Context, watch <-chan struct{}) {
+	_ = indexer.Flush(ctx)
+	var debounceTimer, maxTimer *time.Timer
+	var debounceC, maxC <-chan time.Time
+	stopTimers := func() {
+		if debounceTimer != nil {
+			if !debounceTimer.Stop() {
+				select {
+				case <-debounceTimer.C:
+				default:
+				}
+			}
+			debounceTimer = nil
+			debounceC = nil
+		}
+		if maxTimer != nil {
+			if !maxTimer.Stop() {
+				select {
+				case <-maxTimer.C:
+				default:
+				}
+			}
+			maxTimer = nil
+			maxC = nil
+		}
+	}
+	defer stopTimers()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case _, ok := <-watch:
+			if !ok {
+				return
+			}
+			if debounceTimer == nil {
+				debounceTimer = time.NewTimer(searchFlushDelay)
+				debounceC = debounceTimer.C
+				maxTimer = time.NewTimer(searchFlushMaxWait)
+				maxC = maxTimer.C
+			} else {
+				if !debounceTimer.Stop() {
+					select {
+					case <-debounceTimer.C:
+					default:
+					}
+				}
+				debounceTimer.Reset(searchFlushDelay)
+			}
+		case <-debounceC:
+			stopTimers()
+			_ = indexer.Flush(ctx)
+		case <-maxC:
+			stopTimers()
+			_ = indexer.Flush(ctx)
+		}
+	}
+}
+
+type preparedSearchDoc struct {
+	docID      int64
+	projectID  string
+	refID      string
+	generation int64
+	exists     bool
+	title      string
+	body       string
+}
+
+func (indexer *searchIndexer) Flush(ctx context.Context) error {
+	if indexer == nil {
+		return nil
+	}
+	indexer.flushMu.Lock()
+	defer indexer.flushMu.Unlock()
+
+	zeroProgress := 0
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rows, err := indexer.store.DB().QueryContext(ctx, `SELECT sd.doc_id, sd.project_id, sd.generation, coalesce(d.kind, ''), coalesce(d.ref_id, ''),
+		 coalesce(m.content, ''),
+		 coalesce(t.title, ''), coalesce(t.last_headline, ''),
+		 coalesce(a.kind, ''), coalesce(a.title, ''), coalesce(a.content, ''),
+		 CASE
+		  WHEN d.kind = 'message' THEN m.id IS NOT NULL
+		  WHEN d.kind = 'thread' THEN t.id IS NOT NULL
+		  WHEN d.kind = 'artifact' THEN a.id IS NOT NULL
+		  ELSE 0
+		 END AS source_exists
+		 FROM search_dirty sd
+		 LEFT JOIN search_docs d ON d.id = sd.doc_id
+		 LEFT JOIN messages m ON d.kind = 'message' AND m.id = d.ref_id
+		 LEFT JOIN threads t ON d.kind = 'thread' AND t.id = d.ref_id
+		 LEFT JOIN artifacts a ON d.kind = 'artifact' AND a.id = d.ref_id
+		 ORDER BY sd.doc_id ASC
+		 LIMIT ?`, searchBatchSize)
+		if err != nil {
+			if errors.Is(err, sql.ErrConnDone) {
+				return eventstore.ErrClosed
+			}
+			return err
+		}
+		batch := make([]preparedSearchDoc, 0, searchBatchSize)
+		for rows.Next() {
+			var (
+				docID, gen                          int64
+				projectID, kind, refID, msgContent  string
+				threadTitle, threadHeadline         string
+				artifactKind, artifactTitle, artRaw string
+				sourceExists                        int
+			)
+			if scanErr := rows.Scan(&docID, &projectID, &gen, &kind, &refID, &msgContent, &threadTitle, &threadHeadline, &artifactKind, &artifactTitle, &artRaw, &sourceExists); scanErr != nil {
+				_ = rows.Close()
+				return scanErr
+			}
+			item := preparedSearchDoc{
+				docID:      docID,
+				projectID:  projectID,
+				refID:      refID,
+				generation: gen,
+				exists:     sourceExists != 0,
+			}
+			if item.exists {
+				switch kind {
+				case "message":
+					item.body = msgContent
+				case "thread":
+					item.title = threadTitle
+					item.body = threadHeadline
+				case "artifact":
+					item.title = artifactTitle
+					item.body = searchText(artifactKind, artRaw)
+				}
+			}
+			batch = append(batch, item)
+		}
+		rowsErr := rows.Err()
+		_ = rows.Close()
+		if rowsErr != nil {
+			return rowsErr
+		}
+		if len(batch) == 0 {
+			return nil
+		}
+
+		var progressed, skipped int
+		err = indexer.store.Within(ctx, func(tx *eventstore.Transaction) error {
+			for _, item := range batch {
+				var (
+					currentProject string
+					currentGen     int64
+					currentRefID   string
+				)
+				err := tx.SQL().QueryRowContext(ctx, `SELECT sd.project_id, sd.generation, coalesce(d.ref_id, '')
+				 FROM search_dirty sd
+				 LEFT JOIN search_docs d ON d.id = sd.doc_id
+				 WHERE sd.doc_id = ?`, item.docID).Scan(&currentProject, &currentGen, &currentRefID)
+				if errors.Is(err, sql.ErrNoRows) {
+					progressed++
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				if currentProject != item.projectID || currentGen != item.generation || currentRefID != item.refID {
+					skipped++
+					continue
+				}
+				if _, err := tx.SQL().ExecContext(ctx, "DELETE FROM search_text WHERE rowid = ?", item.docID); err != nil {
+					return err
+				}
+				if item.exists {
+					if _, err := tx.SQL().ExecContext(ctx, "INSERT INTO search_text (rowid, title, body) VALUES (?, ?, ?)", item.docID, item.title, item.body); err != nil {
+						return err
+					}
+				}
+				if _, err := tx.SQL().ExecContext(ctx, "DELETE FROM search_dirty WHERE doc_id = ? AND project_id = ? AND generation = ?", item.docID, item.projectID, item.generation); err != nil {
+					return err
+				}
+				progressed++
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if len(batch) < searchBatchSize && skipped == 0 {
+			return nil
+		}
+		if progressed == 0 {
+			zeroProgress++
+			if zeroProgress >= 16 {
+				return nil
+			}
+		} else {
+			zeroProgress = 0
+		}
+	}
+}
+
+func (indexer *searchIndexer) Close() {
+	if indexer == nil {
+		return
+	}
+	indexer.closeOnce.Do(func() {
+		indexer.cancel()
+		<-indexer.done
+		flushCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = indexer.Flush(flushCtx)
+	})
 }
 func searchTerms(query string) []string {
 	parts := spaces.Split(projectsettings.Trim(query), -1)
@@ -398,6 +648,12 @@ func (reader Reader) Search(ctx context.Context, projectID, query string, prefer
 	if len(preferProjectID) > 0 {
 		prefer = preferProjectID[0]
 	}
+	terms := searchTerms(query)
+	if len(terms) > 0 {
+		if err := reader.ensureSearchReady(ctx); err != nil {
+			return nil, err
+		}
+	}
 	err = reader.snapshot(ctx, func(tx *sql.Tx) error {
 		projectNames := map[string]string{}
 		if projectID != "" {
@@ -410,7 +666,6 @@ func (reader Reader) Search(ctx context.Context, projectID, query string, prefer
 			}
 			projectNames[projectID] = projects[0].text("name")
 		}
-		terms := searchTerms(query)
 		result = object{
 			"terms":     terms,
 			"threads":   []object{},

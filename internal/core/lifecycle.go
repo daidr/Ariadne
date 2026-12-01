@@ -31,7 +31,7 @@ func (LifecycleProjection) Forget(ctx context.Context, tx *sql.Tx, projectID str
 		}
 	}
 	// Only the application's known tables are touched, preserving plugin tables.
-	for _, table := range []string{"artifacts", "artifact_shared", "attentions", "issue_writes", "messages", "notices", "memories", "todos", "conversations", "plan_edges", "plan_node_issues", "plan_nodes", "plan_proposals", "plan_revisions", "pulse_markers", "pulse_spans", "reviews", "search_docs", "transcript", "prompts", "thread_repo_baselines", "threads", "files"} {
+	for _, table := range []string{"artifacts", "artifact_shared", "attentions", "issue_writes", "messages", "notices", "memories", "todos", "conversations", "plan_edges", "plan_node_issues", "plan_nodes", "plan_proposals", "plan_revisions", "pulse_markers", "pulse_spans", "reviews", "search_dirty", "search_docs", "transcript", "prompts", "thread_repo_baselines", "threads", "files"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE project_id = ?", projectID); err != nil {
 			return err
 		}
@@ -337,10 +337,12 @@ func conversationEvent(w *projectionWriter, e eventstore.Event, d object) {
 		w.run("INSERT INTO conversations (id, project_id, role) VALUES (?, ?, 'coordinator')", d["coordinatorId"], e.ProjectID)
 	case "thread.created":
 		w.run("INSERT INTO conversations (id, project_id, role) VALUES (?, ?, 'thread')", d["threadId"], e.ProjectID)
+	case "thread.reported":
+		w.run("UPDATE conversations SET unreported = CASE WHEN last_turn_at IS NOT NULL AND ?1 < last_turn_at THEN 1 ELSE 0 END WHERE id = ?2", e.At, d["threadId"])
 	case "thread.completed", "thread.reopened":
-		w.run("UPDATE conversations SET pending_seq = 0, pending_since = 0, last_outcome = NULL, last_error = NULL WHERE id = ?", d["threadId"])
+		w.run("UPDATE conversations SET pending_seq = 0, pending_since = 0, pending_is_user = 0, unreported = 0, last_outcome = NULL, last_error = NULL WHERE id = ?", d["threadId"])
 	case "turn.started":
-		w.run("UPDATE conversations SET turn_id = ?1, turn_started_at = ?2, last_turn_at = ?2, turn_started_seq = ?3, model = ?4, activity = NULL, fallback = 0 WHERE id = ?5", d["turnId"], e.At, e.Seq, d["model"], id)
+		w.run("UPDATE conversations SET turn_id = ?1, turn_started_at = ?2, last_turn_at = ?2, turn_started_seq = ?3, model = ?4, activity = NULL, fallback = 0, unreported = CASE WHEN role = 'thread' THEN 1 ELSE 0 END WHERE id = ?5", d["turnId"], e.At, e.Seq, d["model"], id)
 		touchThread(w, e.Seq, id)
 	case "turn.step":
 		var status any
@@ -349,8 +351,10 @@ func conversationEvent(w *projectionWriter, e eventstore.Event, d object) {
 		}
 		ctxTokens, hasContext := contextTokens(u)
 		w.run(`UPDATE conversations SET
+		 pending_is_user = CASE WHEN pending_seq <= ?1 THEN 0 ELSE pending_is_user END,
 		 pending_since = CASE WHEN pending_seq <= ?1 THEN 0 ELSE max(pending_since, ?1 + 1) END,
 		 pending_seq = CASE WHEN pending_seq <= ?1 THEN 0 ELSE pending_seq END,
+		 last_handled_seq = max(last_handled_seq, coalesce(CAST(?1 AS INTEGER), 0)),
 		 input_tokens = input_tokens + ?2, output_tokens = output_tokens + ?3,
 		 cached_tokens = cached_tokens + ?7, cache_write_tokens = cache_write_tokens + ?8,
 		 reasoning_tokens = reasoning_tokens + ?9, cost_usd = cost_usd + ?10, cost_cny = cost_cny + ?11,
@@ -375,23 +379,43 @@ func conversationEvent(w *projectionWriter, e eventstore.Event, d object) {
 		end := "turn_id = NULL, turn_started_at = NULL, activity = NULL, last_outcome = ?, last_error = ?"
 		switch d.str("outcome") {
 		case "interrupted", "suspended":
-			w.run("UPDATE conversations SET "+end+", pending_seq = ?, pending_since = CASE WHEN pending_since = 0 THEN ? ELSE pending_since END WHERE id = ?", d["outcome"], nullableJSON(d["error"]), e.Seq, e.Seq, id)
+			w.run("UPDATE conversations SET "+end+", pending_is_user = 0, pending_seq = ?, pending_since = CASE WHEN pending_since = 0 THEN ? ELSE pending_since END WHERE id = ?", d["outcome"], nullableJSON(d["error"]), e.Seq, e.Seq, id)
 		case "completed":
 			w.run("UPDATE conversations SET "+end+" WHERE id = ?", d["outcome"], nullableJSON(d["error"]), id)
 		default:
-			w.run("UPDATE conversations SET "+end+", pending_since = CASE WHEN pending_seq > turn_started_seq THEN max(pending_since, turn_started_seq + 1) ELSE 0 END, pending_seq = CASE WHEN pending_seq > turn_started_seq THEN pending_seq ELSE 0 END WHERE id = ?", d["outcome"], nullableJSON(d["error"]), id)
+			w.run("UPDATE conversations SET "+end+", pending_is_user = CASE WHEN pending_seq > turn_started_seq THEN pending_is_user ELSE 0 END, pending_since = CASE WHEN pending_seq > turn_started_seq THEN max(pending_since, turn_started_seq + 1) ELSE 0 END, pending_seq = CASE WHEN pending_seq > turn_started_seq THEN pending_seq ELSE 0 END WHERE id = ?", d["outcome"], nullableJSON(d["error"]), id)
 		}
 		touchThread(w, e.Seq, id)
 	case "turn.requested":
-		w.run("UPDATE conversations SET pending_seq = ?1, last_error = NULL, pending_since = CASE WHEN pending_since = 0 THEN ?1 ELSE pending_since END WHERE id = ?2", e.Seq, id)
+		w.run("UPDATE conversations SET pending_is_user = 1, pending_seq = ?1, last_error = NULL, pending_since = CASE WHEN pending_since = 0 THEN ?1 ELSE pending_since END WHERE id = ?2", e.Seq, id)
 		touchThread(w, e.Seq, id)
 	}
 }
 
+func isUserTranscriptNote(kind string, payload any) bool {
+	if kind != "note" {
+		return false
+	}
+	switch asObject(payload).str("type") {
+	case "answer", "artifact-feedback", "artifact-comment":
+		return true
+	default:
+		return false
+	}
+}
+
 func addEntry(w *projectionWriter, e eventstore.Event, conversationID any, kind string, ref, payload any, wake bool) {
+	addTranscriptEntry(w, e, conversationID, kind, ref, payload, wake, isUserTranscriptNote(kind, payload))
+}
+
+func addTranscriptEntry(w *projectionWriter, e eventstore.Event, conversationID any, kind string, ref, payload any, wake, userWoke bool) {
 	w.run("INSERT INTO transcript (project_id, conversation_id, seq, kind, ref, payload, woke) VALUES (?, ?, ?, ?, ?, ?, ?)", e.ProjectID, conversationID, e.Seq, kind, ref, nullableJSON(payload), boolean(wake))
 	if wake {
-		w.run("UPDATE conversations SET pending_seq = ?1, pending_since = CASE WHEN pending_since = 0 THEN ?1 ELSE pending_since END WHERE id = ?2", e.Seq, conversationID)
+		w.run(`UPDATE conversations SET
+		 pending_is_user = CASE WHEN pending_seq = ?1 THEN max(pending_is_user, ?3) ELSE ?3 END,
+		 pending_seq = ?1,
+		 pending_since = CASE WHEN pending_since = 0 THEN ?1 ELSE pending_since END
+		 WHERE id = ?2`, e.Seq, conversationID, boolean(userWoke))
 		if id, ok := conversationID.(string); ok && id != "" {
 			w.wokeConversations = append(w.wokeConversations, id)
 		}

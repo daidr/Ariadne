@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -739,5 +740,476 @@ func TestSchemaV75MigrationBackfillsGalleryMetadataAndSearch(t *testing.T) {
 	prev := asObject(page.Items[0].Artifact.Preview)
 	if prev.str("previewImage") != "/api/files/fil_v75_cover" {
 		t.Fatalf("migrated previewImage = %q", prev.str("previewImage"))
+	}
+}
+
+func explainPlanDetails(t *testing.T, db *sql.DB, query string, args ...any) string {
+	t.Helper()
+	rows, err := records(t.Context(), db, "EXPLAIN QUERY PLAN "+query, args...)
+	if err != nil {
+		t.Fatalf("EXPLAIN QUERY PLAN failed for %q: %v", query, err)
+	}
+	parts := make([]string, 0, len(rows))
+	for _, row := range rows {
+		parts = append(parts, row.text("detail"))
+	}
+	return strings.Join(parts, " | ")
+}
+
+func TestSchemaV77QueryPlans(t *testing.T) {
+	t.Parallel()
+	repo, err := Open(t.Context(), Options{Path: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	db := repo.Store.DB()
+
+	checks := []struct {
+		name      string
+		query     string
+		args      []any
+		wantAll   []string
+		forbidAny []string
+	}{
+		{
+			name:      "statusbar turn.step hydration uses events_project_type_conv_seq without temp sort",
+			query:     `SELECT data, at FROM events WHERE project_id = ? AND type = 'turn.step' AND json_extract(data, '$.conversationId') = ? ORDER BY seq DESC LIMIT 10`,
+			args:      []any{"prj_a", "thr_a"},
+			wantAll:   []string{"events_project_type_conv_seq"},
+			forbidAny: []string{"TEMP B-TREE"},
+		},
+		{
+			name:      "trace LastStepBefore uses events_project_type_conv_seq",
+			query:     `SELECT * FROM events WHERE project_id = ? AND type = 'turn.step' AND json_extract(data, '$.conversationId') = ? AND seq < ? ORDER BY seq DESC LIMIT 1`,
+			args:      []any{"prj_a", "thr_a", int64(999)},
+			wantAll:   []string{"events_project_type_conv_seq"},
+			forbidAny: []string{"TEMP B-TREE"},
+		},
+		{
+			name:      "trace ResearchSteps uses events_research_steps",
+			query:     `SELECT * FROM events WHERE project_id = ? AND type = 'research.step' AND json_extract(data, '$.conversationId') = ? AND json_extract(data, '$.toolCallId') = ? AND seq <= ? ORDER BY seq`,
+			args:      []any{"prj_a", "thr_a", "call_1", int64(999)},
+			wantAll:   []string{"events_research_steps"},
+			forbidAny: []string{"TEMP B-TREE"},
+		},
+		{
+			name:      "trace ListTurnEvents uses events_project_conv_seq",
+			query:     "SELECT * FROM events WHERE project_id = ? AND seq >= ? AND seq < ? AND type IN (" + traceEventTypes + ") AND json_extract(data, '$.conversationId') = ? ORDER BY seq",
+			args:      []any{"prj_a", int64(1), int64(999), "thr_a"},
+			wantAll:   []string{"events_project_conv_seq"},
+			forbidAny: []string{"TEMP B-TREE"},
+		},
+		{
+			name:    "feedback_withdrawn rollback uses events_project_conv_seq",
+			query:   `SELECT coalesce(max(seq), 0) AS seq FROM events WHERE project_id = ? AND json_extract(data, '$.conversationId') = ? AND seq >= ? AND seq < ? AND (type = 'turn.requested' OR (type = 'turn.finished' AND json_extract(data, '$.outcome') IN ('interrupted', 'suspended')))`,
+			args:    []any{"prj_a", "thr_a", int64(1), int64(100)},
+			wantAll: []string{"events_project_conv_seq"},
+		},
+		{
+			name:      "ListPendingConversations uses conversations_pending without temp sort",
+			query:     `SELECT c.* FROM conversations c LEFT JOIN threads t ON t.id = c.id WHERE c.pending_seq > 0 AND c.turn_id IS NULL AND t.stopped_reason IS NULL ORDER BY c.pending_since, c.id`,
+			wantAll:   []string{"conversations_pending"},
+			forbidAny: []string{"TEMP B-TREE", "SCAN t"},
+		},
+		{
+			name:    "ListRunningConversations uses conversations_running",
+			query:   `SELECT * FROM conversations WHERE turn_id IS NOT NULL`,
+			wantAll: []string{"conversations_running"},
+		},
+		{
+			name:      "needsMe single-project uses partial covering indexes",
+			query:     needsMeCandidatesQuery(needsMeCandidateColumns, "project_id = ?", "t.id"),
+			args:      []any{"prj_a", "prj_a", "prj_a"},
+			wantAll:   []string{"threads_ready_review", "threads_aside_due", "conversations_needs_me"},
+			forbidAny: []string{"SCAN threads\n"},
+		},
+		{
+			name:    "needsMe filtered-projects uses partial covering indexes",
+			query:   needsMeCandidatesQuery("t.project_id, "+needsMeCandidateColumns, "project_id IN (SELECT value FROM json_each(?))", ""),
+			args:    []any{`["prj_a"]`, `["prj_a"]`, `["prj_a"]`},
+			wantAll: []string{"threads_ready_review", "threads_aside_due", "conversations_needs_me"},
+		},
+		{
+			name:    "needsMe global uses partial covering indexes",
+			query:   needsMeCandidatesQuery(needsMeThreadSummaryColumns, "", ""),
+			wantAll: []string{"threads_ready_review", "threads_aside_due", "conversations_needs_me"},
+		},
+		{
+			name:      "ListAllNeedsMe open attentions uses attentions_open without temp sort",
+			query:     `SELECT a.id FROM attentions a WHERE a.closed = 0 ORDER BY a.created_at DESC, a.id DESC`,
+			wantAll:   []string{"attentions_open"},
+			forbidAny: []string{"TEMP B-TREE"},
+		},
+		{
+			name:      "gallery project updated_desc uses artifacts_project_updated without correlated feedback subquery",
+			query:     `SELECT ` + galleryArtifactColumns + ` FROM artifacts a WHERE a.project_id = ? AND a.pending_feedback > 0 ORDER BY a.updated_at DESC, a.id DESC LIMIT 49`,
+			args:      []any{"prj_a"},
+			wantAll:   []string{"artifacts_project_updated"},
+			forbidAny: []string{"TEMP B-TREE", "artifact_feedback"},
+		},
+		{
+			name:      "gallery project created_desc uses artifacts_project_created",
+			query:     `SELECT ` + galleryArtifactColumns + ` FROM artifacts a WHERE a.project_id = ? ORDER BY a.created_at DESC, a.id DESC LIMIT 49`,
+			args:      []any{"prj_a"},
+			wantAll:   []string{"artifacts_project_created"},
+			forbidAny: []string{"TEMP B-TREE"},
+		},
+		{
+			name:      "gallery title_asc uses artifacts_title",
+			query:     `SELECT ` + galleryArtifactColumns + ` FROM artifacts a ORDER BY lower(a.title) ASC, a.id ASC LIMIT 49`,
+			wantAll:   []string{"artifacts_title"},
+			forbidAny: []string{"TEMP B-TREE"},
+		},
+		{
+			name:      "DueAsideThreads uses threads_aside_pending",
+			query:     `SELECT id, aside_until FROM threads WHERE aside_until IS NOT NULL AND aside_due = 0 ORDER BY aside_until`,
+			wantAll:   []string{"threads_aside_pending"},
+			forbidAny: []string{"TEMP B-TREE"},
+		},
+		{
+			name:      "PendingIsUserMessage uses conversations PK only",
+			query:     `SELECT 1 FROM conversations WHERE id = ? AND pending_seq > 0 AND pending_is_user != 0`,
+			args:      []any{"thr_a"},
+			forbidAny: []string{"transcript", "events", "SCAN"},
+		},
+		{
+			name:      "LastHandledSeq uses conversations PK only",
+			query:     `SELECT last_handled_seq FROM conversations WHERE id = ?`,
+			args:      []any{"thr_a"},
+			forbidAny: []string{"transcript", "SCAN"},
+		},
+	}
+
+	for _, tc := range checks {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := explainPlanDetails(t, db, tc.query, tc.args...)
+			for _, want := range tc.wantAll {
+				if !strings.Contains(plan, want) {
+					t.Errorf("plan %q missing %q", plan, want)
+				}
+			}
+			for _, forbid := range tc.forbidAny {
+				if strings.Contains(plan, forbid) {
+					t.Errorf("plan %q unexpectedly contains %q", plan, forbid)
+				}
+			}
+		})
+	}
+}
+
+func TestSchemaV76ToV77MigrationBackfillsProjections(t *testing.T) {
+	t.Parallel()
+	now := int64(1800000000000)
+	path := filepath.Join(t.TempDir(), "v76.sqlite")
+	repo, err := Open(t.Context(), Options{Path: path, Now: func() time.Time { return time.UnixMilli(now) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	appendOne := func(eventType, data string) int64 {
+		t.Helper()
+		now += 100
+		evs, err := repo.Store.Append(ctx, []eventstore.NewEvent{{
+			Type: eventType, ProjectID: "prj_m", Data: json.RawMessage(data),
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return evs[0].Seq
+	}
+
+	appendOne("project.created", `{"name":"迁移验证","coordinatorId":"crd_m"}`)
+	// Thread 1: unreported completed turn + pending user message + step sawSeq=42
+	appendOne("thread.created", `{"threadId":"thr_unreported","title":"未汇报线程"}`)
+	appendOne("turn.started", `{"conversationId":"thr_unreported","turnId":"trn_1","model":"m"}`)
+	appendOne("turn.step", `{"conversationId":"thr_unreported","turnId":"trn_1","text":"hi","sawSeq":42,"finish":"stop","input":{},"usage":{}}`)
+	appendOne("turn.finished", `{"conversationId":"thr_unreported","turnId":"trn_1","outcome":"completed"}`)
+	appendOne("message.posted", `{"conversationId":"thr_unreported","messageId":"msg_u1","author":"user","kind":"chat","content":"用户问题"}`)
+
+	// Thread 2: completed and reported ready -> unreported = 0, ready review candidate
+	appendOne("thread.created", `{"threadId":"thr_ready","title":"待审线程"}`)
+	appendOne("turn.started", `{"conversationId":"thr_ready","turnId":"trn_2","model":"m"}`)
+	appendOne("turn.finished", `{"conversationId":"thr_ready","turnId":"trn_2","outcome":"completed"}`)
+	appendOne("thread.reported", `{"threadId":"thr_ready","report":"ready","headline":"已完成","summary":"ok","artifacts":[]}`)
+
+	// Thread 3: non-user pending wake (thread.nudged)
+	appendOne("thread.created", `{"threadId":"thr_nudge","title":"系统提醒"}`)
+	appendOne("thread.nudged", `{"threadId":"thr_nudge"}`)
+
+	// Thread 4: turn.requested -> pending_is_user = 1
+	appendOne("thread.created", `{"threadId":"thr_req","title":"请求执行"}`)
+	appendOne("turn.requested", `{"conversationId":"thr_req"}`)
+
+	// Artifact with 1 open feedback, 1 finished feedback, 1 withdrawn feedback
+	appendOne("artifact.created", `{"artifactId":"art_fb","kind":"document","title":"反馈文档","content":"# hello","author":"crd_m"}`)
+	appendOne("artifact.feedback", `{"artifactId":"art_fb","round":1,"version":1,"notify":"crd_m","items":[],"images":[]}`)
+	appendOne("artifact.feedback_done", `{"artifactId":"art_fb","round":1,"by":"crd_m","summary":"done"}`)
+	appendOne("artifact.feedback", `{"artifactId":"art_fb","round":2,"version":1,"notify":"crd_m","items":[],"images":[]}`)
+	appendOne("artifact.feedback", `{"artifactId":"art_fb","round":3,"version":1,"notify":"crd_m","items":[],"images":[]}`)
+	appendOne("artifact.feedback_withdrawn", `{"artifactId":"art_fb","round":3,"notify":"crd_m","eventSeq":0}`)
+
+	if err := repo.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a v76 database without v77 columns, search_dirty, or v77 indexes.
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		"DROP TABLE IF EXISTS search_dirty",
+		"DROP INDEX IF EXISTS conversations_needs_me",
+		"DROP INDEX IF EXISTS conversations_pending",
+		"DROP INDEX IF EXISTS conversations_running",
+		"DROP INDEX IF EXISTS threads_ready_review",
+		"DROP INDEX IF EXISTS threads_aside_due",
+		"DROP INDEX IF EXISTS threads_aside_pending",
+		"DROP INDEX IF EXISTS attentions_open",
+		"DROP INDEX IF EXISTS artifacts_project_updated",
+		"DROP INDEX IF EXISTS artifacts_project_created",
+		"DROP INDEX IF EXISTS artifacts_title",
+		"ALTER TABLE artifacts DROP COLUMN pending_feedback",
+		"ALTER TABLE conversations DROP COLUMN pending_is_user",
+		"ALTER TABLE conversations DROP COLUMN last_handled_seq",
+		"ALTER TABLE conversations DROP COLUMN unreported",
+		"PRAGMA user_version = 76",
+	} {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	migrated, err := Open(ctx, Options{Path: path, Now: func() time.Time { return time.UnixMilli(now) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer migrated.Close()
+
+	var version int
+	if err := migrated.Store.DB().QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != schema.Version {
+		t.Fatalf("user_version = %d, want %d (err=%v)", version, schema.Version, err)
+	}
+
+	if got, err := migrated.LastHandledSeq(ctx, "thr_unreported"); err != nil || got != 42 {
+		t.Fatalf("LastHandledSeq(thr_unreported) = %d, err = %v; want 42", got, err)
+	}
+	if got, err := migrated.PendingIsUserMessage(ctx, "thr_unreported"); err != nil || !got {
+		t.Fatalf("PendingIsUserMessage(thr_unreported) = %v, err = %v; want true", got, err)
+	}
+	if got, err := migrated.PendingIsUserMessage(ctx, "thr_nudge"); err != nil || got {
+		t.Fatalf("PendingIsUserMessage(thr_nudge) = %v, err = %v; want false", got, err)
+	}
+	if got, err := migrated.PendingIsUserMessage(ctx, "thr_req"); err != nil || !got {
+		t.Fatalf("PendingIsUserMessage(thr_req) = %v, err = %v; want true", got, err)
+	}
+
+	pending, err := migrated.ListPendingConversations(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pendingUser := map[string]bool{}
+	for _, conv := range pending {
+		pendingUser[conv.ID] = conv.PendingIsUser
+	}
+	if !pendingUser["thr_unreported"] || pendingUser["thr_nudge"] || !pendingUser["thr_req"] {
+		t.Fatalf("ListPendingConversations PendingIsUser map = %+v", pendingUser)
+	}
+
+	page, err := migrated.ListGalleryArtifacts(ctx, GalleryArtifactsQuery{
+		ProjectID:     "prj_m",
+		Status:        "feedback_pending",
+		IncludeCounts: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 || page.Items[0].PendingFeedback != 1 || page.Counts == nil || page.Counts.FeedbackPending != 1 {
+		t.Fatalf("migrated gallery pending feedback = %+v, counts = %+v", page.Items, page.Counts)
+	}
+
+	projects, err := migrated.ListProjects(ctx)
+	if err != nil || len(projects) != 1 || projects[0].NeedsMe != 1 {
+		t.Fatalf("migrated projects = %+v, err = %v; want NeedsMe=1 (thr_ready)", projects, err)
+	}
+}
+
+func TestConversationProjectionAndNeedsMeTransitions(t *testing.T) {
+	t.Parallel()
+	now := int64(1800000000000)
+	repo, err := Open(t.Context(), Options{Path: ":memory:", Now: func() time.Time { return time.UnixMilli(now) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	ctx := t.Context()
+
+	appendOne := func(eventType, data string) int64 {
+		t.Helper()
+		now += 100
+		evs, err := repo.Store.Append(ctx, []eventstore.NewEvent{{
+			Type: eventType, ProjectID: "prj_p", Data: json.RawMessage(data),
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return evs[0].Seq
+	}
+
+	appendOne("project.created", `{"name":"投影测试","coordinatorId":"crd_p"}`)
+	appendOne("thread.created", `{"threadId":"thr_1","title":"线程一"}`)
+	appendOne("artifact.created", `{"artifactId":"art_1","kind":"document","title":"文档一","content":"正文","author":"thr_1"}`)
+
+	// System wake -> PendingIsUser = false
+	appendOne("thread.nudged", `{"threadId":"thr_1"}`)
+	if ok, err := repo.PendingIsUserMessage(ctx, "thr_1"); err != nil || ok {
+		t.Fatalf("after nudge: ok=%v err=%v", ok, err)
+	}
+
+	// User feedback wake -> PendingIsUser = true, pending_feedback = 1
+	fbSeq := appendOne("artifact.feedback", `{"artifactId":"art_1","round":1,"version":1,"notify":"thr_1","items":[],"images":[]}`)
+	if ok, err := repo.PendingIsUserMessage(ctx, "thr_1"); err != nil || !ok {
+		t.Fatalf("after feedback: ok=%v err=%v", ok, err)
+	}
+
+	// Withdraw feedback -> rolls back pending_seq to earlier thread.nudged -> PendingIsUser = false, pending_feedback = 0
+	appendOne("artifact.feedback_withdrawn", fmt.Sprintf(`{"artifactId":"art_1","round":1,"notify":"thr_1","eventSeq":%d}`, fbSeq))
+	if ok, err := repo.PendingIsUserMessage(ctx, "thr_1"); err != nil || ok {
+		t.Fatalf("after withdraw rollback to nudge: ok=%v err=%v", ok, err)
+	}
+	page, err := repo.ListGalleryArtifacts(ctx, GalleryArtifactsQuery{ProjectID: "prj_p", Status: "feedback_pending", IncludeCounts: true})
+	if err != nil || len(page.Items) != 0 || page.Counts.FeedbackPending != 0 {
+		t.Fatalf("after withdraw gallery = %+v counts=%+v err=%v", page.Items, page.Counts, err)
+	}
+
+	// Turn starts and finishes silently -> unreported -> appears in needsMe!
+	appendOne("thread.started", `{"threadId":"thr_1"}`)
+	appendOne("turn.started", `{"conversationId":"thr_1","turnId":"trn_1","model":"m"}`)
+	appendOne("turn.step", `{"conversationId":"thr_1","turnId":"trn_1","text":"done","sawSeq":99,"finish":"stop","input":{},"usage":{}}`)
+	appendOne("turn.finished", `{"conversationId":"thr_1","turnId":"trn_1","outcome":"completed"}`)
+	if seq, err := repo.LastHandledSeq(ctx, "thr_1"); err != nil || seq != 99 {
+		t.Fatalf("LastHandledSeq = %d, err = %v; want 99", seq, err)
+	}
+	allNeeds, err := repo.ListAllNeedsMe(ctx)
+	if err != nil || len(allNeeds.Items) != 1 {
+		t.Fatalf("silent thread should appear in ListAllNeedsMe: %+v err=%v", allNeeds.Items, err)
+	}
+
+	// Reporting idle clears unreported -> disappears from needsMe
+	appendOne("thread.reported", `{"threadId":"thr_1","report":"idle","headline":"空闲","summary":"idle","artifacts":[]}`)
+	allNeeds, err = repo.ListAllNeedsMe(ctx)
+	if err != nil || len(allNeeds.Items) != 0 {
+		t.Fatalf("reported idle thread should leave ListAllNeedsMe: %+v err=%v", allNeeds.Items, err)
+	}
+
+	// Interrupted turn sets pending_seq without user flag
+	appendOne("turn.started", `{"conversationId":"thr_1","turnId":"trn_2","model":"m"}`)
+	appendOne("turn.finished", `{"conversationId":"thr_1","turnId":"trn_2","outcome":"interrupted"}`)
+	if ok, err := repo.PendingIsUserMessage(ctx, "thr_1"); err != nil || ok {
+		t.Fatalf("interrupted turn should have PendingIsUser=false, got %v err=%v", ok, err)
+	}
+}
+
+func TestSearchAsyncMicroBatchAndOnDemandFlush(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "search_async.sqlite")
+	repo, err := Open(t.Context(), Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+
+	prj, err := repo.CreateProject(ctx, new("搜索异步项目"), ProjectStart{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	art, err := repo.CreateArtifact(ctx, prj.ID, NewArtifact{
+		Kind:    "document",
+		Title:   "异步索引文档",
+		Author:  prj.CoordinatorID,
+		Content: "初始关键字 alpha_token_v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Immediate rapid revision should coalesce and on-demand Search must see v2 and not stale v1.
+	if _, err := repo.ReviseArtifact(ctx, art.ID, ArtifactRevision{
+		Title:   new("异步索引文档"),
+		Author:  prj.CoordinatorID,
+		Content: "更新后关键字 beta_token_v2",
+		Reason:  "update",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	hitV2, err := repo.Search(ctx, prj.ID, "beta_token_v2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hitV2["artifacts"].([]object)) != 1 {
+		t.Fatalf("expected on-demand flush hit for beta_token_v2, got %+v", hitV2)
+	}
+	hitV1, err := repo.Search(ctx, prj.ID, "alpha_token_v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hitV1["artifacts"].([]object)) != 0 {
+		t.Fatalf("expected stale alpha_token_v1 removed, got %+v", hitV1)
+	}
+
+	// Post a message and verify background micro-batch catches up search_dirty without calling Search.
+	if _, err := repo.Store.Append(ctx, []eventstore.NewEvent{{
+		Type:      "message.posted",
+		ProjectID: prj.ID,
+		Data:      json.RawMessage(`{"conversationId":"` + prj.CoordinatorID + `","messageId":"msg_bg_1","author":"user","kind":"chat","content":"后台微批追平词 gamma_bg_token"}`),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		var dirty int
+		if err := repo.Store.DB().QueryRowContext(ctx, "SELECT count(*) FROM search_dirty").Scan(&dirty); err != nil {
+			t.Fatal(err)
+		}
+		if dirty == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("background search indexer did not drain search_dirty in time (remaining=%d)", dirty)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	var indexed int
+	if err := repo.Store.DB().QueryRowContext(ctx, "SELECT count(*) FROM search_text WHERE search_text MATCH '\"gamma_bg_token\"'").Scan(&indexed); err != nil || indexed != 1 {
+		t.Fatalf("expected background FTS5 row for gamma_bg_token, count=%d err=%v", indexed, err)
+	}
+
+	// Write right before Close and confirm Close flushes search_dirty before closing SQLite.
+	if _, err := repo.Store.Append(ctx, []eventstore.NewEvent{{
+		Type:      "message.posted",
+		ProjectID: prj.ID,
+		Data:      json.RawMessage(`{"conversationId":"` + prj.CoordinatorID + `","messageId":"msg_close_1","author":"user","kind":"chat","content":"关闭前落盘词 delta_close_token"}`),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	rawDB, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	var remainingDirty, closeMatch int
+	if err := rawDB.QueryRowContext(ctx, "SELECT count(*) FROM search_dirty").Scan(&remainingDirty); err != nil || remainingDirty != 0 {
+		t.Fatalf("after Close search_dirty = %d, err = %v; want 0", remainingDirty, err)
+	}
+	if err := rawDB.QueryRowContext(ctx, "SELECT count(*) FROM search_text WHERE search_text MATCH '\"delta_close_token\"'").Scan(&closeMatch); err != nil || closeMatch != 1 {
+		t.Fatalf("after Close search_text match = %d, err = %v; want 1", closeMatch, err)
 	}
 }

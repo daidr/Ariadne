@@ -44,20 +44,33 @@ func inlineBase64(input string) []byte {
 	data, _ := base64.RawStdEncoding.DecodeString(value)
 	return data
 }
-func (repo *Repository) storeArtifactImages(ctx context.Context, tx *eventstore.Transaction, projectID, kind, content string) (string, error) {
-	if kind != "whiteboard" || utf16Length(content) > maxArtifactJSON*8 || !strings.Contains(content, `"data:`) {
-		return content, nil
+
+type preparedArtifactImage struct {
+	data     object
+	prepared files.Prepared
+	err      error
+}
+
+type preparedArtifactImages struct {
+	board  object
+	images []preparedArtifactImage
+}
+
+// prepareArtifactImages decodes inline base64 images and hashes them before
+// entering a SQLite write transaction so heavy CPU work does not hold writeMu.
+func prepareArtifactImages(kind, content string) *preparedArtifactImages {
+	if (kind != "" && kind != "whiteboard") || utf16Length(content) > maxArtifactJSON*8 || !strings.Contains(content, `"data:`) {
+		return nil
 	}
 	var board object
 	if json.Unmarshal([]byte(content), &board) != nil || board == nil {
-		return content, nil
+		return nil
 	}
 	nodes, ok := board["nodes"].([]any)
 	if !ok {
-		return content, nil
+		return nil
 	}
-	store := files.Store{Events: repo.Store, Now: func() time.Time { return time.UnixMilli(repo.Reader.now()) }}
-	changed := false
+	var images []preparedArtifactImage
 	for _, raw := range nodes {
 		node := asObject(raw)
 		if node.str("type") != "image" {
@@ -68,17 +81,34 @@ func (repo *Repository) storeArtifactImages(ctx context.Context, tx *eventstore.
 		if match == nil {
 			continue
 		}
-		file, err := store.SaveTx(ctx, tx, projectID, match[1], inlineBase64(match[2]), false)
+		prepared, err := files.Prepare(match[1], inlineBase64(match[2]), false)
+		images = append(images, preparedArtifactImage{data: data, prepared: prepared, err: err})
+	}
+	if len(images) == 0 {
+		return nil
+	}
+	return &preparedArtifactImages{board: board, images: images}
+}
+
+func (repo *Repository) storeArtifactImages(ctx context.Context, tx *eventstore.Transaction, projectID, kind, content string, pre *preparedArtifactImages) (string, error) {
+	if kind != "whiteboard" {
+		return content, nil
+	}
+	if pre == nil {
+		return content, nil
+	}
+	store := files.Store{Events: repo.Store, Now: func() time.Time { return time.UnixMilli(repo.Reader.now()) }}
+	for _, img := range pre.images {
+		if img.err != nil {
+			return "", img.err
+		}
+		file, err := store.SavePreparedTx(ctx, tx, projectID, img.prepared)
 		if err != nil {
 			return "", err
 		}
-		data["src"] = file.URL
-		changed = true
+		img.data["src"] = file.URL
 	}
-	if !changed {
-		return content, nil
-	}
-	return encoded(board), nil
+	return encoded(pre.board), nil
 }
 
 type NewArtifact struct {
@@ -90,6 +120,7 @@ type NewArtifact struct {
 }
 
 func (repo *Repository) CreateArtifact(ctx context.Context, projectID string, input NewArtifact) (result ArtifactView, err error) {
+	preparedImages := prepareArtifactImages(input.Kind, input.Content)
 	err = repo.Store.Within(ctx, func(tx *eventstore.Transaction) error {
 		w := &projectionWriter{ctx: ctx, tx: tx.SQL()}
 		project := w.one("SELECT id FROM projects WHERE id = ?", projectID)
@@ -103,7 +134,7 @@ func (repo *Repository) CreateArtifact(ctx context.Context, projectID string, in
 		if title == "" {
 			return badInput("title")
 		}
-		content, err := repo.storeArtifactImages(ctx, tx, projectID, input.Kind, input.Content)
+		content, err := repo.storeArtifactImages(ctx, tx, projectID, input.Kind, input.Content, preparedImages)
 		if err != nil {
 			return err
 		}
@@ -163,6 +194,7 @@ type ArtifactRevision struct {
 }
 
 func (repo *Repository) ReviseArtifact(ctx context.Context, id string, input ArtifactRevision) (result ArtifactView, err error) {
+	preparedImages := prepareArtifactImages("", input.Content)
 	err = repo.Store.Within(ctx, func(tx *eventstore.Transaction) error {
 		current, err := getArtifact(ctx, tx.SQL(), id, nil)
 		if err != nil {
@@ -186,7 +218,7 @@ func (repo *Repository) ReviseArtifact(ctx context.Context, id string, input Art
 				title = clean
 			}
 		}
-		content, err := repo.storeArtifactImages(ctx, tx, current.ProjectID, current.Kind, input.Content)
+		content, err := repo.storeArtifactImages(ctx, tx, current.ProjectID, current.Kind, input.Content, preparedImages)
 		if err != nil {
 			return err
 		}
