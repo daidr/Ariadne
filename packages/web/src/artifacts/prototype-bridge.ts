@@ -54,6 +54,30 @@ export interface PrototypeFullscreenOpenOptions {
   initialTweaksOpen?: boolean
 }
 
+export interface PrototypeNodeEventHandlers {
+  nodeId: string
+  frameId: string
+  onMessage: (event: MessageEvent) => void
+  onKeydown: (event: KeyboardEvent) => void
+  onPointerDown: (event: PointerEvent, target: Node | null) => void
+  onPointerUp: (event: PointerEvent, target: Node | null) => void
+  onPointerCancel: () => void
+}
+
+export interface PrototypeEventHub {
+  /** Registers a mounted prototype node with the whiteboard's shared window event listeners. */
+  register: (handlers: PrototypeNodeEventHandlers) => () => void
+}
+
+export interface PrototypeMountManager {
+  /** Reactive set of prototype node IDs currently permitted to mount an inline live iframe. */
+  mountedNodeIds: Readonly<Ref<ReadonlySet<string>>>
+  /** Registers a mounted prototype node view and its pinned state (interacting or tweaks open). */
+  registerNode: (nodeId: string, pinned: Readonly<Ref<boolean>>) => () => void
+  /** Promotes a prototype node to most-recently-used so its inline iframe mounts immediately. */
+  activate: (nodeId: string) => void
+}
+
 export interface PrototypeFullscreenHost {
   /** Node ID of the prototype currently shown in fullscreen for this whiteboard, or null. */
   activeNodeId: Readonly<Ref<string | null>>
@@ -63,6 +87,154 @@ export interface PrototypeFullscreenHost {
   fallbackPreview?: PrototypePreviewStore
   /** Shared fetched HTML cache for `/api/files/...` prototype sources within the whiteboard. */
   htmlCache?: Map<string, string>
+  /** Shared window event dispatcher for all prototype nodes in this whiteboard. */
+  events?: PrototypeEventHub
+  /** Shared on-demand inline iframe mount scheduler for multi-prototype whiteboards. */
+  mountManager?: PrototypeMountManager
+}
+
+export const PROTOTYPE_MAX_LIVE_IFRAMES = 4
+
+export interface PrototypeMountCandidate {
+  id: string
+  pinned: boolean
+  inViewport: boolean
+  /** Squared distance from viewport center in canvas units (0 when layout is unmeasured). */
+  distanceSq: number
+  /** Higher value means activated more recently; 0 if never explicitly activated. */
+  activatedAt: number
+  /** Registration order tie-breaker. */
+  order: number
+}
+
+/**
+ * Selects which mounted prototype nodes should keep a live inline `<iframe>` under the
+ * whiteboard's concurrency budget:
+ * - The node currently open in fullscreen never keeps a duplicate inline iframe.
+ * - Pinned nodes (interacting or with tweaks open) always stay mounted.
+ * - Remaining slots go to in-viewport nodes ordered by recent explicit activation,
+ *   then already-mounted hysteresis (to prevent pan thrashing), then proximity to viewport center.
+ */
+export function selectMountedPrototypeIds(
+  candidates: readonly PrototypeMountCandidate[],
+  previous: ReadonlySet<string>,
+  options: { maxLive?: number; fullscreenNodeId?: string | null } = {},
+): Set<string> {
+  const maxLive = Math.max(1, options.maxLive ?? PROTOTYPE_MAX_LIVE_IFRAMES)
+  const fullscreenId = options.fullscreenNodeId ?? null
+  const selected = new Set<string>()
+  const pool: PrototypeMountCandidate[] = []
+
+  for (const candidate of candidates) {
+    if (candidate.id === fullscreenId) continue
+    if (candidate.pinned) {
+      selected.add(candidate.id)
+      continue
+    }
+    if (candidate.inViewport) pool.push(candidate)
+  }
+
+  const remaining = Math.max(0, maxLive - selected.size)
+  if (remaining === 0 || pool.length === 0) return selected
+
+  if (pool.length <= remaining) {
+    for (const candidate of pool) selected.add(candidate.id)
+    return selected
+  }
+
+  pool.sort((a, b) => {
+    if (a.activatedAt !== b.activatedAt) return b.activatedAt - a.activatedAt
+    const aPrev = previous.has(a.id) ? 1 : 0
+    const bPrev = previous.has(b.id) ? 1 : 0
+    if (aPrev !== bPrev) return bPrev - aPrev
+    if (a.distanceSq !== b.distanceSq) return a.distanceSq - b.distanceSq
+    return a.order - b.order
+  })
+
+  for (let i = 0; i < remaining; i++) {
+    selected.add(pool[i]!.id)
+  }
+  return selected
+}
+
+export function eventOriginTarget(event: Event): Node | null {
+  const pathTarget = typeof event.composedPath === 'function' ? event.composedPath()[0] : null
+  const candidate = pathTarget ?? event.target
+  return candidate instanceof Node ? candidate : null
+}
+
+/**
+ * Creates a whiteboard-scoped event dispatcher that consolidates per-node window listeners
+ * (`message`, `keydown`, `pointerdown`, `pointerup`, `pointercancel`) into a single shared set
+ * attached lazily while at least one prototype node is mounted.
+ */
+export function createPrototypeEventHub(): PrototypeEventHub & { dispose: () => void } {
+  const entries = new Set<PrototypeNodeEventHandlers>()
+  const byFrameId = new Map<string, PrototypeNodeEventHandlers>()
+  let attached = false
+
+  function onMessage(event: MessageEvent) {
+    const data = event.data as Record<string, unknown> | null
+    if (!data || typeof data !== 'object' || typeof data.frameId !== 'string') return
+    byFrameId.get(data.frameId)?.onMessage(event)
+  }
+
+  function onKeydown(event: KeyboardEvent) {
+    for (const entry of entries) entry.onKeydown(event)
+  }
+
+  function onPointerDown(event: PointerEvent) {
+    const target = eventOriginTarget(event)
+    for (const entry of entries) entry.onPointerDown(event, target)
+  }
+
+  function onPointerUp(event: PointerEvent) {
+    const target = eventOriginTarget(event)
+    for (const entry of entries) entry.onPointerUp(event, target)
+  }
+
+  function onPointerCancel() {
+    for (const entry of entries) entry.onPointerCancel()
+  }
+
+  function attach() {
+    if (attached || typeof window === 'undefined') return
+    attached = true
+    window.addEventListener('message', onMessage)
+    window.addEventListener('keydown', onKeydown, true)
+    window.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('pointerup', onPointerUp, true)
+    window.addEventListener('pointercancel', onPointerCancel, true)
+  }
+
+  function detach() {
+    if (!attached || typeof window === 'undefined') return
+    attached = false
+    window.removeEventListener('message', onMessage)
+    window.removeEventListener('keydown', onKeydown, true)
+    window.removeEventListener('pointerdown', onPointerDown, true)
+    window.removeEventListener('pointerup', onPointerUp, true)
+    window.removeEventListener('pointercancel', onPointerCancel, true)
+  }
+
+  function register(handlers: PrototypeNodeEventHandlers): () => void {
+    entries.add(handlers)
+    byFrameId.set(handlers.frameId, handlers)
+    if (entries.size === 1) attach()
+    return () => {
+      entries.delete(handlers)
+      if (byFrameId.get(handlers.frameId) === handlers) byFrameId.delete(handlers.frameId)
+      if (entries.size === 0) detach()
+    }
+  }
+
+  function dispose() {
+    entries.clear()
+    byFrameId.clear()
+    detach()
+  }
+
+  return { register, dispose }
 }
 
 export type PrototypeTweakDocRead =

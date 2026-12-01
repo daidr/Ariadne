@@ -15,7 +15,7 @@ import {
 import { collaboration } from '@dou-ui/flow/collaboration'
 import '@dou-ui/flow/style.css'
 import { CloseIcon, LocateFixedIcon } from '@dou-ui/icons'
-import { DouButton, DouText, type CommentAction, type CommentThread } from 'dou-ui'
+import { DouButton, DouText, useElementSize, type CommentAction, type CommentThread } from 'dou-ui'
 import {
   computed,
   inject,
@@ -26,6 +26,8 @@ import {
   shallowRef,
   useTemplateRef,
   watch,
+  watchEffect,
+  type Ref,
 } from 'vue'
 import { api } from '../api'
 import { t } from '../i18n'
@@ -46,9 +48,13 @@ import {
 import {
   PROTOTYPE_FULLSCREEN_HOST_KEY,
   PROTOTYPE_TWEAKS_BRIDGE_KEY,
+  createPrototypeEventHub,
   inspectPrototypePoint,
   resolvePrototypeViewportPoint,
+  selectMountedPrototypeIds,
   type PrototypeFullscreenOpenOptions,
+  type PrototypeMountCandidate,
+  type PrototypeMountManager,
   type PrototypePreviewStore,
   type PrototypeTweaksPreviewEntry,
 } from './prototype-bridge'
@@ -97,6 +103,7 @@ const extensions = props.shared
 const board = shallowRef<FlowDocument>({ version: 1, nodes: [], edges: [] })
 const viewport = ref<FlowViewport>({ x: 0, y: 0, zoom: 1 })
 const container = useTemplateRef<HTMLElement>('container')
+const { width: containerWidth, height: containerHeight } = useElementSize(container)
 const editor = useTemplateRef<InstanceType<typeof DouFlowEditor>>('editor')
 watch(
   () => props.content,
@@ -317,8 +324,12 @@ function openPrototypeFullscreen(nodeId: string, options?: PrototypeFullscreenOp
 }
 
 function closePrototypeFullscreen() {
+  const prevId = fullscreenNodeId.value
   fullscreenNodeId.value = null
   fullscreenInitialTweaksOpen.value = false
+  if (prevId && registeredPrototypes.has(prevId)) {
+    prototypeMountManager.activate(prevId)
+  }
 }
 
 // Only close fullscreen when the backing node is removed from the board, never when
@@ -329,12 +340,142 @@ watch(fullscreenNode, (node) => {
   }
 })
 
+// ---- whiteboard-scoped prototype event hub & on-demand iframe mount manager ----
+
+const prototypeEventHub = createPrototypeEventHub()
+
+interface RegisteredPrototype {
+  pinned: Readonly<Ref<boolean>>
+  order: number
+}
+
+const registeredPrototypes = new Map<string, RegisteredPrototype>()
+const prototypeLastActivated = new Map<string, number>()
+let prototypeOrderSeq = 0
+let prototypeActivateSeq = 0
+const prototypeRegistryRev = ref(0)
+let currentMountedPrototypeIds = new Set<string>()
+const mountedPrototypeIds = shallowRef<ReadonlySet<string>>(currentMountedPrototypeIds)
+
+function setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false
+  for (const id of a) {
+    if (!b.has(id)) return false
+  }
+  return true
+}
+
+function recomputeMountedPrototypes() {
+  if (registeredPrototypes.size === 0) {
+    if (currentMountedPrototypeIds.size > 0) {
+      currentMountedPrototypeIds = new Set()
+      mountedPrototypeIds.value = currentMountedPrototypeIds
+    }
+    return
+  }
+
+  const vp = viewport.value
+  const cw = containerWidth.value || container.value?.clientWidth || 0
+  const ch = containerHeight.value || container.value?.clientHeight || 0
+  const hasViewportBox = cw > 0 && ch > 0 && vp.zoom > 0
+  const margin = hasViewportBox ? 48 / vp.zoom : 0
+  const viewLeft = hasViewportBox ? -vp.x / vp.zoom - margin : 0
+  const viewTop = hasViewportBox ? -vp.y / vp.zoom - margin : 0
+  const viewRight = hasViewportBox ? (cw - vp.x) / vp.zoom + margin : 0
+  const viewBottom = hasViewportBox ? (ch - vp.y) / vp.zoom + margin : 0
+  const centerX = (viewLeft + viewRight) / 2
+  const centerY = (viewTop + viewBottom) / 2
+
+  const protoNodesById = new Map<string, FlowNode>()
+  for (const node of board.value.nodes) {
+    if (node.type === 'prototype') protoNodesById.set(node.id, node)
+  }
+
+  const candidates: PrototypeMountCandidate[] = []
+  for (const [id, entry] of registeredPrototypes) {
+    const pinned = entry.pinned.value
+    const node = protoNodesById.get(id)
+    let inViewport = true
+    let distanceSq = 0
+    if (hasViewportBox && node) {
+      const nw = typeof node.width === 'number' && node.width > 0 ? node.width : 480
+      const nh = typeof node.height === 'number' && node.height > 0 ? node.height : 336
+      inViewport =
+        node.x + nw >= viewLeft &&
+        node.x <= viewRight &&
+        node.y + nh >= viewTop &&
+        node.y <= viewBottom
+      const dx = node.x + nw / 2 - centerX
+      const dy = node.y + nh / 2 - centerY
+      distanceSq = dx * dx + dy * dy
+    }
+    candidates.push({
+      id,
+      pinned,
+      inViewport,
+      distanceSq,
+      activatedAt: prototypeLastActivated.get(id) ?? 0,
+      order: entry.order,
+    })
+  }
+
+  const next = selectMountedPrototypeIds(candidates, currentMountedPrototypeIds, {
+    fullscreenNodeId: fullscreenNodeId.value,
+  })
+  if (!setsEqual(currentMountedPrototypeIds, next)) {
+    currentMountedPrototypeIds = next
+    mountedPrototypeIds.value = next
+  }
+}
+
+watchEffect(() => {
+  void prototypeRegistryRev.value
+  void fullscreenNodeId.value
+  void viewport.value.x
+  void viewport.value.y
+  void viewport.value.zoom
+  void containerWidth.value
+  void containerHeight.value
+  void board.value.nodes
+  recomputeMountedPrototypes()
+})
+
+const prototypeMountManager: PrototypeMountManager = {
+  mountedNodeIds: mountedPrototypeIds,
+  registerNode(nodeId, pinned) {
+    const entry: RegisteredPrototype = { pinned, order: ++prototypeOrderSeq }
+    registeredPrototypes.set(nodeId, entry)
+    prototypeRegistryRev.value++
+    recomputeMountedPrototypes()
+    return () => {
+      if (registeredPrototypes.get(nodeId) === entry) {
+        registeredPrototypes.delete(nodeId)
+        prototypeRegistryRev.value++
+        recomputeMountedPrototypes()
+      }
+    }
+  },
+  activate(nodeId) {
+    prototypeLastActivated.set(nodeId, ++prototypeActivateSeq)
+    prototypeRegistryRev.value++
+    recomputeMountedPrototypes()
+  },
+}
+
+onBeforeUnmount(() => {
+  prototypeEventHub.dispose()
+  registeredPrototypes.clear()
+  prototypeLastActivated.clear()
+})
+
 provide(PROTOTYPE_FULLSCREEN_HOST_KEY, {
   activeNodeId: fullscreenNodeId,
   open: openPrototypeFullscreen,
   close: closePrototypeFullscreen,
   fallbackPreview,
   htmlCache: prototypeHtmlCache,
+  events: prototypeEventHub,
+  mountManager: prototypeMountManager,
 })
 
 const fullscreenState = usePrototypeState({

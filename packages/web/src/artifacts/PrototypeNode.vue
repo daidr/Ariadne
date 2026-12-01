@@ -8,6 +8,7 @@ import { t } from '../i18n'
 import {
   PROTOTYPE_FULLSCREEN_HOST_KEY,
   PROTOTYPE_TWEAKS_BRIDGE_KEY,
+  eventOriginTarget,
   registerEmbeddedPrototypeController,
   registerPrototypeInspector,
 } from './prototype-bridge'
@@ -15,6 +16,7 @@ import {
   PROTOTYPE_HEADER_HEIGHT,
   buildSandboxedPrototypeDoc,
   effectiveTweakValues,
+  isValidPrototypeSrc,
   resolvePrototypeHeaderLayout,
   sanitizeCommentElement,
   type PrototypeNodeData,
@@ -22,12 +24,6 @@ import {
 } from './prototype-tweaks'
 import PrototypeTweaksPanel from './PrototypeTweaksPanel.vue'
 import { usePrototypeState } from './use-prototype-state'
-
-function eventOriginTarget(event: Event): Node | null {
-  const pathTarget = typeof event.composedPath === 'function' ? event.composedPath()[0] : null
-  const candidate = pathTarget ?? event.target
-  return candidate instanceof Node ? candidate : null
-}
 
 const props = defineProps<NodeViewProps<PrototypeNodeData>>()
 
@@ -42,6 +38,8 @@ function tryUseFlowEditor() {
 const flowEditor = tryUseFlowEditor()
 const tweaksBridge = inject(PROTOTYPE_TWEAKS_BRIDGE_KEY, null)
 const fullscreenHost = inject(PROTOTYPE_FULLSCREEN_HOST_KEY, null)
+const eventHub = fullscreenHost?.events ?? null
+const mountManager = fullscreenHost?.mountManager ?? null
 
 const rootEl = useTemplateRef<HTMLElement>('rootEl')
 const iframeEl = useTemplateRef<HTMLIFrameElement>('iframeEl')
@@ -50,6 +48,21 @@ const frameId = `proto-${props.node.id}-${Math.random().toString(36).slice(2, 8)
 const interacting = ref(false)
 const tweaksOpen = ref(false)
 const fullscreen = computed(() => fullscreenHost?.activeNodeId.value === props.node.id)
+const pinned = computed(() => interacting.value || tweaksOpen.value)
+
+watch(
+  () => props.node.id,
+  (nodeId, _, onCleanup) => {
+    if (!mountManager) return
+    const unregister = mountManager.registerNode(nodeId, pinned)
+    onCleanup(unregister)
+  },
+  { immediate: true },
+)
+
+watch(tweaksOpen, (open) => {
+  if (open) mountManager?.activate(props.node.id)
+})
 
 function postTweaks(values: PrototypeTweakValues) {
   const win = iframeEl.value?.contentWindow
@@ -96,14 +109,32 @@ const {
 const isEmbedded = computed(() => embeddedLayout.value.embedded)
 const isFlush = computed(() => embeddedLayout.value.flush)
 const isFlushBottom = computed(() => embeddedLayout.value.flushBottom)
+const previewImageUrl = computed(() =>
+  isValidPrototypeSrc(props.data.preview) ? props.data.preview : '',
+)
 
-// Rebuild srcdoc only when the source HTML changes; live tweaks update via postMessage without reload.
+const iframeMounted = computed(
+  () =>
+    Boolean(rawHtml.value) &&
+    !fullscreen.value &&
+    (mountManager ? mountManager.mountedNodeIds.value.has(props.node.id) : true),
+)
+
+const pendingInspects = new Map<string, (element: ArtifactCommentElement | null) => void>()
+
+function cancelPendingInspects() {
+  for (const resolve of pendingInspects.values()) resolve(null)
+  pendingInspects.clear()
+}
+
+// Rebuild srcdoc only when source HTML changes or the iframe activates; live tweaks update via postMessage.
 const sandboxedDoc = ref('')
 watch(
-  rawHtml,
-  (html) => {
-    if (!html) {
+  [rawHtml, iframeMounted],
+  ([html, mounted]) => {
+    if (!html || !mounted) {
       sandboxedDoc.value = ''
+      if (!mounted) cancelPendingInspects()
       return
     }
     const specs = tweakSpecs.value
@@ -161,7 +192,12 @@ function isMyFullscreenTrigger(target: EventTarget | null): boolean {
   )
 }
 
+function activatePreview() {
+  mountManager?.activate(props.node.id)
+}
+
 function enterInteract() {
+  mountManager?.activate(props.node.id)
   interacting.value = true
 }
 
@@ -191,8 +227,8 @@ function onWindowKeydown(event: KeyboardEvent) {
   }
 }
 
-function onWindowPointerDown(event: PointerEvent) {
-  const target = eventOriginTarget(event)
+function onWindowPointerDown(event: PointerEvent, resolvedTarget?: Node | null) {
+  const target = resolvedTarget === undefined ? eventOriginTarget(event) : resolvedTarget
   // Capture tweaksOpen in window capture phase before DouPopover's document-capture layer
   // listener closes the popover on outside pointerdown.
   if (isMyFullscreenTrigger(target)) {
@@ -212,9 +248,10 @@ function onWindowPointerDown(event: PointerEvent) {
   exitInteract()
 }
 
-function onWindowPointerUp(event: PointerEvent) {
+function onWindowPointerUp(event: PointerEvent, resolvedTarget?: Node | null) {
   if (!pendingFullscreenTweaksOpen) return
-  if (!isMyFullscreenTrigger(eventOriginTarget(event))) {
+  const target = resolvedTarget === undefined ? eventOriginTarget(event) : resolvedTarget
+  if (!isMyFullscreenTrigger(target)) {
     pendingFullscreenTweaksOpen = false
   }
 }
@@ -225,7 +262,6 @@ function onWindowPointerCancel() {
 
 // ---- postMessage bridge (Esc from iframe + semantic comment inspection) ----
 
-const pendingInspects = new Map<string, (element: ArtifactCommentElement | null) => void>()
 let inspectSeq = 0
 
 function onWindowMessage(event: MessageEvent) {
@@ -251,7 +287,10 @@ function inspectPoint(
   viewportY: number,
 ): Promise<ArtifactCommentElement | null> {
   const win = iframeEl.value?.contentWindow
-  if (!win) return Promise.resolve(null)
+  if (!win) {
+    mountManager?.activate(props.node.id)
+    return Promise.resolve(null)
+  }
   const requestId = `${frameId}-${++inspectSeq}`
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
@@ -269,39 +308,65 @@ function inspectPoint(
   })
 }
 
+let unregisterEvents: (() => void) | null = null
 let unregisterInspector: (() => void) | null = null
-let resizeObserver: ResizeObserver | null = null
 const measuredWidth = ref(0)
+const needsMeasuredWidth = computed(
+  () => !isEmbedded.value && !(typeof props.node.width === 'number' && props.node.width > 0),
+)
 
-onMounted(() => {
-  window.addEventListener('message', onWindowMessage)
-  window.addEventListener('keydown', onWindowKeydown, true)
-  window.addEventListener('pointerdown', onWindowPointerDown, true)
-  window.addEventListener('pointerup', onWindowPointerUp, true)
-  window.addEventListener('pointercancel', onWindowPointerCancel, true)
-  unregisterInspector = registerPrototypeInspector(props.node.id, inspectPoint)
-  if (rootEl.value && typeof ResizeObserver !== 'undefined') {
-    resizeObserver = new ResizeObserver((entries) => {
+watch(
+  [rootEl, needsMeasuredWidth],
+  ([el, needed], _, onCleanup) => {
+    if (!el || !needed || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver((entries) => {
       const width = entries[0]?.contentRect.width
       if (typeof width === 'number' && width > 0) measuredWidth.value = width
     })
-    resizeObserver.observe(rootEl.value)
+    observer.observe(el)
+    onCleanup(() => observer.disconnect())
+  },
+  { immediate: true },
+)
+
+onMounted(() => {
+  if (eventHub) {
+    unregisterEvents = eventHub.register({
+      nodeId: props.node.id,
+      frameId,
+      onMessage: onWindowMessage,
+      onKeydown: onWindowKeydown,
+      onPointerDown: onWindowPointerDown,
+      onPointerUp: onWindowPointerUp,
+      onPointerCancel: onWindowPointerCancel,
+    })
+  } else {
+    const handlePointerDown = (event: PointerEvent) => onWindowPointerDown(event)
+    const handlePointerUp = (event: PointerEvent) => onWindowPointerUp(event)
+    window.addEventListener('message', onWindowMessage)
+    window.addEventListener('keydown', onWindowKeydown, true)
+    window.addEventListener('pointerdown', handlePointerDown, true)
+    window.addEventListener('pointerup', handlePointerUp, true)
+    window.addEventListener('pointercancel', onWindowPointerCancel, true)
+    unregisterEvents = () => {
+      window.removeEventListener('message', onWindowMessage)
+      window.removeEventListener('keydown', onWindowKeydown, true)
+      window.removeEventListener('pointerdown', handlePointerDown, true)
+      window.removeEventListener('pointerup', handlePointerUp, true)
+      window.removeEventListener('pointercancel', onWindowPointerCancel, true)
+    }
   }
+  unregisterInspector = registerPrototypeInspector(props.node.id, inspectPoint)
 })
 
 onBeforeUnmount(() => {
   interacting.value = false
   pendingFullscreenTweaksOpen = false
-  window.removeEventListener('message', onWindowMessage)
-  window.removeEventListener('keydown', onWindowKeydown, true)
-  window.removeEventListener('pointerdown', onWindowPointerDown, true)
-  window.removeEventListener('pointerup', onWindowPointerUp, true)
-  window.removeEventListener('pointercancel', onWindowPointerCancel, true)
+  unregisterEvents?.()
+  unregisterEvents = null
   unregisterInspector?.()
-  resizeObserver?.disconnect()
-  resizeObserver = null
-  for (const resolve of pendingInspects.values()) resolve(null)
-  pendingInspects.clear()
+  unregisterInspector = null
+  cancelPendingInspects()
 })
 
 watch(
@@ -495,8 +560,34 @@ const headerLayout = computed(() =>
       <div v-if="loading" class="proto-state">
         <DouText variant="tertiary" size="sm">{{ t('artifact.prototype.loading') }}</DouText>
       </div>
-      <div v-else-if="loadError || !sandboxedDoc" class="proto-state">
+      <div v-else-if="loadError || !rawHtml" class="proto-state">
         <DouText variant="tertiary" size="sm">{{ t('artifact.prototype.loadError') }}</DouText>
+      </div>
+      <div v-else-if="fullscreen" class="proto-standby is-fullscreen" />
+      <div v-else-if="!iframeMounted" class="proto-standby" @click="activatePreview">
+        <img
+          v-if="previewImageUrl"
+          class="proto-standby-img"
+          :src="previewImageUrl"
+          :alt="displayTitle"
+          draggable="false"
+        />
+        <div class="proto-standby-overlay" :class="{ 'has-image': Boolean(previewImageUrl) }">
+          <DouText v-if="!previewImageUrl" variant="tertiary" size="sm" class="proto-size">
+            {{ sizeLabel }}
+          </DouText>
+          <DouButton
+            size="sm"
+            variant="soft"
+            class="proto-standby-btn"
+            data-dou-nodrag
+            @pointerdown.stop
+            @click.stop="enterInteract"
+          >
+            <template #leading><MousePointerClickIcon /></template>
+            {{ t('artifact.prototype.interact') }}
+          </DouButton>
+        </div>
       </div>
       <template v-else>
         <iframe
@@ -672,5 +763,49 @@ const headerLayout = computed(() =>
   height: 100%;
   padding: 16px;
   box-sizing: border-box;
+}
+
+.proto-standby {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  background: var(--dou-color-bg-muted);
+  cursor: pointer;
+}
+
+.proto-standby.is-fullscreen {
+  cursor: default;
+}
+
+.proto-standby-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  user-select: none;
+}
+
+.proto-standby-overlay {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.proto-standby-overlay.has-image {
+  position: absolute;
+  inset: 0;
+  justify-content: center;
+  background: color-mix(in srgb, var(--dou-color-bg-surface) 28%, transparent);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.proto-standby:hover .proto-standby-overlay.has-image,
+.proto-standby:focus-within .proto-standby-overlay.has-image {
+  opacity: 1;
 }
 </style>
