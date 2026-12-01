@@ -39,6 +39,27 @@ type luaProvider struct {
 	events              []string
 }
 
+const (
+	luaPoolSize          = 8
+	maxResetExtraGlobals = 64
+)
+
+type luaVM struct {
+	values      luaValues
+	http        luaHTTP
+	settingsFn  *lua.LFunction
+	baseGlobal  map[string]lua.LValue
+	baseTable   map[string]lua.LValue
+	baseString  map[string]lua.LValue
+	baseMath    map[string]lua.LValue
+	baseAriadne map[string]lua.LValue
+	tableMod    *lua.LTable
+	stringMod   *lua.LTable
+	mathMod     *lua.LTable
+	ariadneMod  *lua.LTable
+	probeFn     *lua.LFunction
+}
+
 type luaProgram struct {
 	mu             sync.Mutex
 	active         sync.WaitGroup
@@ -48,8 +69,175 @@ type luaProgram struct {
 	client         *http.Client
 	origins        map[string]bool
 	slots          chan struct{}
+	pool           []*luaVM
+	maxPool        int
+	createdVMs     int
+	reusedVMs      int
+	discardedVMs   int
 	settingsSchema *sdk.SettingsSchema
 	settings       func() map[string]any
+}
+
+func snapshotTable(tb *lua.LTable) map[string]lua.LValue {
+	snap := make(map[string]lua.LValue)
+	tb.ForEach(func(k, v lua.LValue) {
+		if ks, ok := k.(lua.LString); ok {
+			snap[string(ks)] = v
+		}
+	})
+	return snap
+}
+
+func tableMatchesSnapshot(tb *lua.LTable, snap map[string]lua.LValue) bool {
+	if tb.Metatable != lua.LNil || tb.Len() != 0 {
+		return false
+	}
+	count := 0
+	clean := true
+	tb.ForEach(func(k, v lua.LValue) {
+		if !clean {
+			return
+		}
+		ks, ok := k.(lua.LString)
+		if !ok {
+			clean = false
+			return
+		}
+		orig, exists := snap[string(ks)]
+		if !exists || orig != v {
+			clean = false
+			return
+		}
+		count++
+	})
+	return clean && count == len(snap)
+}
+
+func resetGlobalTable(tb *lua.LTable, snap map[string]lua.LValue) bool {
+	if tb.Metatable != lua.LNil || tb.Len() != 0 {
+		return false
+	}
+	var extra []lua.LValue
+	var modified []string
+	seen := 0
+	overflow := false
+	tb.ForEach(func(k, v lua.LValue) {
+		if overflow {
+			return
+		}
+		ks, ok := k.(lua.LString)
+		if !ok {
+			if len(extra) >= maxResetExtraGlobals {
+				overflow = true
+				return
+			}
+			extra = append(extra, k)
+			return
+		}
+		orig, exists := snap[string(ks)]
+		if !exists {
+			if len(extra) >= maxResetExtraGlobals {
+				overflow = true
+				return
+			}
+			extra = append(extra, k)
+			return
+		}
+		seen++
+		if orig != v {
+			modified = append(modified, string(ks))
+		}
+	})
+	if overflow {
+		return false
+	}
+	for _, k := range extra {
+		tb.RawSet(k, lua.LNil)
+	}
+	if seen != len(snap) {
+		for k, orig := range snap {
+			if tb.RawGetString(k) != orig {
+				tb.RawSetString(k, orig)
+			}
+		}
+	} else {
+		for _, k := range modified {
+			tb.RawSetString(k, snap[k])
+		}
+	}
+	return true
+}
+
+func newLuaVM(settings func() map[string]any) *luaVM {
+	vm := &luaVM{}
+	vm.values = newLuaState(context.Background(), &vm.http)
+	state := vm.values.state
+	state.RemoveContext()
+	if settings != nil {
+		values := vm.values
+		vm.settingsFn = state.NewFunction(func(state *lua.LState) int {
+			value, err := values.fromAny(settings(), &valueBudget{}, 0)
+			if err != nil {
+				state.RaiseError("cannot read plugin settings")
+			}
+			state.Push(value)
+			return 1
+		})
+	}
+	vm.tableMod = state.GetGlobal("table").(*lua.LTable)
+	vm.stringMod = state.GetGlobal("string").(*lua.LTable)
+	vm.mathMod = state.GetGlobal("math").(*lua.LTable)
+	vm.ariadneMod = state.GetGlobal("ariadne").(*lua.LTable)
+	vm.probeFn = state.GetGlobal("assert").(*lua.LFunction)
+	vm.baseGlobal = snapshotTable(state.G.Global)
+	vm.baseTable = snapshotTable(vm.tableMod)
+	vm.baseString = snapshotTable(vm.stringMod)
+	vm.baseMath = snapshotTable(vm.mathMod)
+	vm.baseAriadne = snapshotTable(vm.ariadneMod)
+	return vm
+}
+
+func (vm *luaVM) reset(hadSettings bool) bool {
+	if vm == nil || vm.values.state == nil || vm.values.state.Dead || vm.values.state.IsClosed() {
+		return false
+	}
+	state := vm.values.state
+	state.SetTop(0)
+	if state.Env != state.G.Global {
+		return false
+	}
+	if vm.values.null.Metatable != lua.LNil ||
+		vm.values.array.Metatable != lua.LNil ||
+		vm.values.array.RawGetString("__metatable") != lua.LFalse ||
+		state.GetMetatable(lua.LTrue) != lua.LNil ||
+		state.GetMetatable(lua.LNumber(0)) != lua.LNil ||
+		state.GetMetatable(lua.LString("")) != vm.stringMod ||
+		state.GetMetatable(vm.probeFn) != lua.LNil ||
+		state.GetMetatable(state) != lua.LNil {
+		return false
+	}
+	if hadSettings {
+		if vm.ariadneMod.RawGetString("settings") != vm.settingsFn {
+			return false
+		}
+		vm.ariadneMod.RawSetString("settings", lua.LNil)
+	}
+	if !tableMatchesSnapshot(vm.tableMod, vm.baseTable) ||
+		!tableMatchesSnapshot(vm.stringMod, vm.baseString) ||
+		!tableMatchesSnapshot(vm.mathMod, vm.baseMath) ||
+		!tableMatchesSnapshot(vm.ariadneMod, vm.baseAriadne) {
+		return false
+	}
+	return resetGlobalTable(state.G.Global, vm.baseGlobal)
+}
+
+func (vm *luaVM) close() {
+	if vm == nil || vm.values.state == nil || vm.values.state.IsClosed() {
+		return
+	}
+	vm.values.state.RemoveContext()
+	vm.http = luaHTTP{}
+	vm.values.state.Close()
 }
 
 func newLuaState(ctx context.Context, bridge *luaHTTP) luaValues {
@@ -212,7 +400,7 @@ func compilePlugin(ctx context.Context, name string, source []byte) (plugin sdk.
 		}
 	}
 	return sdk.Plugin{ID: string(id), Name: title, Settings: schema, Setup: func(_ context.Context, pc sdk.PluginContext) (func(context.Context) error, error) {
-		program := &luaProgram{pluginID: string(id), proto: proto, life: pc.Context, client: newPluginHTTP(), origins: origins, slots: make(chan struct{}, 8), settingsSchema: schema, settings: pc.Settings}
+		program := &luaProgram{pluginID: string(id), proto: proto, life: pc.Context, client: newPluginHTTP(), origins: origins, slots: make(chan struct{}, luaPoolSize), maxPool: luaPoolSize, settingsSchema: schema, settings: pc.Settings}
 		if err := pc.OnDispose(program.close); err != nil {
 			return nil, err
 		}
@@ -391,12 +579,21 @@ func (program *luaProgram) close(ctx context.Context) error {
 	program.origins = nil
 	client := program.client
 	program.client = nil
+	idle := program.pool
+	program.pool = nil
 	program.mu.Unlock()
-	client.CloseIdleConnections()
+	for _, vm := range idle {
+		vm.close()
+	}
+	if client != nil {
+		client.CloseIdleConnections()
+	}
 	done := make(chan struct{})
 	go func() {
 		program.active.Wait()
-		client.CloseIdleConnections()
+		if client != nil {
+			client.CloseIdleConnections()
+		}
 		close(done)
 	}()
 	select {
@@ -405,6 +602,30 @@ func (program *luaProgram) close(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func (program *luaProgram) releaseVM(vm *luaVM, reusable, hadSettings bool) {
+	if vm == nil {
+		return
+	}
+	vm.values.state.RemoveContext()
+	vm.http = luaHTTP{}
+	if !reusable || !vm.reset(hadSettings) {
+		vm.close()
+		program.mu.Lock()
+		program.discardedVMs++
+		program.mu.Unlock()
+		return
+	}
+	program.mu.Lock()
+	if program.proto == nil || len(program.pool) >= program.maxPool {
+		program.discardedVMs++
+		program.mu.Unlock()
+		vm.close()
+		return
+	}
+	program.pool = append(program.pool, vm)
+	program.mu.Unlock()
 }
 
 func (program *luaProgram) call(ctx context.Context, provider luaProvider, method string, budget time.Duration, allowHTTP bool, callSettings map[string]any, run func(luaValues, *lua.LFunction) error) (err error) {
@@ -422,8 +643,15 @@ func (program *luaProgram) call(ctx context.Context, provider luaProvider, metho
 	}
 	program.mu.Lock()
 	proto, client, origins := program.proto, program.client, program.origins
+	var vm *luaVM
 	if proto != nil {
 		program.active.Add(1)
+		if n := len(program.pool); n > 0 {
+			vm = program.pool[n-1]
+			program.pool[n-1] = nil
+			program.pool = program.pool[:n-1]
+			program.reusedVMs++
+		}
 	}
 	program.mu.Unlock()
 	if proto == nil {
@@ -435,42 +663,47 @@ func (program *luaProgram) call(ctx context.Context, provider luaProvider, metho
 	defer cancel()
 	defer stop()
 	if program.life.Err() != nil {
+		if vm != nil {
+			program.releaseVM(vm, true, false)
+		}
 		return context.Canceled
 	}
 	if err := ctx.Err(); err != nil {
+		if vm != nil {
+			program.releaseVM(vm, true, false)
+		}
 		return err
 	}
+	if vm == nil {
+		vm = newLuaVM(program.settings)
+		program.mu.Lock()
+		program.createdVMs++
+		program.mu.Unlock()
+	}
+	reusable := false
+	hadSettings := false
 	defer func() {
+		panicked := false
 		if cause := recover(); cause != nil {
+			panicked = true
 			err = errors.New("Lua plugin runtime panic")
 		}
+		program.releaseVM(vm, reusable && !panicked && err == nil && ctx.Err() == nil && program.life.Err() == nil, hadSettings)
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		} else if err != nil {
 			err = errors.New(strings.Clone(textutil.HeadUnits(err.Error(), 1024)))
 		}
 	}()
-	httpBridge := &luaHTTP{client: client}
-	values := newLuaState(ctx, httpBridge)
-	defer values.state.Close()
-	definition, err := luaDefinition(values, proto)
+	vm.http = luaHTTP{client: client}
+	vm.values.state.SetContext(ctx)
+	definition, err := luaDefinition(vm.values, proto)
 	if err != nil {
 		return err
 	}
-	if program.settings != nil {
-		api := values.state.GetGlobal("ariadne").(*lua.LTable)
-		api.RawSetString("settings", values.state.NewFunction(func(state *lua.LState) int {
-			raw, err := json.Marshal(program.settings())
-			if err != nil {
-				state.RaiseError("cannot read plugin settings")
-			}
-			value, err := values.fromJSON(raw)
-			if err != nil {
-				state.RaiseError("cannot read plugin settings")
-			}
-			state.Push(value)
-			return 1
-		}))
+	if vm.settingsFn != nil {
+		vm.ariadneMod.RawSetString("settings", vm.settingsFn)
+		hadSettings = true
 	}
 	group, ok := definition.RawGetString(provider.group).(*lua.LTable)
 	if !ok {
@@ -489,28 +722,24 @@ func (program *luaProgram) call(ctx context.Context, provider luaProvider, metho
 		if program.settings != nil {
 			pluginSettings = program.settings()
 		}
-		httpBridge.origins = collectNetworkOrigins(
+		vm.http.origins = collectNetworkOrigins(
 			origins,
 			schemaValues{schema: program.settingsSchema, values: pluginSettings},
 			schemaValues{schema: &provider.settings, values: callSettings},
 		)
 	}
-	return run(values, fn)
+	if err := run(vm.values, fn); err != nil {
+		return err
+	}
+	reusable = true
+	return nil
 }
 
 func luaArgs(values luaValues, args []any) ([]lua.LValue, error) {
 	result := make([]lua.LValue, 0, len(args))
-	total := 0
+	budget := &valueBudget{}
 	for _, item := range args {
-		data, err := json.Marshal(item)
-		if err != nil {
-			return nil, err
-		}
-		total += len(data)
-		if total > maxLuaValue {
-			return nil, errors.New("plugin arguments exceed 8 MiB")
-		}
-		arg, err := values.fromJSON(data)
+		arg, err := values.fromAny(item, budget, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -529,7 +758,9 @@ func (program *luaProgram) resultWithBudget(ctx context.Context, provider luaPro
 		if err := state.CallByParam(lua.P{Fn: fn, NRet: 1, Protect: true}, input...); err != nil {
 			return err
 		}
-		return values.decode(state.Get(-1), out)
+		ret := state.Get(-1)
+		state.Pop(1)
+		return values.decode(ret, out)
 	})
 }
 

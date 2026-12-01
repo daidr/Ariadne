@@ -669,6 +669,7 @@ func (view *luaSource) ReadBytes(ctx context.Context, path string, maxBytes int6
 			return err
 		}
 		value, ok := state.Get(-1).(lua.LString)
+		state.Pop(1)
 		if !ok || int64(len(value)) > limit {
 			return errors.New("plugin source must return a byte string within the read limit")
 		}
