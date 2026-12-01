@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,10 +23,6 @@ const (
 	eventBatchLimit         = 100
 	maxTrackedConversations = 256
 	defaultThrottleInterval = 250 * time.Millisecond
-	streamTPSWindowMs       = 2000
-	streamTPSMinElapsedMs   = 250
-	streamThrottleInterval  = 300 * time.Millisecond
-	waitFirstTokenTick      = time.Second
 	localPluginTimeout      = 1500 * time.Millisecond
 	networkPluginTimeout    = 8 * time.Second
 	forceNetworkCooldown    = 3 * time.Second
@@ -44,21 +39,11 @@ type Options struct {
 	OnError    func(error)
 }
 
-type tokenSample struct {
-	at    int64
-	delta float64
-}
-
 type conversationMetrics struct {
 	hydrated             bool
 	streaming            bool
-	stepStartedAt        int64
-	stepFirstOutputAt    *int64
-	samples              []tokenSample
-	totalEstTokens       float64
 	lastTTFTMs           *int64
 	lastTPS              *float64
-	liveTPS              *float64
 	lastStepDurationMs   *int64
 	lastStepOutputTokens int64
 	turnStartedAt        int64
@@ -108,7 +93,6 @@ type Service struct {
 	tracked     map[string]trackedConversation
 	metrics     map[string]*conversationMetrics
 	pending     map[string]*pendingRender
-	waitTimers  map[string]*time.Timer
 	cacheGen    uint64
 	pluginCache map[string]*pluginCacheEntry
 	providerErr map[string]string
@@ -133,7 +117,6 @@ func NewService(options Options) (*Service, error) {
 		tracked:     map[string]trackedConversation{},
 		metrics:     map[string]*conversationMetrics{},
 		pending:     map[string]*pendingRender{},
-		waitTimers:  map[string]*time.Timer{},
 		pluginCache: map[string]*pluginCacheEntry{},
 		providerErr: map[string]string{},
 	}
@@ -209,12 +192,6 @@ func (service *Service) Stop(ctx context.Context) error {
 			p.timer.Stop()
 		}
 		delete(service.pending, id)
-	}
-	for id, timer := range service.waitTimers {
-		if timer != nil {
-			timer.Stop()
-		}
-		delete(service.waitTimers, id)
 	}
 	service.mu.Unlock()
 
@@ -327,7 +304,6 @@ func (service *Service) handleEvent(ev eventstore.Event) {
 			m.turnSteps = 0
 			m.turnOutputTokens = 0
 			m.turnOutputDurationMs = 0
-			m.hydrated = true
 			service.mu.Unlock()
 		}
 	case "turn.step":
@@ -342,10 +318,7 @@ func (service *Service) handleEvent(ev eventstore.Event) {
 			service.mu.Lock()
 			if m := service.metrics[convID]; m != nil {
 				m.streaming = false
-				m.liveTPS = nil
-				m.samples = nil
 			}
-			service.stopWaitTimerLocked(convID)
 			service.mu.Unlock()
 		}
 	case "conversation.compacted":
@@ -396,25 +369,19 @@ func (service *Service) ensureMetricsLocked(conversationID string) *conversation
 	return m
 }
 
-func (service *Service) stopWaitTimerLocked(conversationID string) {
-	if timer, ok := service.waitTimers[conversationID]; ok {
-		if timer != nil {
-			timer.Stop()
-		}
-		delete(service.waitTimers, conversationID)
-	}
+func (service *Service) applyStepEventMetrics(conversationID string, data map[string]any, finishedAt int64) {
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	applyStepEventMetricsLocked(service.ensureMetricsLocked(conversationID), data, finishedAt)
 }
 
-func (service *Service) applyStepEventMetrics(conversationID string, data map[string]any, finishedAt int64) {
+func applyStepEventMetricsLocked(m *conversationMetrics, data map[string]any, finishedAt int64) {
 	timing, _ := data["timing"].(map[string]any)
 	startedAt, _ := asInt64(timing["startedAt"])
 	firstOutputAt, hasFirst := asInt64(timing["firstOutputAt"])
 	usage, _ := data["usage"].(map[string]any)
 	outputTokens, _ := asInt64(usage["output"])
 
-	service.mu.Lock()
-	defer service.mu.Unlock()
-	m := service.ensureMetricsLocked(conversationID)
 	m.hydrated = true
 	if startedAt > 0 && hasFirst && firstOutputAt >= startedAt {
 		ttft := firstOutputAt - startedAt
@@ -438,38 +405,33 @@ func (service *Service) applyStepEventMetrics(conversationID string, data map[st
 	}
 }
 
-// ReportStepProgress ingests real-time modelstep streaming progress to drive live TTFT and TPS.
+// ReportStepProgress records step completion metrics for lazy TTFT and TPS updates.
+// Waiting and streaming ticks intentionally preserve the last completed values
+// without scheduling intermediate status bar redraws.
 func (service *Service) ReportStepProgress(projectID, conversationID string, progress modelstep.Progress) {
 	if conversationID == "" {
 		return
 	}
-	nowMs := progress.Now
-	if nowMs <= 0 {
-		nowMs = service.now().UnixMilli()
-	}
-
-	immediate := false
-	event := "stream"
-
-	service.mu.Lock()
-	service.trackLocked(projectID, conversationID)
-	m := service.ensureMetricsLocked(conversationID)
-	m.hydrated = true
 
 	switch {
 	case progress.Aborted:
-		m.streaming = false
-		m.liveTPS = nil
-		m.samples = nil
-		service.stopWaitTimerLocked(conversationID)
-		immediate = true
-		event = "step.finished"
+		service.mu.Lock()
+		if m := service.metrics[conversationID]; m != nil {
+			m.streaming = false
+		}
+		service.mu.Unlock()
+		return
 
 	case progress.Done:
+		nowMs := progress.Now
+		if nowMs <= 0 {
+			nowMs = service.now().UnixMilli()
+		}
+		service.mu.Lock()
+		service.trackLocked(projectID, conversationID)
+		m := service.ensureMetricsLocked(conversationID)
 		m.streaming = false
-		m.liveTPS = nil
-		m.samples = nil
-		service.stopWaitTimerLocked(conversationID)
+		m.hydrated = true
 		if progress.StartedAt > 0 && progress.FirstOutputAt != nil && *progress.FirstOutputAt >= progress.StartedAt {
 			ttft := *progress.FirstOutputAt - progress.StartedAt
 			m.lastTTFTMs = &ttft
@@ -499,89 +461,22 @@ func (service *Service) ReportStepProgress(projectID, conversationID string, pro
 				m.turnOutputDurationMs += genMs
 			}
 		}
-		immediate = true
-		event = "step.finished"
+		service.mu.Unlock()
+		service.scheduleRender(projectID, conversationID, "step.finished", defaultThrottleInterval)
+		return
 
 	default:
-		isNewStep := !m.streaming || (progress.StartedAt > 0 && progress.StartedAt != m.stepStartedAt)
-		if isNewStep {
-			m.streaming = true
-			m.stepStartedAt = progress.StartedAt
-			if m.stepStartedAt <= 0 {
-				m.stepStartedAt = nowMs
-			}
-			m.stepFirstOutputAt = nil
-			m.samples = nil
-			m.totalEstTokens = 0
-			m.liveTPS = nil
-			immediate = true
+		service.mu.Lock()
+		if m := service.metrics[conversationID]; m != nil && m.streaming {
+			service.mu.Unlock()
+			return
 		}
-		if progress.FirstOutputAt != nil && m.stepFirstOutputAt == nil {
-			v := *progress.FirstOutputAt
-			m.stepFirstOutputAt = &v
-			if m.stepStartedAt > 0 && v >= m.stepStartedAt {
-				ttft := v - m.stepStartedAt
-				m.lastTTFTMs = &ttft
-			}
-			service.stopWaitTimerLocked(conversationID)
-			immediate = true
-		}
-		if progress.DeltaTokens > 0 {
-			m.totalEstTokens = progress.TotalEstTokens
-			m.samples = append(m.samples, tokenSample{at: nowMs, delta: progress.DeltaTokens})
-			cutoff := nowMs - streamTPSWindowMs
-			trim := 0
-			for trim < len(m.samples) && m.samples[trim].at < cutoff {
-				trim++
-			}
-			if trim > 0 {
-				m.samples = slices.Clone(m.samples[trim:])
-			}
-			if m.stepFirstOutputAt != nil && nowMs-*m.stepFirstOutputAt >= streamTPSMinElapsedMs && m.totalEstTokens >= 2 {
-				winStart := max(*m.stepFirstOutputAt, cutoff)
-				winMs := nowMs - winStart
-				if winMs >= streamTPSMinElapsedMs {
-					var sum float64
-					for _, s := range m.samples {
-						sum += s.delta
-					}
-					if sum > 0 {
-						tps := sum * 1000.0 / float64(winMs)
-						m.liveTPS = &tps
-					}
-				}
-			}
-		}
-		if m.streaming && m.stepFirstOutputAt == nil {
-			service.armWaitTimerLocked(projectID, conversationID)
-		}
-	}
-	service.mu.Unlock()
-
-	delay := streamThrottleInterval
-	if immediate {
-		delay = 0
-	}
-	service.scheduleRender(projectID, conversationID, event, delay)
-}
-
-func (service *Service) armWaitTimerLocked(projectID, conversationID string) {
-	if _, exists := service.waitTimers[conversationID]; exists {
+		service.trackLocked(projectID, conversationID)
+		m := service.ensureMetricsLocked(conversationID)
+		m.streaming = true
+		service.mu.Unlock()
 		return
 	}
-	service.waitTimers[conversationID] = time.AfterFunc(waitFirstTokenTick, func() {
-		service.mu.Lock()
-		delete(service.waitTimers, conversationID)
-		m := service.metrics[conversationID]
-		stillWaiting := m != nil && m.streaming && m.stepFirstOutputAt == nil
-		if stillWaiting {
-			service.armWaitTimerLocked(projectID, conversationID)
-		}
-		service.mu.Unlock()
-		if stillWaiting {
-			service.scheduleRender(projectID, conversationID, "stream", 0)
-		}
-	})
 }
 
 func (service *Service) trackLockedSafe(projectID, conversationID string) {
@@ -753,7 +648,6 @@ func (service *Service) DropProject(projectID string) {
 		if entry.projectID == projectID {
 			delete(service.tracked, convID)
 			delete(service.metrics, convID)
-			service.stopWaitTimerLocked(convID)
 			if p, ok := service.pending[convID]; ok {
 				if p.timer != nil {
 					p.timer.Stop()
@@ -1055,17 +949,9 @@ func (service *Service) metricsSnapshot(ctx context.Context, conv core.Conversat
 		v := *m.lastTTFTMs
 		out.TTFTMs = &v
 	}
-	if m.streaming && m.stepFirstOutputAt == nil && m.stepStartedAt > 0 {
-		wait := max(int64(0), nowMs-m.stepStartedAt)
-		out.WaitingFirstTokenMs = &wait
-	}
 	if m.lastTPS != nil {
 		v := *m.lastTPS
 		out.TPS = &v
-	}
-	if m.streaming && m.liveTPS != nil {
-		v := *m.liveTPS
-		out.LiveTPS = &v
 	}
 	if m.turnOutputTokens > 0 && m.turnOutputDurationMs >= 50 {
 		avg := float64(m.turnOutputTokens) * 1000.0 / float64(m.turnOutputDurationMs)
@@ -1079,7 +965,7 @@ func (service *Service) metricsSnapshot(ctx context.Context, conv core.Conversat
 		dur := max(int64(0), nowMs-m.turnStartedAt)
 		out.TurnDurationMs = &dur
 	}
-	if out.TTFTMs == nil && out.WaitingFirstTokenMs == nil && out.TPS == nil && out.LiveTPS == nil && out.AvgTPS == nil {
+	if out.TTFTMs == nil && out.TPS == nil && out.AvgTPS == nil {
 		return nil
 	}
 	return out
@@ -1094,23 +980,22 @@ func (service *Service) hydrateLastStepMetrics(ctx context.Context, projectID, c
 		projectID, conversationID,
 	).Scan(&rawData, &at)
 
+	var data map[string]any
+	if err == nil && rawData != "" {
+		_ = json.Unmarshal([]byte(rawData), &data)
+	}
+
 	service.mu.Lock()
+	defer service.mu.Unlock()
 	m := service.ensureMetricsLocked(conversationID)
 	if m.hydrated {
-		service.mu.Unlock()
 		return
 	}
-	m.hydrated = true
-	service.mu.Unlock()
-
-	if err != nil || rawData == "" {
-		return
+	if len(data) > 0 {
+		applyStepEventMetricsLocked(m, data, at)
+	} else {
+		m.hydrated = true
 	}
-	var data map[string]any
-	if err := json.Unmarshal([]byte(rawData), &data); err != nil {
-		return
-	}
-	service.applyStepEventMetrics(conversationID, data, at)
 }
 
 func pluginCacheKey(provider sdk.StatusBarProvider, sbCtx sdk.StatusBarContext) string {
@@ -1129,7 +1014,7 @@ func pluginMatchesEvents(provider sdk.StatusBarProvider, events map[string]bool)
 		return true
 	}
 	if len(provider.Events) == 0 {
-		// By default, plugins do not re-execute on 300ms stream ticks unless they opt in.
+		// By default, plugins do not re-execute on stream events unless they opt in.
 		for ev := range events {
 			if ev != "stream" {
 				return true

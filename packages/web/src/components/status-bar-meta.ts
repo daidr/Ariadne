@@ -85,7 +85,7 @@ export const BUILTIN_STATUS_BAR_LIST: readonly BuiltinStatusBarMeta[] = [
     defaultScope: 'all',
     defaultAlign: 'left',
     previewText: '64.2 tok/s',
-    previewTone: 'primary',
+    previewTone: 'neutral',
   },
   {
     id: 'builtin.context',
