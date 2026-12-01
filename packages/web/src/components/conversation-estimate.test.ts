@@ -1,6 +1,7 @@
 import type { MessageView, NoticeView } from '@ariadne/core'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import {
+  createConversationSizeEstimator,
   estimateConversationEntrySize,
   type ConversationEntryLike,
   type ConversationEstimateContext,
@@ -186,5 +187,57 @@ describe('estimateConversationEntrySize', () => {
     expect(
       estimateConversationEntrySize({ id: 'todo:thr_1', todo: true }, context({ todoCount: 4 })),
     ).toBeGreaterThan(120)
+  })
+})
+
+describe('createConversationSizeEstimator', () => {
+  test('memoizes first valid width estimate per key, ignores unmounted/hidden widths, estimates new keys at current width, and resets on conversation change', () => {
+    const longBody = '这是一段用于触发窄屏折行高度差异的长文本内容。'.repeat(12)
+    const existing = messageEntry(makeMessage({ id: 'msg_existing', content: longBody }))
+    const prepended = messageEntry(makeMessage({ id: 'msg_older', content: longBody }))
+
+    let conversationId: string | null = 'crd_1'
+    let viewportWidth: number | undefined
+    const readContext = vi.fn(() => context({ viewportWidth }))
+    const estimate = createConversationSizeEstimator({
+      conversationId: () => conversationId,
+      keyOf: (item) => item.id,
+      context: readContext,
+    })
+
+    // Before mount (undefined) and while hidden (0), fallback estimates are not cached.
+    const preMount = estimate(existing)
+    viewportWidth = 0
+    const hidden = estimate(existing)
+    expect(preMount).toBe(hidden)
+    expect(readContext).toHaveBeenCalledTimes(2)
+
+    // First real width (390px) computes a taller narrow-screen estimate and caches it.
+    viewportWidth = 390
+    const narrow = estimate(existing)
+    expect(narrow).toBeGreaterThan(preMount)
+    expect(readContext).toHaveBeenCalledTimes(3)
+
+    // Column resize (760px) or hiding (0) keeps the cached estimate in O(1) without reading context.
+    viewportWidth = 760
+    expect(estimate(existing)).toBe(narrow)
+    viewportWidth = 0
+    expect(estimate(existing)).toBe(narrow)
+    expect(readContext).toHaveBeenCalledTimes(3)
+
+    // Newly prepended entries use the current live width (760px) and cache it.
+    viewportWidth = 760
+    const wide = estimate(prepended)
+    expect(wide).toBeLessThan(narrow)
+    expect(readContext).toHaveBeenCalledTimes(4)
+    viewportWidth = 390
+    expect(estimate(prepended)).toBe(wide)
+    expect(readContext).toHaveBeenCalledTimes(4)
+
+    // Switching conversations clears the cache and re-estimates at the current width.
+    conversationId = 'thr_2'
+    viewportWidth = 760
+    expect(estimate(existing)).toBe(wide)
+    expect(readContext).toHaveBeenCalledTimes(5)
   })
 })

@@ -378,3 +378,41 @@ export function estimateConversationEntrySize(
   }
   return ITEM_GAP + SINGLE_LINE_NOTICE_HEIGHT
 }
+
+export interface ConversationSizeEstimatorOptions<T extends ConversationEntryLike> {
+  conversationId: () => string | null
+  keyOf: (item: T) => string
+  context: () => ConversationEstimateContext
+}
+
+/**
+ * Memoize the first width-aware estimate per entry key for the active conversation.
+ *
+ * Keeps unmeasured entries above the viewport at stable offsets when the column width changes
+ * (preventing uncompensated scroll jumps when `DouVirtualList` recomputes offsets after a
+ * `ResizeObserver` update) and avoids re-scanning Markdown on every measurement tick.
+ */
+export function createConversationSizeEstimator<T extends ConversationEntryLike>(
+  options: ConversationSizeEstimatorOptions<T>,
+): (item: T) => number {
+  let cachedConversationId: string | null | undefined
+  const cache = new Map<string, number>()
+
+  return (item: T) => {
+    const id = options.conversationId()
+    if (id !== cachedConversationId) {
+      cache.clear()
+      cachedConversationId = id
+    }
+    const key = options.keyOf(item)
+    const cached = cache.get(key)
+    if (cached !== undefined) return cached
+
+    const ctx = options.context()
+    const size = estimateConversationEntrySize(item, ctx)
+    if (ctx.viewportWidth && ctx.viewportWidth > 0) {
+      cache.set(key, size)
+    }
+    return size
+  }
+}

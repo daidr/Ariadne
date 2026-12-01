@@ -93,7 +93,7 @@ import { askDraftsKey, type AskDraft } from '../blocks/ask-drafts'
 import ConversationBar from './ConversationBar.vue'
 import ConversationStatusBar from './ConversationStatusBar.vue'
 import ConversationMarker from './ConversationMarker.vue'
-import { estimateConversationEntrySize } from './conversation-estimate'
+import { createConversationSizeEstimator } from './conversation-estimate'
 import { stableMessageTimes, type MessageTimesSnapshot } from './conversation-timeline'
 import { useCoordinatorUnread } from './coordinator-unread'
 import { hasOpenBranch } from '../review/merge-offered'
@@ -906,14 +906,17 @@ const markedIds = computed(() => {
   next.add(boundary)
   return next
 })
-const estimateEntrySize = (item: (typeof entries.value)[number]) =>
-  estimateConversationEntrySize(item, {
+const estimateEntrySize = createConversationSizeEstimator({
+  conversationId: () => conversationId.value,
+  keyOf: entryKey,
+  context: () => ({
     viewportWidth: list.value?.viewport?.clientWidth,
     todoCount: todo.value.length,
     markedIds: markedIds.value,
     changeMessageIds: shown.value.changes,
     openCollapseIds: openCollapseIds.value,
-  })
+  }),
+})
 let unmark: ReturnType<typeof setTimeout> | undefined
 onBeforeUnmount(() => clearTimeout(unmark))
 watch(
