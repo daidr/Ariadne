@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.1.0-alpha.30 (2026-12-01)
+
+- feat(chat): 升级 dou-ui 0.1.0-alpha.34 并优化向上翻页滚动体验 (#299)
+- fix(statusbar): 状态栏 TTFT/TPS 改为惰性更新并移除样式变化 (#297)
+- Merge pull request #294 from daidr/release/alpha
+
 ## 0.1.0-alpha.29 (2026-11-30)
 
 - refactor(web): 重构模型与提供方配置为主从分栏工作台 (#295)
