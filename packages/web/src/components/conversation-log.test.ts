@@ -85,3 +85,47 @@ test('keeps an unfinished answer when its question scrolls out of the list', asy
     wrapper.unmount()
   }
 })
+
+const estimateTall = (item: { id: string }) => (item.id.includes('tall') ? 300 : 60)
+
+test('forwards topThreshold and function estimateSize to DouChatList for early upward preloading', async () => {
+  const items = Array.from({ length: 40 }, (_, index) => ({
+    id: index % 2 === 0 ? `tall-${index}` : `short-${index}`,
+  }))
+  const wrapper = mount(ConversationLog, {
+    props: {
+      items,
+      loadingEarlier: false,
+      topThreshold: 600,
+      estimateSize: estimateTall,
+    },
+    attachTo: document.body,
+    slots: {
+      default: ({ item }: { item: { id: string } }) => h('span', { 'data-id': item.id }, item.id),
+    },
+  })
+  try {
+    const viewport = wrapper.get<HTMLElement>('[role="log"]')
+    Object.defineProperty(viewport.element, 'clientHeight', { value: 600, configurable: true })
+    Object.defineProperty(viewport.element, 'scrollHeight', { value: 7200, configurable: true })
+
+    // Start well below the top threshold, then scroll upward into the 600px preload window.
+    viewport.element.scrollTop = 1000
+    await viewport.trigger('scroll')
+    expect(wrapper.emitted('earlier')).toBeUndefined()
+
+    viewport.element.scrollTop = 450
+    await viewport.trigger('scroll')
+    expect(wrapper.emitted('earlier')).toHaveLength(1)
+
+    // Prepending an item with a 300px estimate shifts scrollTop by ~300px, not the 120px default.
+    const beforePrepend = viewport.element.scrollTop
+    await wrapper.setProps({
+      items: [{ id: 'older-tall' }, ...items],
+    })
+    await nextTick()
+    expect(viewport.element.scrollTop - beforePrepend).toBeGreaterThanOrEqual(250)
+  } finally {
+    wrapper.unmount()
+  }
+})

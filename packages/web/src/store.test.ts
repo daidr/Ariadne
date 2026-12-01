@@ -6,13 +6,15 @@ import type {
   ThreadView,
   TodoView,
 } from '@ariadne/core'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
+import { api } from './api'
 import {
   affectsProjectList,
   backMain,
   closeFull,
   closeView,
   fullScreenPane,
+  loadEarlier,
   merge,
   openedViewOf,
   openMain,
@@ -363,6 +365,45 @@ describe('threadsById', () => {
       expect(threadsById.value.get('t3')?.title).toBe('Third')
     } finally {
       state.detail = previous
+    }
+  })
+})
+
+describe('loadEarlier', () => {
+  test('fetches an 80-message history page before the oldest shown message and prepends it', async () => {
+    const prevDetail = state.detail
+    const prevCoordinator = state.coordinator
+    const spy = vi.spyOn(api, 'getConversation').mockResolvedValue({
+      ...page({
+        messages: [message('msg_01'), message('msg_02')],
+        notices: [notice('ntc_0', 2)],
+        lastSeq: 5,
+      }),
+      more: true,
+    })
+    try {
+      state.detail = {
+        project: { id: 'prj_1', name: 'P', coordinatorId: 'crd_1' },
+        threads: [],
+        needsMe: [],
+      } as unknown as typeof state.detail
+      state.coordinator = shown()
+
+      await loadEarlier('crd_1')
+
+      expect(spy).toHaveBeenCalledWith('crd_1', { before: 'msg_10', limit: 80 })
+      expect(state.coordinator.messages.map((m) => m.id)).toEqual([
+        'msg_01',
+        'msg_02',
+        'msg_10',
+        'msg_20',
+      ])
+      expect(state.coordinator.from).toBe('msg_01')
+      expect(state.coordinator.loadingEarlier).toBe(false)
+    } finally {
+      spy.mockRestore()
+      state.detail = prevDetail
+      state.coordinator = prevCoordinator
     }
   })
 })

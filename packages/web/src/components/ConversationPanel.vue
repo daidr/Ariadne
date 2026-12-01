@@ -93,7 +93,8 @@ import { askDraftsKey, type AskDraft } from '../blocks/ask-drafts'
 import ConversationBar from './ConversationBar.vue'
 import ConversationStatusBar from './ConversationStatusBar.vue'
 import ConversationMarker from './ConversationMarker.vue'
-import { messageTimes } from './conversation-timeline'
+import { estimateConversationEntrySize } from './conversation-estimate'
+import { stableMessageTimes, type MessageTimesSnapshot } from './conversation-timeline'
 import { useCoordinatorUnread } from './coordinator-unread'
 import { hasOpenBranch } from '../review/merge-offered'
 import TurnChanges from './TurnChanges.vue'
@@ -555,7 +556,16 @@ const entries = computed(() => [
 ])
 const entryKey = (item: (typeof entries.value)[number]) =>
   'message' in item && item.message ? messageRenderKey(item.id) : item.id
-const times = computed(() => messageTimes(shown.value.items))
+type ConversationTimeMarks = MessageTimesSnapshot & { conversationId: string | null }
+const timeMarks = computed<ConversationTimeMarks>((previous) => {
+  const id = conversationId.value
+  const carry = previous && previous.conversationId === id ? previous : undefined
+  return {
+    conversationId: id,
+    ...stableMessageTimes(shown.value.items, carry),
+  }
+})
+const times = computed(() => timeMarks.value.times)
 const askDrafts = composer?.askDrafts ?? new Map<string, AskDraft>()
 provide(askDraftsKey, askDrafts)
 if (!composer) watch(conversationId, () => askDrafts.clear())
@@ -886,7 +896,24 @@ watch(
 // A message the search found: scroll to it and mark it for a moment. A message from the
 // coordinator to a thread is folded, so it opens.
 const focused = ref<string | null>(null)
+const TOP_PRELOAD_THRESHOLD = 600
 const openRelays = ref<string[]>([])
+const openCollapseIds = computed(() => new Set(openRelays.value))
+const markedIds = computed(() => {
+  const boundary = newMessagesAt.value
+  if (!boundary || times.value.has(boundary)) return times.value
+  const next = new Set(times.value)
+  next.add(boundary)
+  return next
+})
+const estimateEntrySize = (item: (typeof entries.value)[number]) =>
+  estimateConversationEntrySize(item, {
+    viewportWidth: list.value?.viewport?.clientWidth,
+    todoCount: todo.value.length,
+    markedIds: markedIds.value,
+    changeMessageIds: shown.value.changes,
+    openCollapseIds: openCollapseIds.value,
+  })
 let unmark: ReturnType<typeof setTimeout> | undefined
 onBeforeUnmount(() => clearTimeout(unmark))
 watch(
@@ -934,6 +961,8 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
       class="conversation-list"
       :items="entries"
       :item-key="entryKey"
+      :estimate-size="estimateEntrySize"
+      :top-threshold="TOP_PRELOAD_THRESHOLD"
       :loading-earlier="view.loadingEarlier"
       :bottom-inset="footerHeight || undefined"
       :bottom-fade="Boolean(state.detail)"
