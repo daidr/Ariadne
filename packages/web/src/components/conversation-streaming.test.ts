@@ -1,0 +1,492 @@
+// @vitest-environment happy-dom
+import type {
+  ConversationView,
+  MessageView,
+  ProjectView,
+  ThreadView,
+  UsageTotals,
+} from '@ariadne/core'
+import { DouChatMessage } from 'dou-ui'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { nextTick } from 'vue'
+import { api } from '../api'
+import { locale } from '../i18n'
+import { synchronizeServerClock } from '../server-clock'
+import { emptyConversation, merge, state } from '../store'
+import * as timelineModule from './conversation-timeline'
+import ConversationLog from './ConversationLog.vue'
+import ConversationPanel from './ConversationPanel.vue'
+import * as todoModule from './todo'
+
+function emptyUsage(): UsageTotals {
+  return {
+    input: 0,
+    output: 0,
+    cached: 0,
+    cacheWrite: 0,
+    reasoning: 0,
+    cost: { USD: 0, CNY: 0 },
+  }
+}
+
+function makeConversation(id: string, overrides: Partial<ConversationView> = {}): ConversationView {
+  return {
+    id,
+    projectId: 'prj_1',
+    role: 'thread',
+    turn: null,
+    pendingSeq: 0,
+    lastOutcome: 'completed',
+    lastError: null,
+    wait: null,
+    contextTokens: 0,
+    compactions: 0,
+    usage: emptyUsage(),
+    ...overrides,
+  } as unknown as ConversationView
+}
+
+function makeMessage(
+  id: string,
+  conversationId: string,
+  content: string,
+  createdAt: number,
+  author: 'user' | 'thread' = 'thread',
+): MessageView {
+  return {
+    id,
+    conversationId,
+    author,
+    kind: 'chat',
+    content,
+    blocks: [],
+    ask: null,
+    attachments: [],
+    mentions: [],
+    comments: [],
+    cites: [],
+    relayedTo: [],
+    replyTo: null,
+    reactions: [],
+    createdAt,
+    editedAt: null,
+    editReason: null,
+    originalContent: null,
+    editedSinceRead: false,
+  } as unknown as MessageView
+}
+
+function makeThread(id: string): ThreadView {
+  return {
+    id,
+    projectId: 'prj_1',
+    title: `Thread ${id}`,
+    stage: 'idle',
+    createdAt: 1,
+    updatedAt: 1,
+    lastMessageAt: 1,
+    archived: false,
+    auto: false,
+    reviewOf: null,
+    review: null,
+    workspace: null,
+    pullRequest: null,
+    merged: null,
+    stopped: null,
+    aside: null,
+    doing: null,
+    lastHeadline: null,
+    model: null,
+    effort: null,
+    references: [],
+    endedReferences: [],
+    changes: null,
+  } as unknown as ThreadView
+}
+
+function emptyTodo(conversationId: string) {
+  return { conversationId, items: [], updatedAt: 0 }
+}
+
+function logItemsOf(wrapper: VueWrapper): unknown[] {
+  const log = wrapper.findComponent(ConversationLog)
+  return (log.props() as { items: unknown[] }).items
+}
+
+const wrappers: VueWrapper[] = []
+
+describe('ConversationPanel streaming pipeline and idle clock', () => {
+  beforeEach(() => {
+    locale.value = 'zh-CN'
+    state.currentId = 'prj_1'
+    state.models = [{ id: 'model-1', label: 'Gemini 4' }]
+    state.threadDefault = 'model-1'
+    state.artifacts = []
+    state.live = {}
+    state.background = {}
+    state.writing = {}
+    state.pendingMessages = {}
+    state.statusBar = {}
+    state.detail = {
+      project: {
+        id: 'prj_1',
+        name: 'Ariadne',
+        coordinatorId: 'crd_1',
+        source: null,
+        fileSources: [],
+        references: [],
+        mcp: [],
+      } as unknown as ProjectView,
+      threads: [makeThread('thr_1'), makeThread('thr_2')],
+      plan: null,
+      needsMe: [],
+      issues: [],
+      issueTotal: 0,
+      hasMoreIssues: false,
+      issueError: null,
+    } as unknown as typeof state.detail
+    state.threads = {
+      thr_1: emptyConversation(),
+      thr_2: emptyConversation(),
+    }
+    vi.spyOn(api, 'getSkills').mockResolvedValue({ skills: [] })
+    vi.spyOn(api, 'markRead').mockResolvedValue(undefined as never)
+  })
+
+  afterEach(() => {
+    wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+    document.body.innerHTML = ''
+    state.writing = {}
+    state.pendingMessages = {}
+    state.threads = {}
+    state.detail = null
+    state.currentId = null
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  test('streams draft text and blocks without rebuilding or sorting the timeline', async () => {
+    const baseAt = 1_800_000_000_000
+    const history: MessageView[] = []
+    for (let i = 0; i < 3; i++) {
+      history.push(
+        makeMessage(
+          `msg_hist_${i}`,
+          'thr_1',
+          `历史消息 ${i}`,
+          baseAt + i * 1_000,
+          i % 2 === 0 ? 'user' : 'thread',
+        ),
+      )
+    }
+
+    state.threads.thr_1 = merge(state.threads.thr_1!, {
+      conversation: makeConversation('thr_1', {
+        turn: {
+          id: 'trn_1',
+          model: 'model-1',
+          startedAt: baseAt + 200_000,
+          activity: '思考中',
+        },
+      }),
+      messages: history,
+      notices: [],
+      todo: emptyTodo('thr_1'),
+      model: { id: 'model-1', contextTokens: 0, compactAt: 200_000, effort: null },
+      more: false,
+      lastSeq: 3,
+    })
+
+    const wrapper = mount(ConversationPanel, {
+      props: { threadId: 'thr_1', active: true },
+      attachTo: document.body,
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+    await nextTick()
+
+    // Start streaming a new reply.
+    const draftStartedAt = baseAt + 201_000
+    state.writing['thr_1'] = {
+      messageId: 'msg_live_1',
+      text: '初始草稿',
+      startedAt: draftStartedAt,
+    }
+    await nextTick()
+
+    const entriesAfterStart = logItemsOf(wrapper)
+    expect(wrapper.get('[data-message-id="msg_live_1"]').text()).toContain('初始草稿')
+
+    // Subsequent streaming chunks must NOT sort timeline entries, recompute time marks,
+    // re-place todo items, or allocate a new entries array for ConversationLog.
+    let timelineSortCount = 0
+    const origSort = Array.prototype.sort
+    vi.spyOn(Array.prototype, 'sort').mockImplementation(function (
+      this: unknown[],
+      compareFn?: (a: unknown, b: unknown) => number,
+    ) {
+      if (this.length > 0 && typeof this[0] === 'object' && this[0] !== null && 'at' in this[0]) {
+        timelineSortCount++
+      }
+      return origSort.call(this, compareFn)
+    })
+    const timeMarksSpy = vi.spyOn(timelineModule, 'stableMessageTimes')
+    const placeTodoSpy = vi.spyOn(todoModule, 'placeTodo')
+
+    for (let step = 1; step <= 30; step++) {
+      state.writing['thr_1'] = {
+        messageId: 'msg_live_1',
+        text: `初始草稿 增量片段 ${step}`,
+        blocks:
+          step >= 20
+            ? [{ type: 'preview', title: `预览卡片 ${step}`, description: '', labels: ['A'] }]
+            : undefined,
+        startedAt: draftStartedAt,
+      }
+      await nextTick()
+      expect(logItemsOf(wrapper)).toBe(entriesAfterStart)
+    }
+
+    expect(timelineSortCount).toBe(0)
+    expect(timeMarksSpy).not.toHaveBeenCalled()
+    expect(placeTodoSpy).not.toHaveBeenCalled()
+    const draftMessage = wrapper
+      .findAllComponents(DouChatMessage)
+      .find((component) => component.attributes('data-message-id') === 'msg_live_1')
+    expect(draftMessage).toBeDefined()
+    expect(draftMessage!.props('parts')).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'text', text: '初始草稿 增量片段 30', streaming: true }),
+      ]),
+    )
+    expect(wrapper.get('[data-message-id="msg_live_1"]').text()).toContain('预览卡片 30')
+
+    // Posting flag flips streaming off without rebuilding entries either.
+    state.writing['thr_1'] = {
+      messageId: 'msg_live_1',
+      text: '最终回复内容',
+      startedAt: draftStartedAt,
+      posted: true,
+    }
+    await nextTick()
+    expect(logItemsOf(wrapper)).toBe(entriesAfterStart)
+    expect(timelineSortCount).toBe(0)
+    expect(timeMarksSpy).not.toHaveBeenCalled()
+    expect(placeTodoSpy).not.toHaveBeenCalled()
+    expect(draftMessage!.props('parts')).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'text', text: '最终回复内容', streaming: false }),
+      ]),
+    )
+
+    // When the committed message arrives with the same ID, it replaces the draft with no duplicate.
+    state.threads.thr_1 = merge(state.threads.thr_1!, {
+      conversation: makeConversation('thr_1'),
+      messages: [
+        ...history,
+        makeMessage('msg_live_1', 'thr_1', '最终回复内容', draftStartedAt, 'thread'),
+      ],
+      notices: [],
+      todo: emptyTodo('thr_1'),
+      model: { id: 'model-1', contextTokens: 0, compactAt: 200_000, effort: null },
+      more: false,
+      lastSeq: 4,
+    })
+    await nextTick()
+
+    expect(wrapper.findAll('[data-message-id="msg_live_1"]')).toHaveLength(1)
+    const committedMessage = wrapper
+      .findAllComponents(DouChatMessage)
+      .find((component) => component.attributes('data-message-id') === 'msg_live_1')
+    expect(committedMessage).toBeDefined()
+    expect(committedMessage!.props('parts')).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'text', text: '最终回复内容', streaming: false }),
+      ]),
+    )
+    expect(committedMessage!.props('reactable')).toBe(true)
+  })
+
+  test('keeps a 120-message timeline reference stable across streaming chunks', async () => {
+    const baseAt = 1_800_000_000_000
+    const history: MessageView[] = []
+    for (let i = 0; i < 120; i++) {
+      history.push(
+        makeMessage(
+          `msg_hist_${i}`,
+          'thr_1',
+          `历史消息 ${i}`,
+          baseAt + i * 1_000,
+          i % 2 === 0 ? 'user' : 'thread',
+        ),
+      )
+    }
+
+    state.threads.thr_1 = merge(state.threads.thr_1!, {
+      conversation: makeConversation('thr_1', {
+        turn: {
+          id: 'trn_1',
+          model: 'model-1',
+          startedAt: baseAt + 200_000,
+          activity: '思考中',
+        },
+      }),
+      messages: history,
+      notices: [],
+      todo: emptyTodo('thr_1'),
+      model: { id: 'model-1', contextTokens: 0, compactAt: 200_000, effort: null },
+      more: false,
+      lastSeq: 120,
+    })
+
+    const wrapper = mount(ConversationPanel, {
+      props: { threadId: 'thr_1', active: true },
+      attachTo: document.body,
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+    await nextTick()
+
+    const draftStartedAt = baseAt + 201_000
+    state.writing['thr_1'] = {
+      messageId: 'msg_live_120',
+      text: '第 1 段',
+      startedAt: draftStartedAt,
+    }
+    await nextTick()
+
+    const entriesAfterStart = logItemsOf(wrapper)
+    expect(entriesAfterStart).toHaveLength(122)
+
+    let timelineSortCount = 0
+    const origSort = Array.prototype.sort
+    vi.spyOn(Array.prototype, 'sort').mockImplementation(function (
+      this: unknown[],
+      compareFn?: (a: unknown, b: unknown) => number,
+    ) {
+      if (this.length > 0 && typeof this[0] === 'object' && this[0] !== null && 'at' in this[0]) {
+        timelineSortCount++
+      }
+      return origSort.call(this, compareFn)
+    })
+    const timeMarksSpy = vi.spyOn(timelineModule, 'stableMessageTimes')
+    const placeTodoSpy = vi.spyOn(todoModule, 'placeTodo')
+
+    for (let step = 1; step <= 40; step++) {
+      state.writing['thr_1'] = {
+        messageId: 'msg_live_120',
+        text: `第 ${step} 段流式内容`,
+        startedAt: draftStartedAt,
+      }
+      await nextTick()
+      expect(logItemsOf(wrapper)).toBe(entriesAfterStart)
+    }
+
+    expect(timelineSortCount).toBe(0)
+    expect(timeMarksSpy).not.toHaveBeenCalled()
+    expect(placeTodoSpy).not.toHaveBeenCalled()
+  })
+
+  test('keeps zero 1-second timers while idle and shares one active clock across working panels', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'] })
+    const now = 1_800_000_000_000
+    vi.setSystemTime(now)
+    synchronizeServerClock(String(now))
+
+    state.threads.thr_1 = merge(state.threads.thr_1!, {
+      conversation: makeConversation('thr_1'),
+      messages: [],
+      notices: [],
+      todo: emptyTodo('thr_1'),
+      model: null,
+      more: false,
+      lastSeq: 0,
+    })
+    state.threads.thr_2 = merge(state.threads.thr_2!, {
+      conversation: makeConversation('thr_2'),
+      messages: [],
+      notices: [],
+      todo: emptyTodo('thr_1'),
+      model: null,
+      more: false,
+      lastSeq: 0,
+    })
+
+    const panel1 = mount(ConversationPanel, {
+      props: { threadId: 'thr_1', active: true },
+      attachTo: document.body,
+    })
+    const panel2 = mount(ConversationPanel, {
+      props: { threadId: 'thr_2', active: true },
+      attachTo: document.body,
+    })
+    wrappers.push(panel1, panel2)
+    await nextTick()
+
+    // Both panels are idle -> zero interval timers.
+    expect(vi.getTimerCount()).toBe(0)
+
+    // Turn starts on panel 1 -> one shared 1-second timer starts.
+    state.threads.thr_1 = merge(state.threads.thr_1!, {
+      conversation: makeConversation('thr_1', {
+        turn: { id: 'trn_1', model: 'model-1', startedAt: now, activity: '运行中' },
+      }),
+      messages: [],
+      notices: [],
+      todo: emptyTodo('thr_1'),
+      model: null,
+      more: false,
+      lastSeq: 1,
+    })
+    await nextTick()
+    expect(vi.getTimerCount()).toBe(1)
+    expect(panel1.get('[data-conversation-activity]').text()).toContain('0:00')
+
+    vi.advanceTimersByTime(5_000)
+    await nextTick()
+    expect(panel1.get('[data-conversation-activity]').text()).toContain('0:05')
+
+    // Second panel also starts a turn -> still only one shared 1-second timer.
+    state.threads.thr_2 = merge(state.threads.thr_2!, {
+      conversation: makeConversation('thr_2', {
+        turn: { id: 'trn_2', model: 'model-1', startedAt: now + 5_000, activity: '分析中' },
+      }),
+      messages: [],
+      notices: [],
+      todo: emptyTodo('thr_1'),
+      model: null,
+      more: false,
+      lastSeq: 1,
+    })
+    await nextTick()
+    expect(vi.getTimerCount()).toBe(1)
+
+    vi.advanceTimersByTime(2_000)
+    await nextTick()
+    expect(panel1.get('[data-conversation-activity]').text()).toContain('0:07')
+    expect(panel2.get('[data-conversation-activity]').text()).toContain('0:02')
+
+    // Both turns complete -> timer stops completely.
+    state.threads.thr_1 = merge(state.threads.thr_1!, {
+      conversation: makeConversation('thr_1'),
+      messages: [],
+      notices: [],
+      todo: emptyTodo('thr_1'),
+      model: null,
+      more: false,
+      lastSeq: 2,
+    })
+    state.threads.thr_2 = merge(state.threads.thr_2!, {
+      conversation: makeConversation('thr_2'),
+      messages: [],
+      notices: [],
+      todo: emptyTodo('thr_1'),
+      model: null,
+      more: false,
+      lastSeq: 2,
+    })
+    await nextTick()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})

@@ -69,6 +69,13 @@ type turn struct {
 	draft                 *realtime.DraftHandle
 	draftCall             *int
 	draftTool             string
+	draftParser           *jsonPrefixParser
+	draftParserCall       *int
+	draftParserTool       string
+	draftPreviewAt        time.Time
+	draftText             string
+	draftBlocks           json.RawMessage
+	draftNow              func() time.Time
 	artifactDrafts        map[int]*collab.Draft
 	artifactPreviewAt     map[int]time.Time
 	skills                *skills.Set
@@ -540,7 +547,10 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 				return turn.Repository.RecordModelRetry(ctx, conversation.ID, turn.id, retry.Attempt, retry.DelayMS, retry.Detail)
 			},
 			OnInput: func(call *int, name, arguments string) {
-				turn.preview(call, name, arguments)
+				if replyTool(name) {
+					turn.preview(call, name, arguments)
+					return
+				}
 				turn.previewArtifact(ctx, call, name, arguments)
 			},
 			OnProgress: func(progress modelstep.Progress) {

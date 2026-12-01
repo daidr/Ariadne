@@ -1,13 +1,24 @@
 package runner
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/daidr/Ariadne/internal/core"
 	"github.com/daidr/Ariadne/internal/textutil"
 	"github.com/google/uuid"
 )
+
+const draftPreviewInterval = 75 * time.Millisecond
+
+func (turn *turn) nowForDraft() time.Time {
+	if turn.draftNow != nil {
+		return turn.draftNow()
+	}
+	return time.Now()
+}
 
 func (turn *turn) clearDraft() {
 	if turn.draft != nil {
@@ -15,6 +26,11 @@ func (turn *turn) clearDraft() {
 	}
 	turn.draft, turn.draftCall = nil, nil
 	turn.draftTool = ""
+	turn.draftParser, turn.draftParserCall = nil, nil
+	turn.draftParserTool = ""
+	turn.draftPreviewAt = time.Time{}
+	turn.draftText = ""
+	turn.draftBlocks = nil
 }
 
 func (turn *turn) preview(call *int, name, arguments string) {
@@ -24,7 +40,19 @@ func (turn *turn) preview(call *int, name, arguments string) {
 	if turn.draft != nil && (*turn.draftCall != *call || turn.draftTool != name) {
 		return
 	}
-	input := prefixObject(arguments)
+	now := turn.nowForDraft()
+	if turn.draft != nil && !turn.draftPreviewAt.IsZero() && now.Sub(turn.draftPreviewAt) < draftPreviewInterval {
+		return
+	}
+	if turn.draftParser == nil || turn.draftParserCall == nil || *turn.draftParserCall != *call || turn.draftParserTool != name {
+		turn.draftParser = &jsonPrefixParser{}
+		turn.draftParserCall = new(*call)
+		turn.draftParserTool = name
+	}
+	input := turn.draftParser.Update(arguments)
+	if input == nil {
+		return
+	}
 	content := textutil.ChatMarkdown(previewString(input["text"]))
 	var blocks json.RawMessage
 	if name == "post_ui" {
@@ -43,7 +71,13 @@ func (turn *turn) preview(call *int, name, arguments string) {
 			return
 		}
 		turn.draft, turn.draftCall, turn.draftTool = &handle, new(*call), name
+	} else if content == turn.draftText && bytes.Equal(blocks, turn.draftBlocks) {
+		turn.draftPreviewAt = now
+		return
 	}
+	turn.draftPreviewAt = now
+	turn.draftText = content
+	turn.draftBlocks = blocks
 	_ = turn.draft.WriteUI(content, blocks)
 }
 
@@ -91,18 +125,24 @@ func previewBlocks(input args) json.RawMessage {
 
 // Only preview data goes through this conversion. Final tool arguments are
 // decoded and validated independently before a message or attention is saved.
+// Never mutate the input tree in place so the incremental prefix parser keeps
+// growingString vs complete string markers intact across chunks.
 func previewValues(value any) any {
 	switch value := value.(type) {
 	case growingString:
 		return string(value)
 	case args:
+		copied := make(args, len(value))
 		for key, item := range value {
-			value[key] = previewValues(item)
+			copied[key] = previewValues(item)
 		}
+		return copied
 	case []any:
+		copied := make([]any, len(value))
 		for i, item := range value {
-			value[i] = previewValues(item)
+			copied[i] = previewValues(item)
 		}
+		return copied
 	}
 	return value
 }
