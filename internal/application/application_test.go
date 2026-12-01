@@ -3,11 +3,14 @@ package application
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -20,7 +23,9 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/daidr/Ariadne/internal/config"
+	"github.com/daidr/Ariadne/internal/core"
 	"github.com/daidr/Ariadne/internal/eventstore"
+	"github.com/daidr/Ariadne/internal/files"
 	ariadnev1 "github.com/daidr/Ariadne/internal/gen/proto/ariadne/v1"
 	"github.com/daidr/Ariadne/internal/gen/proto/ariadne/v1/ariadnev1connect"
 )
@@ -317,5 +322,63 @@ func TestNativeHTTPExecutesTurnAndRebuildsRequests(t *testing.T) {
 	messages, err := second.Repository.ListMessages(t.Context(), conversation)
 	if err != nil || len(messages) != 3 || messages[2].Content != replyText || messages[2].Author != "coordinator" {
 		t.Fatal("reopened database did not retain the reply", messages, err)
+	}
+}
+
+func TestApplicationStartupMigratesLegacyInlineBlobs(t *testing.T) {
+	home := t.TempDir()
+	dbPath := filepath.Join(home, "ariadne.sqlite")
+	ctx := t.Context()
+
+	// Seed a database with a legacy inline BLOB before starting Application.
+	seedRepo, err := core.Open(ctx, core.Options{Path: dbPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := seedRepo.CreateProject(ctx, new("Legacy Blobs"), core.ProjectStart{})
+	if err != nil {
+		seedRepo.Close()
+		t.Fatal(err)
+	}
+	payload := bytes.Repeat([]byte("legacy-app-blob-"), 128)
+	sum := sha256.Sum256(payload)
+	digest := hex.EncodeToString(sum[:])
+	if _, err := seedRepo.Store.DB().ExecContext(
+		ctx,
+		"INSERT INTO files (id, project_id, mime, size, sha256, data, created_at) VALUES ('fil_app_legacy', ?, 'text/plain', ?, ?, ?, 1800000000000)",
+		project.ID, len(payload), digest, payload,
+	); err != nil {
+		seedRepo.Close()
+		t.Fatal(err)
+	}
+	if err := seedRepo.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.Config{Home: home, DatabasePath: dbPath, Token: "blob-migration-token"}
+	app, err := Open(ctx, Options{Config: cfg, OnError: func(err error) { t.Errorf("background error: %v", err) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close(context.Background())
+
+	blobPath := files.BlobPath(filepath.Join(home, "blobs"), digest)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var inlineLen int64
+		err := app.Repository.Store.DB().QueryRowContext(ctx, "SELECT length(data) FROM files WHERE id = 'fil_app_legacy'").Scan(&inlineLen)
+		_, statErr := os.Stat(blobPath)
+		if err == nil && inlineLen == 0 && statErr == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("startup blob migration did not finish: inlineLen=%d err=%v statErr=%v", inlineLen, err, statErr)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	got, err := (files.Store{Events: app.Repository.Store}).Read(ctx, "fil_app_legacy")
+	if err != nil || !bytes.Equal(got.Data, payload) {
+		t.Fatalf("migrated attachment read failed: len=%d err=%v", len(got.Data), err)
 	}
 }

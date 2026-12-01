@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/xml"
 	"errors"
 	"io"
@@ -85,6 +86,20 @@ func readSheetXML(book *zip.Reader, name string, value any) error {
 }
 
 func (store Store) PreviewSheet(ctx context.Context, id string, index int) (SheetPreview, error) {
+	var (
+		mime string
+		size int64
+	)
+	err := store.Events.DB().QueryRowContext(ctx, "SELECT mime, size FROM files WHERE id = ?", id).Scan(&mime, &size)
+	if errors.Is(err, sql.ErrNoRows) {
+		return SheetPreview{}, domainerr.NotFound(id)
+	}
+	if err != nil {
+		return SheetPreview{}, err
+	}
+	if mime != SpreadsheetMIME || size > MaxPreviewBytes {
+		return SheetPreview{}, domainerr.New("filePreview.error", nil)
+	}
 	file, err := store.Read(ctx, id)
 	if err != nil {
 		return SheetPreview{}, err

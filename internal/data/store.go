@@ -16,6 +16,7 @@ import (
 
 	"github.com/daidr/Ariadne/internal/domainerr"
 	"github.com/daidr/Ariadne/internal/eventstore"
+	"github.com/daidr/Ariadne/internal/files"
 	"github.com/daidr/Ariadne/internal/fsutil"
 )
 
@@ -32,6 +33,7 @@ type BackupInfo struct {
 type Usage struct {
 	Home       string       `json:"home"`
 	Database   int64        `json:"database"`
+	Blobs      int64        `json:"blobs,omitempty"`
 	Plugins    *int64       `json:"plugins"`
 	Backups    []BackupInfo `json:"backups"`
 	BackupsDir string       `json:"backupsDir"`
@@ -88,6 +90,24 @@ func New(options Options) (*Store, error) {
 	return store, nil
 }
 func (store *Store) backupsDir() string { return filepath.Join(store.options.Home, "backups") }
+func (store *Store) blobsDir() string {
+	if dir := store.options.Events.BlobsDir(); dir != "" {
+		return dir
+	}
+	if store.options.DatabasePath != "" && store.options.DatabasePath != ":memory:" {
+		return filepath.Join(filepath.Dir(store.options.DatabasePath), "blobs")
+	}
+	return ""
+}
+func (store *Store) pruneOrphanBlobs(ctx context.Context) {
+	blobsDir := store.blobsDir()
+	if blobsDir == "" {
+		return
+	}
+	pruneCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	_, _ = (files.Store{Events: store.options.Events, BlobsDir: blobsDir}).PruneOrphanBlobs(pruneCtx, store.backupsDir())
+}
 func (store *Store) Backups() ([]BackupInfo, error) {
 	entries, err := os.ReadDir(store.backupsDir())
 	if errors.Is(err, os.ErrNotExist) {
@@ -135,7 +155,8 @@ func fileSize(path string) (int64, error) {
 	return info.Size(), nil
 }
 
-// Summary lists backups and database size without walking managed directories.
+// Summary lists backups and database size (including external attachment blobs)
+// without walking managed workspace/plugin directories.
 func (store *Store) Summary() (Usage, error) {
 	result := Usage{Home: store.options.Home, BackupsDir: store.backupsDir()}
 	for _, path := range []string{store.options.DatabasePath, store.options.DatabasePath + "-wal", store.options.DatabasePath + "-shm"} {
@@ -145,7 +166,12 @@ func (store *Store) Summary() (Usage, error) {
 		}
 		result.Database += size
 	}
-	var err error
+	blobBytes, err := files.DirBytes(store.blobsDir())
+	if err != nil {
+		return Usage{}, err
+	}
+	result.Blobs = blobBytes
+	result.Database += blobBytes
 	result.Backups, err = store.Backups()
 	return result, err
 }
@@ -320,6 +346,7 @@ func (store *Store) DailyBackup(ctx context.Context, now time.Time) (*BackupInfo
 		return nil, err
 	}
 	count := 0
+	removedAny := false
 	for _, backup := range backups {
 		if backup.Auto {
 			count++
@@ -327,8 +354,12 @@ func (store *Store) DailyBackup(ctx context.Context, now time.Time) (*BackupInfo
 				if err := os.Remove(filepath.Join(store.backupsDir(), backup.Name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 					return nil, err
 				}
+				removedAny = true
 			}
 		}
+	}
+	if removedAny {
+		store.pruneOrphanBlobs(ctx)
 	}
 	return &made, nil
 }
@@ -342,7 +373,11 @@ func (store *Store) RemoveBackup(name string) error {
 	if errors.Is(err, os.ErrNotExist) {
 		return domainerr.New("error.invalidBody", map[string]any{"reason": "name"})
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	store.pruneOrphanBlobs(store.ctx)
+	return nil
 }
 func (store *Store) Close() {
 	store.mu.Lock()

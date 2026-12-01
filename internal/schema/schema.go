@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const Version = 77
+const Version = 78
 
 //go:embed schema.sql
 var ddl string

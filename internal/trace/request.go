@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -86,14 +87,18 @@ func (reader requestReader) title(id string) string {
 	return id
 }
 func (reader requestReader) readText(id string) (string, bool) {
-	file, err := (files.Store{Events: reader.repo.Store}).Read(reader.ctx, id)
+	opened, err := (files.Store{Events: reader.repo.Store}).Open(reader.ctx, id)
 	if err != nil {
 		return "", false
 	}
-	data := file.Data
-	// Limit decoding to slightly past MaxAttachedChars so multi-MB text attachments
-	// still detect truncation cleanly without converting the full blob to string.
+	defer opened.Reader.Close()
+	// Limit reading to slightly past MaxAttachedChars so multi-MB text attachments
+	// still detect truncation cleanly without loading the full blob into memory.
 	const maxReadBytes = (transcript.MaxAttachedChars + 2) * 4
+	data, err := io.ReadAll(io.LimitReader(opened.Reader, maxReadBytes+1))
+	if err != nil {
+		return "", false
+	}
 	if len(data) > maxReadBytes {
 		end := maxReadBytes
 		for end > 0 && !utf8.RuneStart(data[end]) {

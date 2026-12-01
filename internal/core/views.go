@@ -149,6 +149,7 @@ type ProjectDetailDelta struct {
 type Reader struct {
 	DB          *sql.DB
 	Now         func() time.Time
+	blobsDir    string
 	flushSearch func(context.Context) error
 }
 

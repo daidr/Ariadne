@@ -1,4 +1,6 @@
-// Package files stores attachments in the existing SQLite files table.
+// Package files stores attachment metadata in SQLite and binary payloads in
+// content-addressed files on disk (with inline BLOB fallback for in-memory
+// stores and unmigrated legacy rows).
 package files
 
 import (
@@ -13,6 +15,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -32,7 +36,9 @@ const Schema = `CREATE TABLE IF NOT EXISTS files (
  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, mime TEXT NOT NULL,
  size INTEGER NOT NULL, sha256 TEXT NOT NULL, data BLOB NOT NULL, created_at INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS files_hash ON files (project_id, sha256);`
+CREATE INDEX IF NOT EXISTS files_hash ON files (project_id, sha256);
+CREATE INDEX IF NOT EXISTS files_sha256 ON files (sha256);
+CREATE INDEX IF NOT EXISTS files_inline_data ON files (id) WHERE length(data) > 0;`
 
 type Stored struct {
 	ID   string `json:"id"`
@@ -48,9 +54,35 @@ type Content struct {
 	MIME string
 	Data []byte
 }
+type Opened struct {
+	MIME   string
+	Size   int64
+	Digest string
+	Reader io.ReadCloser
+}
 type Store struct {
-	Events *eventstore.Store
-	Now    func() time.Time
+	Events   *eventstore.Store
+	BlobsDir string
+	Now      func() time.Time
+}
+
+func (store Store) blobsDir() string {
+	if store.BlobsDir != "" {
+		return store.BlobsDir
+	}
+	if store.Events != nil {
+		return store.Events.BlobsDir()
+	}
+	return ""
+}
+
+func (store Store) defaultBackupsDir() string {
+	if store.Events != nil {
+		if dbPath := store.Events.Path(); dbPath != "" {
+			return filepath.Join(filepath.Dir(dbPath), "backups")
+		}
+	}
+	return ""
 }
 
 func IsImage(mime string) bool {
@@ -123,9 +155,36 @@ func binaryAttachmentMIME(given, detected string, data []byte) string {
 // SQLite write transactions so Save and SavePreparedTx avoid hashing or content
 // sniffing while holding the database writer lock.
 type Prepared struct {
-	MIME   string
-	Digest string
-	Data   []byte
+	MIME          string
+	Digest        string
+	Data          []byte
+	stagedDir     string
+	stagedCreated bool
+}
+
+// StagedCreated reports whether Stage wrote a brand-new blob file to disk.
+func (prepared Prepared) StagedCreated() bool {
+	return prepared.stagedCreated
+}
+
+// Stage atomically writes prepared bytes to the external content-addressed blob
+// store outside any SQLite write transaction and pins the digest until the
+// returned unpin function is called (after the metadata transaction finishes).
+func (store Store) Stage(prepared *Prepared) (func(), error) {
+	blobsDir := store.blobsDir()
+	if blobsDir == "" || len(prepared.Data) == 0 {
+		return func() {}, nil
+	}
+	normalized := normalizeBlobDir(blobsDir)
+	unpin := PinBlob(blobsDir, prepared.Digest)
+	created, err := writeBlob(blobsDir, prepared.Digest, prepared.Data)
+	if err != nil {
+		unpin()
+		return nil, err
+	}
+	prepared.stagedDir = normalized
+	prepared.stagedCreated = created
+	return unpin, nil
 }
 
 func resolveMIME(mime string, data []byte, allowAttachment bool) (string, error) {
@@ -185,6 +244,13 @@ func Prepare(mime string, data []byte, allowAttachment bool) (Prepared, error) {
 	}, nil
 }
 
+func nonNilBytes(data []byte) []byte {
+	if data == nil {
+		return []byte{}
+	}
+	return data
+}
+
 func (store Store) Save(ctx context.Context, project, mime string, data []byte, allowAttachment bool) (stored Stored, err error) {
 	prepared, prepErr := Prepare(mime, data, allowAttachment)
 	if prepErr != nil {
@@ -201,11 +267,28 @@ func (store Store) Save(ctx context.Context, project, mime string, data []byte, 
 		}
 		return Stored{}, prepErr
 	}
+	var exists int
+	if err := store.Events.DB().QueryRowContext(ctx, "SELECT 1 FROM projects WHERE id = ?", project).Scan(&exists); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Stored{}, domainerr.NotFound(project)
+		}
+		return Stored{}, err
+	}
+	unpin, err := store.Stage(&prepared)
+	if err != nil {
+		return Stored{}, err
+	}
 	err = store.Events.Within(ctx, func(tx *eventstore.Transaction) error {
 		stored, err = store.SavePreparedTx(ctx, tx, project, prepared)
 		return err
 	})
+	unpin()
 	if err != nil {
+		if prepared.stagedCreated {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			_ = store.PruneCandidateBlobs(cleanupCtx, []string{prepared.Digest}, store.defaultBackupsDir())
+			cancel()
+		}
 		return Stored{}, err
 	}
 	return stored, nil
@@ -221,22 +304,45 @@ func (store Store) SavePreparedTx(ctx context.Context, tx *eventstore.Transactio
 		}
 		return Stored{}, err
 	}
-	var id string
-	err := tx.SQL().QueryRowContext(ctx, "SELECT id FROM files WHERE project_id = ? AND sha256 = ? AND mime = ?", project, prepared.Digest, prepared.MIME).Scan(&id)
+	blobsDir := store.blobsDir()
+	if blobsDir != "" && len(prepared.Data) > 0 && prepared.stagedDir != normalizeBlobDir(blobsDir) {
+		unpin := PinBlob(blobsDir, prepared.Digest)
+		defer unpin()
+		if err := WriteBlob(blobsDir, prepared.Digest, prepared.Data); err != nil {
+			return Stored{}, err
+		}
+	}
+	var (
+		id        string
+		inlineLen int64
+	)
+	err := tx.SQL().QueryRowContext(ctx, "SELECT id, length(data) FROM files WHERE project_id = ? AND sha256 = ? AND mime = ?", project, prepared.Digest, prepared.MIME).Scan(&id, &inlineLen)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return Stored{}, err
 	}
-	if id == "" {
-		random := make([]byte, 18)
-		if _, err := rand.Read(random); err != nil {
+	if id != "" {
+		if blobsDir != "" && inlineLen > 0 {
+			if _, err := tx.SQL().ExecContext(ctx, "UPDATE files SET data = x'' WHERE id = ?", id); err != nil {
+				return Stored{}, err
+			}
+		}
+		return Stored{ID: id, URL: "/api/files/" + id, MIME: prepared.MIME, Size: int64(len(prepared.Data))}, nil
+	}
+	random := make([]byte, 18)
+	if _, err := rand.Read(random); err != nil {
+		return Stored{}, err
+	}
+	id = "fil_" + base64.RawURLEncoding.EncodeToString(random)
+	now := time.Now()
+	if store.Now != nil {
+		now = store.Now()
+	}
+	if blobsDir != "" {
+		if _, err := tx.SQL().ExecContext(ctx, "INSERT INTO files (id, project_id, mime, size, sha256, data, created_at) VALUES (?, ?, ?, ?, ?, x'', ?)", id, project, prepared.MIME, len(prepared.Data), prepared.Digest, now.UnixMilli()); err != nil {
 			return Stored{}, err
 		}
-		id = "fil_" + base64.RawURLEncoding.EncodeToString(random)
-		now := time.Now()
-		if store.Now != nil {
-			now = store.Now()
-		}
-		if _, err := tx.SQL().ExecContext(ctx, "INSERT INTO files (id, project_id, mime, size, sha256, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", id, project, prepared.MIME, len(prepared.Data), prepared.Digest, prepared.Data, now.UnixMilli()); err != nil {
+	} else {
+		if _, err := tx.SQL().ExecContext(ctx, "INSERT INTO files (id, project_id, mime, size, sha256, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", id, project, prepared.MIME, len(prepared.Data), prepared.Digest, nonNilBytes(prepared.Data), now.UnixMilli()); err != nil {
 			return Stored{}, err
 		}
 	}
@@ -279,26 +385,168 @@ func (store Store) Info(ctx context.Context, project, id string) (*Info, error) 
 	return &info, nil
 }
 
-func (store Store) Read(ctx context.Context, id string) (Content, error) {
-	var content Content
-	err := store.Events.DB().QueryRowContext(ctx, "SELECT mime, data FROM files WHERE id = ?", id).Scan(&content.MIME, &content.Data)
+// Open streams an attachment from its external content-addressed blob file when
+// available, falling back to inline SQLite BLOBs for in-memory stores and
+// unmigrated legacy rows.
+func (store Store) Open(ctx context.Context, id string) (Opened, error) {
+	var (
+		mime      string
+		size      int64
+		digest    string
+		inlineLen int64
+	)
+	err := store.Events.DB().QueryRowContext(
+		ctx,
+		"SELECT mime, size, sha256, length(data) FROM files WHERE id = ?",
+		id,
+	).Scan(&mime, &size, &digest, &inlineLen)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Content{}, domainerr.NotFound(id)
+		return Opened{}, domainerr.NotFound(id)
 	}
-	return content, err
+	if err != nil {
+		return Opened{}, err
+	}
+	if size <= 0 {
+		return Opened{
+			MIME:   mime,
+			Size:   0,
+			Digest: digest,
+			Reader: io.NopCloser(bytes.NewReader(nil)),
+		}, nil
+	}
+	blobsDir := store.blobsDir()
+	if blobsDir != "" {
+		f, ok, openErr := OpenBlob(blobsDir, digest)
+		if openErr != nil {
+			return Opened{}, openErr
+		}
+		if ok {
+			info, statErr := f.Stat()
+			if statErr != nil {
+				_ = f.Close()
+				return Opened{}, statErr
+			}
+			if info.Size() == size {
+				return Opened{
+					MIME:   mime,
+					Size:   size,
+					Digest: digest,
+					Reader: f,
+				}, nil
+			}
+			_ = f.Close()
+			if inlineLen == 0 {
+				return Opened{}, fmt.Errorf("files: attachment blob %s size mismatch for %s (got %d, want %d)", digest, id, info.Size(), size)
+			}
+		}
+	}
+	if inlineLen > 0 {
+		var (
+			freshDigest string
+			freshSize   int64
+			data        []byte
+		)
+		if err := store.Events.DB().QueryRowContext(ctx, "SELECT sha256, size, data FROM files WHERE id = ?", id).Scan(&freshDigest, &freshSize, &data); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return Opened{}, domainerr.NotFound(id)
+			}
+			return Opened{}, err
+		}
+		if len(data) > 0 {
+			return Opened{
+				MIME:   mime,
+				Size:   int64(len(data)),
+				Digest: freshDigest,
+				Reader: io.NopCloser(bytes.NewReader(data)),
+			}, nil
+		}
+		// Background migration may have moved this row's inline BLOB to disk between
+		// the metadata query and the data query; open the migrated blob file.
+		if blobsDir != "" && freshSize > 0 {
+			f, ok, openErr := OpenBlob(blobsDir, freshDigest)
+			if openErr != nil {
+				return Opened{}, openErr
+			}
+			if ok {
+				info, statErr := f.Stat()
+				if statErr != nil {
+					_ = f.Close()
+					return Opened{}, statErr
+				}
+				if info.Size() == freshSize {
+					return Opened{
+						MIME:   mime,
+						Size:   freshSize,
+						Digest: freshDigest,
+						Reader: f,
+					}, nil
+				}
+				_ = f.Close()
+				return Opened{}, fmt.Errorf("files: attachment blob %s size mismatch for %s (got %d, want %d)", freshDigest, id, info.Size(), freshSize)
+			}
+		}
+		digest = freshDigest
+	}
+	return Opened{}, fmt.Errorf("files: attachment blob %s missing for %s: %w", digest, id, os.ErrNotExist)
 }
 
-const fileBlobChunkBytes = 1 << 20 // 1 MiB per SQLite substr read
+func (store Store) Read(ctx context.Context, id string) (Content, error) {
+	if store.blobsDir() == "" {
+		var content Content
+		err := store.Events.DB().QueryRowContext(ctx, "SELECT mime, data FROM files WHERE id = ?", id).Scan(&content.MIME, &content.Data)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Content{}, domainerr.NotFound(id)
+		}
+		return content, err
+	}
+	opened, err := store.Open(ctx, id)
+	if err != nil {
+		return Content{}, err
+	}
+	defer opened.Reader.Close()
+	if opened.Size <= 0 {
+		return Content{MIME: opened.MIME, Data: []byte{}}, nil
+	}
+	if opened.Size <= MaxFileBytes {
+		data := make([]byte, opened.Size)
+		if _, err := io.ReadFull(opened.Reader, data); err != nil {
+			return Content{}, err
+		}
+		return Content{MIME: opened.MIME, Data: data}, nil
+	}
+	data, err := io.ReadAll(opened.Reader)
+	if err != nil {
+		return Content{}, err
+	}
+	return Content{MIME: opened.MIME, Data: data}, nil
+}
 
+const fileBlobChunkBytes = 1 << 20 // retained for test fixtures spanning multi-MiB ranges
+
+// sqliteBlobReader serves inline SQLite BLOBs lazily on first Read (so HEAD and
+// 304 Not Modified never load the BLOB) and reads the row at most once, avoiding
+// repeated SQLite substr() full-BLOB scans. If background migration moves the row
+// to an external CAS file before the first Read, it seamlessly switches to the file.
 type sqliteBlobReader struct {
-	ctx    context.Context
-	db     *sql.DB
-	id     string
-	size   int64
-	offset int64
-	buf    []byte
-	bufPos int
-	reads  int
+	ctx      context.Context
+	db       *sql.DB
+	blobsDir string
+	id       string
+	size     int64
+	offset   int64
+	loaded   bool
+	data     []byte
+	file     *os.File
+	reads    int
+}
+
+func (r *sqliteBlobReader) Close() error {
+	if r.file == nil {
+		return nil
+	}
+	err := r.file.Close()
+	r.file = nil
+	return err
 }
 
 func (r *sqliteBlobReader) Seek(offset int64, whence int) (int64, error) {
@@ -316,11 +564,7 @@ func (r *sqliteBlobReader) Seek(offset int64, whence int) (int64, error) {
 	if next < 0 {
 		return 0, errors.New("files: negative seek offset")
 	}
-	if next != r.offset {
-		r.buf = nil
-		r.bufPos = 0
-		r.offset = next
-	}
+	r.offset = next
 	return r.offset, nil
 }
 
@@ -331,69 +575,95 @@ func (r *sqliteBlobReader) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	if r.bufPos < len(r.buf) {
-		n := copy(p, r.buf[r.bufPos:])
-		r.bufPos += n
-		r.offset += int64(n)
-		if r.bufPos >= len(r.buf) {
-			r.buf = nil
-			r.bufPos = 0
+	if !r.loaded {
+		var (
+			digest    string
+			freshSize int64
+			data      []byte
+		)
+		err := r.db.QueryRowContext(
+			r.ctx,
+			"SELECT sha256, size, data FROM files WHERE id = ?",
+			r.id,
+		).Scan(&digest, &freshSize, &data)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, io.ErrUnexpectedEOF
 		}
-		return n, nil
+		if err != nil {
+			return 0, err
+		}
+		r.loaded = true
+		r.reads++
+		if len(data) > 0 {
+			r.data = data
+			if int64(len(r.data)) < r.size {
+				r.size = int64(len(r.data))
+			}
+			if r.offset >= int64(len(r.data)) {
+				return 0, io.ErrUnexpectedEOF
+			}
+		} else if r.blobsDir != "" && freshSize > 0 {
+			f, ok, openErr := OpenBlob(r.blobsDir, digest)
+			if openErr != nil {
+				return 0, openErr
+			}
+			if !ok {
+				return 0, io.ErrUnexpectedEOF
+			}
+			info, statErr := f.Stat()
+			if statErr != nil {
+				_ = f.Close()
+				return 0, statErr
+			}
+			if info.Size() != freshSize {
+				_ = f.Close()
+				return 0, io.ErrUnexpectedEOF
+			}
+			r.file = f
+			if info.Size() < r.size {
+				r.size = info.Size()
+			}
+		} else {
+			return 0, io.ErrUnexpectedEOF
+		}
 	}
-
-	remaining := r.size - r.offset
-	fetchSize := int64(len(p))
-	if fetchSize >= 32*1024 && fetchSize < fileBlobChunkBytes {
-		fetchSize = fileBlobChunkBytes
+	if r.file != nil {
+		remaining := r.size - r.offset
+		if remaining <= 0 {
+			return 0, io.EOF
+		}
+		buf := p
+		if int64(len(buf)) > remaining {
+			buf = buf[:remaining]
+		}
+		n, err := r.file.ReadAt(buf, r.offset)
+		r.offset += int64(n)
+		return n, err
 	}
-	if fetchSize > remaining {
-		fetchSize = remaining
+	if r.offset >= int64(len(r.data)) {
+		return 0, io.EOF
 	}
-
-	var chunk []byte
-	err := r.db.QueryRowContext(
-		r.ctx,
-		"SELECT substr(data, ?, ?) FROM files WHERE id = ?",
-		r.offset+1,
-		fetchSize,
-		r.id,
-	).Scan(&chunk)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, io.ErrUnexpectedEOF
-	}
-	if err != nil {
-		return 0, err
-	}
-	if len(chunk) == 0 {
-		return 0, io.ErrUnexpectedEOF
-	}
-	r.reads++
-
-	n := copy(p, chunk)
+	n := copy(p, r.data[r.offset:])
 	r.offset += int64(n)
-	if n < len(chunk) {
-		r.buf = chunk[n:]
-		r.bufPos = 0
-	}
 	return n, nil
 }
 
 // Serve must be registered behind httpauth.Middleware. It has no public fallback
-// path, checks sha256/size metadata before touching the BLOB, and streams data
-// in bounded chunks with ETag/304 and HTTP Range support.
+// path, checks sha256/size metadata before touching payload bytes, and streams
+// external CAS blobs directly via os.File with ETag/304 and HTTP Range support.
 func (store Store) Serve(writer http.ResponseWriter, request *http.Request) {
 	id := request.PathValue("fileId")
 	var (
-		mime   string
-		size   int64
-		digest string
+		mime      string
+		size      int64
+		digest    string
+		inlineLen int64
 	)
 	err := store.Events.DB().QueryRowContext(
 		request.Context(),
-		"SELECT mime, size, sha256 FROM files WHERE id = ?",
+		"SELECT mime, size, sha256, length(data) FROM files WHERE id = ?",
 		id,
-	).Scan(&mime, &size, &digest)
+	).Scan(&mime, &size, &digest, &inlineLen)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = domainerr.NotFound(id)
 	}
@@ -403,6 +673,54 @@ func (store Store) Serve(writer http.ResponseWriter, request *http.Request) {
 	}
 	if size < 0 {
 		size = 0
+	}
+
+	var content io.ReadSeeker
+	if size == 0 {
+		content = bytes.NewReader(nil)
+	} else {
+		blobsDir := store.blobsDir()
+		if blobsDir != "" {
+			f, ok, openErr := OpenBlob(blobsDir, digest)
+			if openErr != nil {
+				domainerr.Write(writer, openErr)
+				return
+			}
+			if ok {
+				info, statErr := f.Stat()
+				if statErr != nil {
+					_ = f.Close()
+					domainerr.Write(writer, statErr)
+					return
+				}
+				if info.Size() == size {
+					defer f.Close()
+					content = f
+				} else {
+					_ = f.Close()
+					if inlineLen == 0 {
+						domainerr.Write(writer, fmt.Errorf("files: attachment blob %s size mismatch for %s (got %d, want %d)", digest, id, info.Size(), size))
+						return
+					}
+				}
+			}
+		}
+		if content == nil {
+			if inlineLen > 0 {
+				fallback := &sqliteBlobReader{
+					ctx:      request.Context(),
+					db:       store.Events.DB(),
+					blobsDir: blobsDir,
+					id:       id,
+					size:     inlineLen,
+				}
+				defer fallback.Close()
+				content = fallback
+			} else {
+				domainerr.Write(writer, fmt.Errorf("files: attachment blob %s missing for %s: %w", digest, id, os.ErrNotExist))
+				return
+			}
+		}
 	}
 
 	contentType := mime
@@ -425,11 +743,5 @@ func (store Store) Serve(writer http.ResponseWriter, request *http.Request) {
 		header.Set("ETag", fmt.Sprintf("%q", digest))
 	}
 
-	reader := &sqliteBlobReader{
-		ctx:  request.Context(),
-		db:   store.Events.DB(),
-		id:   id,
-		size: size,
-	}
-	http.ServeContent(writer, request, "", time.Time{}, reader)
+	http.ServeContent(writer, request, "", time.Time{}, content)
 }

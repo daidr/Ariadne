@@ -90,6 +90,42 @@ func prepareArtifactImages(kind, content string) *preparedArtifactImages {
 	return &preparedArtifactImages{board: board, images: images}
 }
 
+func (repo *Repository) stageArtifactImages(ctx context.Context, pre *preparedArtifactImages) (func(committed bool), error) {
+	if pre == nil || len(pre.images) == 0 || repo.Store.BlobsDir() == "" {
+		return func(bool) {}, nil
+	}
+	for _, img := range pre.images {
+		if img.err != nil {
+			return func(bool) {}, nil
+		}
+	}
+	store := files.Store{Events: repo.Store}
+	unpins := make([]func(), 0, len(pre.images))
+	var createdDigests []string
+	finish := func(committed bool) {
+		for _, fn := range unpins {
+			fn()
+		}
+		if !committed && len(createdDigests) > 0 {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			_ = store.PruneCandidateBlobs(cleanupCtx, createdDigests, repo.backupsDir())
+			cancel()
+		}
+	}
+	for i := range pre.images {
+		unpin, err := store.Stage(&pre.images[i].prepared)
+		if err != nil {
+			finish(false)
+			return nil, err
+		}
+		unpins = append(unpins, unpin)
+		if pre.images[i].prepared.StagedCreated() {
+			createdDigests = append(createdDigests, pre.images[i].prepared.Digest)
+		}
+	}
+	return finish, nil
+}
+
 func (repo *Repository) storeArtifactImages(ctx context.Context, tx *eventstore.Transaction, projectID, kind, content string, pre *preparedArtifactImages) (string, error) {
 	if kind != "whiteboard" {
 		return content, nil
@@ -121,6 +157,16 @@ type NewArtifact struct {
 
 func (repo *Repository) CreateArtifact(ctx context.Context, projectID string, input NewArtifact) (result ArtifactView, err error) {
 	preparedImages := prepareArtifactImages(input.Kind, input.Content)
+	if preparedImages != nil && repo.Store.BlobsDir() != "" {
+		var exists int
+		if qErr := repo.Store.DB().QueryRowContext(ctx, "SELECT 1 FROM projects WHERE id = ?", projectID).Scan(&exists); qErr == nil {
+			finishStage, stageErr := repo.stageArtifactImages(ctx, preparedImages)
+			if stageErr != nil {
+				return ArtifactView{}, stageErr
+			}
+			defer func() { finishStage(err == nil) }()
+		}
+	}
 	err = repo.Store.Within(ctx, func(tx *eventstore.Transaction) error {
 		w := &projectionWriter{ctx: ctx, tx: tx.SQL()}
 		project := w.one("SELECT id FROM projects WHERE id = ?", projectID)
@@ -195,6 +241,16 @@ type ArtifactRevision struct {
 
 func (repo *Repository) ReviseArtifact(ctx context.Context, id string, input ArtifactRevision) (result ArtifactView, err error) {
 	preparedImages := prepareArtifactImages("", input.Content)
+	if preparedImages != nil && input.SharedState == nil && repo.Store.BlobsDir() != "" {
+		var kind string
+		if qErr := repo.Store.DB().QueryRowContext(ctx, "SELECT kind FROM artifacts WHERE id = ?", id).Scan(&kind); qErr == nil && kind == "whiteboard" {
+			finishStage, stageErr := repo.stageArtifactImages(ctx, preparedImages)
+			if stageErr != nil {
+				return ArtifactView{}, stageErr
+			}
+			defer func() { finishStage(err == nil) }()
+		}
+	}
 	err = repo.Store.Within(ctx, func(tx *eventstore.Transaction) error {
 		current, err := getArtifact(ctx, tx.SQL(), id, nil)
 		if err != nil {

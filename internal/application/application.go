@@ -25,6 +25,8 @@ import (
 	"github.com/daidr/Ariadne/internal/core"
 	"github.com/daidr/Ariadne/internal/dashboard"
 	"github.com/daidr/Ariadne/internal/data"
+	"github.com/daidr/Ariadne/internal/eventstore"
+	"github.com/daidr/Ariadne/internal/files"
 	"github.com/daidr/Ariadne/internal/hosting/github"
 	"github.com/daidr/Ariadne/internal/hosting/gitlab"
 	"github.com/daidr/Ariadne/internal/links"
@@ -409,6 +411,34 @@ func Open(ctx context.Context, options Options) (_ *Application, err error) {
 	add(janitor.Stop)
 	daily.Start(life)
 	add(daily.Stop)
+	blobMaintDone := make(chan struct{})
+	go func() {
+		defer close(blobMaintDone)
+		fileStore := files.Store{Events: repo.Store}
+		migrated, err := fileStore.MigrateInlineBlobs(life)
+		if err != nil {
+			if life.Err() == nil && !errors.Is(err, eventstore.ErrClosed) {
+				onError(err)
+			}
+			return
+		}
+		if migrated.MigratedBytes >= 1<<20 {
+			if err := repo.Store.Compact(life); err != nil && life.Err() == nil && !errors.Is(err, eventstore.ErrClosed) {
+				onError(err)
+			}
+		}
+		if _, err := fileStore.PruneOrphanBlobs(life, filepath.Join(home, "backups")); err != nil && life.Err() == nil && !errors.Is(err, eventstore.ErrClosed) {
+			onError(err)
+		}
+	}()
+	add(func(ctx context.Context) error {
+		select {
+		case <-blobMaintDone:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
 	pulsePruner := &core.PulsePruner{Repository: repo, OnError: onError}
 	pulsePruner.Start(life)
 	add(pulsePruner.Stop)
