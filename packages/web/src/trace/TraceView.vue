@@ -372,6 +372,7 @@ function pick(key: string) {
           children-key="children"
           size="sm"
           :indent="14"
+          virtual
           highlight-current
           hoverable
           max-height="100%"
@@ -416,6 +417,7 @@ function pick(key: string) {
             children-key="children"
             size="sm"
             :indent="14"
+            virtual
             highlight-current
             hoverable
             max-height="100%"

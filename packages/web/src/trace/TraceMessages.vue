@@ -7,21 +7,35 @@ import {
   DouText,
   type ChatAttachment,
 } from 'dou-ui'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { shownAttachments } from '../components/attachments'
-import { t } from '../i18n'
+import { locale, t } from '../i18n'
 
 /** The messages of one request, those new since the step before marked and open. */
 const props = defineProps<{ detail: TraceRequestDetail }>()
 
 const input = computed(() => props.detail)
-const open = ref<string[]>(
-  props.detail.messages
+function defaultOpen(detail: TraceRequestDetail): string[] {
+  return detail.messages
     .map((_, index) => `m${index}`)
-    .filter((_, index) => index >= Math.max(props.detail.newFrom, 1)),
+    .filter((_, index) => index >= Math.max(detail.newFrom, 1))
+}
+
+const open = ref<string[]>(defaultOpen(props.detail))
+watch(
+  () => props.detail,
+  (next) => {
+    open.value = defaultOpen(next)
+  },
 )
+const openSet = computed(() => new Set(open.value))
 
 type Message = TraceMessage
+
+const bodyCache = computed(() => {
+  void locale.value
+  return new WeakMap<Message, string>()
+})
 
 function titleOf(message: Message, index: number) {
   const role = t(`trace.role.${message.role}`)
@@ -36,14 +50,23 @@ function titleOf(message: Message, index: number) {
 }
 
 function bodyOf(message: Message) {
-  if (message.role !== 'assistant') return message.content
-  const thought = (message.reasoning ?? [])
-    .map((block) => (block.redacted ? t('trace.redacted') : block.text))
-    .join('\n\n')
-  const calls = (message.toolCalls ?? [])
-    .map((call) => `${call.name}(${call.arguments})`)
-    .join('\n')
-  return [thought, message.content, calls].filter(Boolean).join('\n\n')
+  const cache = bodyCache.value
+  const cached = cache.get(message)
+  if (cached !== undefined) return cached
+  let text: string
+  if (message.role !== 'assistant') {
+    text = message.content
+  } else {
+    const thought = (message.reasoning ?? [])
+      .map((block) => (block.redacted ? t('trace.redacted') : block.text))
+      .join('\n\n')
+    const calls = (message.toolCalls ?? [])
+      .map((call) => `${call.name}(${call.arguments})`)
+      .join('\n')
+    text = [thought, message.content, calls].filter(Boolean).join('\n\n')
+  }
+  cache.set(message, text)
+  return text
 }
 
 /** The images that went with it, by their files. */
@@ -55,7 +78,16 @@ function openFile(file: ChatAttachment) {
   if (url) window.open(url, '_blank', 'noopener')
 }
 
-const tools = computed(() => JSON.stringify(input.value.tools, null, 2))
+let cachedToolsSource: TraceRequestDetail['tools'] | null = null
+let cachedToolsText = ''
+const tools = computed(() => {
+  if (!openSet.value.has('tools')) return ''
+  if (cachedToolsSource !== input.value.tools) {
+    cachedToolsSource = input.value.tools
+    cachedToolsText = JSON.stringify(input.value.tools, null, 2)
+  }
+  return cachedToolsText
+})
 </script>
 
 <template>
@@ -77,20 +109,22 @@ const tools = computed(() => JSON.stringify(input.value.tools, null, 2))
           :value="`m${index}`"
           :title="titleOf(message, index)"
         >
-          <pre class="trace-input-text">{{ bodyOf(message) }}</pre>
-          <DouChatAttachments
-            v-if="imagesOf(message).length"
-            :model-value="shownAttachments(imagesOf(message))"
-            :removable="false"
-            @open="openFile"
-          />
+          <template v-if="openSet.has(`m${index}`)">
+            <pre class="trace-input-text">{{ bodyOf(message) }}</pre>
+            <DouChatAttachments
+              v-if="imagesOf(message).length"
+              :model-value="shownAttachments(imagesOf(message))"
+              :removable="false"
+              @open="openFile"
+            />
+          </template>
         </DouCollapseItem>
         <DouCollapseItem
           v-if="input.tools.length"
           value="tools"
           :title="t('trace.tools', { count: input.tools.length })"
         >
-          <pre class="trace-input-text">{{ tools }}</pre>
+          <pre v-if="openSet.has('tools')" class="trace-input-text">{{ tools }}</pre>
         </DouCollapseItem>
       </DouCollapse>
     </template>
