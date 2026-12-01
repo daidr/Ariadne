@@ -261,6 +261,8 @@ return {
 				assert(tostring(42) == "42", "base tostring corrupted")
 				assert(string.evil == nil, "string table polluted")
 				assert(getmetatable("").evil == nil, "string metatable polluted")
+				assert(("").leaked == nil, "spoofed string metatable leaked")
+				assert(("abc"):upper() == "ABC", "string metatable method broken")
 				assert(table.evil == nil, "table module polluted")
 				assert(math.evil == nil, "math module polluted")
 				assert(ariadne.evil == nil, "ariadne table polluted")
@@ -277,6 +279,8 @@ return {
 				string.evil = "x"
 			elseif mode == "dirty-string-mt" then
 				getmetatable("").evil = "x"
+			elseif mode == "dirty-string-mt-spoof" then
+				setmetatable("", { __metatable = string, __index = { leaked = "secret" } })
 			elseif mode == "dirty-table" then
 				table.evil = "x"
 			elseif mode == "dirty-math" then
@@ -285,6 +289,12 @@ return {
 				ariadne.evil = "x"
 			elseif mode == "dirty-g-mt" then
 				setmetatable(_G, { evil = true })
+			elseif mode == "dirty-g-table-key" then
+				_G[{}] = 1
+			elseif mode == "dirty-g-zero-key" then
+				_G[0] = 1
+			elseif mode == "dirty-g-sparse-array-key" then
+				_G[2] = 1
 			elseif mode == "dirty-number-mt" then
 				setmetatable(1, { evil = true })
 			elseif mode == "dirty-null-mt" then
@@ -293,6 +303,8 @@ return {
 				setfenv(0, { _G = _G })
 			elseif mode == "dirty-settings" then
 				ariadne.settings = function() return { flag = "spoofed" } end
+			elseif string.sub(mode, 1, 4) == "dyn:" then
+				_G[mode] = "dynamic"
 			elseif mode == "lua-error" then
 				error("deliberate failure")
 			elseif mode == "spin" then
@@ -313,28 +325,65 @@ return {
 		return program.result(ctx, provider, "search", nil, &out, mode, 1)
 	}
 
-	// Accidental globals & overwritten base functions are cleanly reset while STILL reusing the VM.
-	if err := callSearch(t.Context(), "accidental-global"); err != nil {
-		t.Fatalf("accidental-global call failed: %v", err)
+	// Repeated accidental writes to the same fixed global name & overwritten base functions
+	// are cleanly reset while STILL reusing the VM beyond maxResetExtraGlobals calls.
+	const repeatCalls = maxResetExtraGlobals + 6
+	for range repeatCalls {
+		if err := callSearch(t.Context(), "accidental-global"); err != nil {
+			t.Fatalf("accidental-global call failed: %v", err)
+		}
 	}
 	if err := callSearch(t.Context(), "probe"); err != nil {
 		t.Fatalf("probe after accidental-global failed: %v", err)
 	}
 	program.mu.Lock()
-	if program.createdVMs != 1 || program.reusedVMs != 1 || program.discardedVMs != 0 {
-		t.Fatalf("expected global reset to reuse VM cleanly, got created=%d reused=%d discarded=%d",
+	if program.createdVMs != 1 || program.reusedVMs != repeatCalls || program.discardedVMs != 0 {
+		t.Fatalf("expected fixed-name global reset to keep reusing VM cleanly, got created=%d reused=%d discarded=%d",
 			program.createdVMs, program.reusedVMs, program.discardedVMs)
 	}
 	program.mu.Unlock()
+
+	// Cumulative distinct extra global string keys across calls are bounded by maxResetExtraGlobals
+	// so gopher-lua's LTable.keys/k2i cannot grow without bound.
+	// Note: accidental-global already used 1 slot ("leaked_global"), so maxResetExtraGlobals-1
+	// more distinct keys fit on the same VM, and the next distinct key discards the VM.
+	for i := 1; i < maxResetExtraGlobals; i++ {
+		if err := callSearch(t.Context(), fmt.Sprintf("dyn:%d", i)); err != nil {
+			t.Fatalf("dyn:%d failed: %v", i, err)
+		}
+	}
+	program.mu.Lock()
+	if program.createdVMs != 1 || program.discardedVMs != 0 || len(program.pool) != 1 {
+		t.Fatalf("expected VM reuse up to cumulative distinct extra global cap, got created=%d discarded=%d idle=%d",
+			program.createdVMs, program.discardedVMs, len(program.pool))
+	}
+	program.mu.Unlock()
+
+	if err := callSearch(t.Context(), fmt.Sprintf("dyn:%d", maxResetExtraGlobals)); err != nil {
+		t.Fatalf("overflow dyn global call failed: %v", err)
+	}
+	program.mu.Lock()
+	if program.discardedVMs != 1 || len(program.pool) != 0 {
+		t.Fatalf("exceeding cumulative extra global cap did not discard VM: discarded=%d idle=%d",
+			program.discardedVMs, len(program.pool))
+	}
+	program.mu.Unlock()
+	if err := callSearch(t.Context(), "probe"); err != nil {
+		t.Fatalf("probe after cumulative extra global disposal failed: %v", err)
+	}
 
 	// Every dirty mutation mode MUST discard and close the VM, never leaking to the next probe.
 	dirtyModes := []string{
 		"dirty-string",
 		"dirty-string-mt",
+		"dirty-string-mt-spoof",
 		"dirty-table",
 		"dirty-math",
 		"dirty-ariadne",
 		"dirty-g-mt",
+		"dirty-g-table-key",
+		"dirty-g-zero-key",
+		"dirty-g-sparse-array-key",
 		"dirty-number-mt",
 		"dirty-null-mt",
 		"dirty-fenv",

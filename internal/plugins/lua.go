@@ -45,19 +45,20 @@ const (
 )
 
 type luaVM struct {
-	values      luaValues
-	http        luaHTTP
-	settingsFn  *lua.LFunction
-	baseGlobal  map[string]lua.LValue
-	baseTable   map[string]lua.LValue
-	baseString  map[string]lua.LValue
-	baseMath    map[string]lua.LValue
-	baseAriadne map[string]lua.LValue
-	tableMod    *lua.LTable
-	stringMod   *lua.LTable
-	mathMod     *lua.LTable
-	ariadneMod  *lua.LTable
-	probeFn     *lua.LFunction
+	values           luaValues
+	http             luaHTTP
+	settingsFn       *lua.LFunction
+	baseGlobal       map[string]lua.LValue
+	baseTable        map[string]lua.LValue
+	baseString       map[string]lua.LValue
+	baseMath         map[string]lua.LValue
+	baseAriadne      map[string]lua.LValue
+	seenExtraGlobals map[string]struct{}
+	tableMod         *lua.LTable
+	stringMod        *lua.LTable
+	mathMod          *lua.LTable
+	ariadneMod       *lua.LTable
+	probeFn          *lua.LFunction
 }
 
 type luaProgram struct {
@@ -113,56 +114,61 @@ func tableMatchesSnapshot(tb *lua.LTable, snap map[string]lua.LValue) bool {
 	return clean && count == len(snap)
 }
 
-func resetGlobalTable(tb *lua.LTable, snap map[string]lua.LValue) bool {
+func (vm *luaVM) resetGlobalTable(tb *lua.LTable) bool {
 	if tb.Metatable != lua.LNil || tb.Len() != 0 {
 		return false
 	}
-	var extra []lua.LValue
+	var extra []string
 	var modified []string
 	seen := 0
-	overflow := false
+	dirty := false
 	tb.ForEach(func(k, v lua.LValue) {
-		if overflow {
+		if dirty {
 			return
 		}
 		ks, ok := k.(lua.LString)
 		if !ok {
-			if len(extra) >= maxResetExtraGlobals {
-				overflow = true
-				return
-			}
-			extra = append(extra, k)
+			// gopher-lua never removes deleted entries from LTable.keys/k2i, so non-string
+			// keys (tables, functions, numbers, etc.) would retain objects and grow _G.
+			dirty = true
 			return
 		}
-		orig, exists := snap[string(ks)]
+		name := string(ks)
+		orig, exists := vm.baseGlobal[name]
 		if !exists {
-			if len(extra) >= maxResetExtraGlobals {
-				overflow = true
-				return
+			if vm.seenExtraGlobals == nil {
+				vm.seenExtraGlobals = make(map[string]struct{})
 			}
-			extra = append(extra, k)
+			if _, known := vm.seenExtraGlobals[name]; !known {
+				if len(vm.seenExtraGlobals) >= maxResetExtraGlobals {
+					dirty = true
+					return
+				}
+				vm.seenExtraGlobals[name] = struct{}{}
+			}
+			extra = append(extra, name)
 			return
 		}
 		seen++
 		if orig != v {
-			modified = append(modified, string(ks))
+			modified = append(modified, name)
 		}
 	})
-	if overflow {
+	if dirty {
 		return false
 	}
-	for _, k := range extra {
-		tb.RawSet(k, lua.LNil)
+	for _, name := range extra {
+		tb.RawSetString(name, lua.LNil)
 	}
-	if seen != len(snap) {
-		for k, orig := range snap {
+	if seen != len(vm.baseGlobal) {
+		for k, orig := range vm.baseGlobal {
 			if tb.RawGetString(k) != orig {
 				tb.RawSetString(k, orig)
 			}
 		}
 	} else {
 		for _, k := range modified {
-			tb.RawSetString(k, snap[k])
+			tb.RawSetString(k, vm.baseGlobal[k])
 		}
 	}
 	return true
@@ -212,6 +218,7 @@ func (vm *luaVM) reset(hadSettings bool) bool {
 		state.GetMetatable(lua.LTrue) != lua.LNil ||
 		state.GetMetatable(lua.LNumber(0)) != lua.LNil ||
 		state.GetMetatable(lua.LString("")) != vm.stringMod ||
+		state.GetMetaField(lua.LString(""), "__metatable") != lua.LNil ||
 		state.GetMetatable(vm.probeFn) != lua.LNil ||
 		state.GetMetatable(state) != lua.LNil {
 		return false
@@ -228,7 +235,7 @@ func (vm *luaVM) reset(hadSettings bool) bool {
 		!tableMatchesSnapshot(vm.ariadneMod, vm.baseAriadne) {
 		return false
 	}
-	return resetGlobalTable(state.G.Global, vm.baseGlobal)
+	return vm.resetGlobalTable(state.G.Global)
 }
 
 func (vm *luaVM) close() {
