@@ -595,20 +595,20 @@ export function countLiveSlotOccupancy(spans: readonly PulseSpan[]): number {
   return occupied.size
 }
 
-interface StepInterval {
+export interface PulseConcurrencyStepInterval {
   start: number
   end: number
   active: number
 }
 
-function buildStepIntervals(
+export function buildConcurrencyStepIntervals(
   concurrency: PulseConcurrency,
   spans: readonly PulseSpan[],
   nowMs: number,
-): StepInterval[] {
+): PulseConcurrencyStepInterval[] {
   const pts = concurrency.points
   if (pts.length > 0) {
-    const intervals: StepInterval[] = []
+    const intervals: PulseConcurrencyStepInterval[] = []
     for (let i = 0; i < pts.length; i++) {
       const curr = pts[i]!
       const next = pts[i + 1]
@@ -635,7 +635,7 @@ function buildStepIntervals(
     events.push({ at: span.startedAt, delta: 1 }, { at: end, delta: -1 })
   }
   events.sort((a, b) => a.at - b.at)
-  const intervals: StepInterval[] = []
+  const intervals: PulseConcurrencyStepInterval[] = []
   let active = 0
   let i = 0
   while (i < events.length) {
@@ -660,7 +660,7 @@ export function buildConcurrencyBars(
 ): PulseRibbonBar[] {
   const len = Math.max(1, viewEnd - viewStart)
   const step = len / bins
-  const intervals = buildStepIntervals(concurrency, spans, nowMs)
+  const intervals = buildConcurrencyStepIntervals(concurrency, spans, nowMs)
   if (!intervals.length) return []
 
   const displaySlots = Math.max(
@@ -737,13 +737,14 @@ export function buildConcurrencyRailBins(
   rangeEnd: number,
   nowMs: number,
   targetBins = 48,
+  precomputedIntervals?: readonly PulseConcurrencyStepInterval[],
 ): PulseRailBin[] {
   const spanMs = Math.max(MINUTE_MS, rangeEnd - rangeStart)
   const rawStep = spanMs / Math.max(1, targetBins)
   const stepMs =
     RAIL_BIN_STEPS_MS.find((candidate) => candidate >= rawStep) ??
     Math.ceil(rawStep / WEEK_MS) * WEEK_MS
-  const intervals = buildStepIntervals(concurrency, spans, nowMs)
+  const intervals = precomputedIntervals ?? buildConcurrencyStepIntervals(concurrency, spans, nowMs)
   if (!intervals.length) return []
 
   let activeStart = Infinity
@@ -912,14 +913,41 @@ export function computeAxisHeaderLayout(params: {
   }
 }
 
-export function formatClockShort(
-  ms: number,
-  viewStart: number,
-  viewEnd: number,
-  locale: string,
-): string {
+const clockFormatterCache = new Map<string, Intl.DateTimeFormat>()
+
+function getClockFormatter(locale: string, spansDays: boolean): Intl.DateTimeFormat | null {
+  const key = `${spansDays ? 'd' : 't'}:${locale}`
+  const cached = clockFormatterCache.get(key)
+  if (cached) return cached
+  try {
+    const formatter = new Intl.DateTimeFormat(
+      locale,
+      spansDays
+        ? {
+            month: 'numeric',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+          }
+        : {
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+          },
+    )
+    clockFormatterCache.set(key, formatter)
+    return formatter
+  } catch {
+    return null
+  }
+}
+
+export function formatClockShortBySpan(ms: number, spansDays: boolean, locale: string): string {
   const date = new Date(ms)
-  if (spansMultipleDays(viewStart, viewEnd)) {
+  const formatter = getClockFormatter(locale, spansDays)
+  if (formatter) return formatter.format(date)
+  if (spansDays) {
     return date.toLocaleString(locale, {
       month: 'numeric',
       day: 'numeric',
@@ -933,6 +961,105 @@ export function formatClockShort(
     minute: '2-digit',
     hour12: false,
   })
+}
+
+export function formatClockShort(
+  ms: number,
+  viewStart: number,
+  viewEnd: number,
+  locale: string,
+): string {
+  return formatClockShortBySpan(ms, spansMultipleDays(viewStart, viewEnd), locale)
+}
+
+export interface PulseClockTickInput {
+  hidden: boolean
+  hasSnapshot: boolean
+  isEmptyCanvas: boolean
+  isNarrow: boolean
+  hovering: boolean
+  following: boolean
+  nowMs: number
+  viewStart: number
+  viewEnd: number
+  hasRunningSpan: boolean
+  hasWaitingBadge: boolean
+  hasReturnBand: boolean
+  hasSubMinuteLiveTimer: boolean
+  selectedHasRunningSpan: boolean
+}
+
+export function computePulseTickIntervalMs(input: PulseClockTickInput): number | null {
+  if (input.hidden || !input.hasSnapshot) return null
+  if (!input.isNarrow && input.isEmptyCanvas) return null
+
+  if (input.isNarrow) {
+    const needsNarrowTick =
+      input.following ||
+      input.hasRunningSpan ||
+      input.hasWaitingBadge ||
+      input.selectedHasRunningSpan
+    if (!needsNarrowTick) return null
+    if (input.hasSubMinuteLiveTimer) return 1_000
+    if (!input.following) return 15_000
+  } else {
+    if (input.hovering) {
+      if (!input.selectedHasRunningSpan) return null
+      return input.hasSubMinuteLiveTimer ? 1_000 : 15_000
+    }
+    const nowVisibleInWindow = input.viewEnd >= input.nowMs
+    const needsDesktopTick =
+      input.following ||
+      input.hasWaitingBadge ||
+      input.selectedHasRunningSpan ||
+      (nowVisibleInWindow && (input.hasRunningSpan || input.hasReturnBand))
+    if (!needsDesktopTick) return null
+    if (input.hasSubMinuteLiveTimer) return 1_000
+    if (!input.following && !nowVisibleInWindow) {
+      return 15_000
+    }
+  }
+
+  const spanMs = Math.max(1, input.viewEnd - input.viewStart)
+  const hasDynamicOverlay = input.hasRunningSpan || input.hasWaitingBadge || input.hasReturnBand
+  if (spanMs <= 20 * MINUTE_MS) return hasDynamicOverlay ? 1_000 : 5_000
+  if (spanMs <= 2 * HOUR_MS) return 5_000
+  if (spanMs <= 12 * HOUR_MS) return 10_000
+  return hasDynamicOverlay ? 15_000 : 30_000
+}
+
+export const PULSE_VISUAL_STEP_PX = 2
+
+export function shouldAdvancePulseVisualNow(
+  committedNowMs: number,
+  nextNowMs: number,
+  ppm: number,
+  minStepPx = PULSE_VISUAL_STEP_PX,
+): boolean {
+  if (nextNowMs < committedNowMs) return true
+  const deltaMs = nextNowMs - committedNowMs
+  if (deltaMs <= 0) return false
+  const safePpm = Number.isFinite(ppm) && ppm > 0 ? ppm : 1
+  return (deltaMs / MINUTE_MS) * safePpm >= minStepPx
+}
+
+export function shouldAdvancePulseDocNow(
+  committedNowMs: number,
+  nextNowMs: number,
+  ppm: number,
+  waitingUserStarts: readonly number[],
+  minStepPx = PULSE_VISUAL_STEP_PX,
+): boolean {
+  if (shouldAdvancePulseVisualNow(committedNowMs, nextNowMs, ppm, minStepPx)) return true
+  for (const startedAt of waitingUserStarts) {
+    if (
+      formatDurationCompact(Math.max(0, nextNowMs - startedAt)) !==
+      formatDurationCompact(Math.max(0, committedNowMs - startedAt))
+    ) {
+      return true
+    }
+  }
+  return false
 }
 
 export function formatDurationCompact(ms: number): string {

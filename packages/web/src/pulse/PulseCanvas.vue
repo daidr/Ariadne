@@ -36,6 +36,7 @@ import {
   onBeforeUnmount,
   onMounted,
   ref,
+  shallowRef,
   useTemplateRef,
   watch,
 } from 'vue'
@@ -43,11 +44,12 @@ import StageIcon from '../components/StageIcon.vue'
 import { locale, t } from '../i18n'
 import {
   buildConcurrencyRailBins,
+  buildConcurrencyStepIntervals,
   classifyHandoffTone,
   classifyMarkerTone,
   countLiveSlotOccupancy,
   DEFAULT_LABEL_COL_WIDTH,
-  formatClockShort,
+  formatClockShortBySpan,
   formatDurationCompact,
   isNeedsLane,
   liveCommandLabel,
@@ -55,6 +57,10 @@ import {
   resolveLaneStage,
   resolveSpanToneGroup,
   resolveSpanVisualKind,
+  shouldAdvancePulseDocNow,
+  shouldAdvancePulseVisualNow,
+  spansMultipleDays,
+  type PulseConcurrencyStepInterval,
   type PulseHandoffTone,
   type PulseLaneGroup,
   type PulseLaneRow,
@@ -97,6 +103,19 @@ interface PulseTaskMeta {
   running: boolean
   liveCommand: string | null
   endAt: number
+}
+
+interface RunningSpanEntry {
+  index: number
+  taskId: string
+  span: PulseSpan
+  lane: PulseLane
+  visualKind: PulseSpanVisualKind
+  toneGroup: PulseSpanToneGroup
+  baseLabel: string
+  liveCommand: string | null
+  tone: Tone | undefined
+  barClass: (string | false)[]
 }
 
 interface PulseMarkerMeta {
@@ -166,6 +185,8 @@ const schedulerRef = useTemplateRef<SchedulerExpose>('schedulerRef')
 const { width: canvasWidth } = useElementSize(canvasRef)
 const schedulerTotalHeight = ref(0)
 const schedulerTableWidth = ref(labelWidth.value)
+const schedulerPpm = ref(0)
+const schedulerPanning = ref(false)
 const emptyLayerTopPx = computed(
   () => TIME_HEADER_HEIGHT_PX + RAIL_HEIGHT_PX + schedulerTotalHeight.value,
 )
@@ -174,6 +195,16 @@ const emptyLayerLeftPx = computed(() =>
     ? 0
     : schedulerTableWidth.value,
 )
+
+function currentPpm(): number {
+  if (schedulerPpm.value > 0) return schedulerPpm.value
+  const spanMin = Math.max(1, props.windowDurationMs / 60_000)
+  const widthPx = Math.max(
+    360,
+    canvasWidth.value > 0 ? canvasWidth.value - schedulerTableWidth.value : 800,
+  )
+  return widthPx / spanMin
+}
 
 function syncDocumentDragLock(active: boolean) {
   if (typeof document === 'undefined') return
@@ -197,6 +228,20 @@ const SchedulerBridge = defineComponent({
       { immediate: true },
     )
     watch(
+      () => scheduler.panning.value,
+      (panning) => {
+        schedulerPanning.value = panning
+      },
+      { immediate: true },
+    )
+    watch(
+      () => scheduler.ppm.value,
+      (ppm) => {
+        schedulerPpm.value = ppm
+      },
+      { immediate: true },
+    )
+    watch(
       () => scheduler.totalHeight.value,
       (height) => {
         schedulerTotalHeight.value = height
@@ -213,6 +258,8 @@ const SchedulerBridge = defineComponent({
     onBeforeUnmount(() => {
       syncDocumentDragLock(false)
       schedulerTotalHeight.value = 0
+      schedulerPpm.value = 0
+      schedulerPanning.value = false
     })
     return () => null
   },
@@ -432,10 +479,13 @@ function spanToneForDou(
 }
 
 const collapsedGroupNameSet = computed(() => new Set(collapsedGroups.value))
+const viewportSpansMultipleDays = computed(() => spansMultipleDays(props.viewStart, props.viewEnd))
 
-const taskBundle = computed(() => {
+const staticTaskLayout = computed(() => {
   const tasks: GanttTask[] = []
   const metaById = new Map<string, PulseTaskMeta>()
+  const runningEntries: RunningSpanEntry[] = []
+  const waitingUserStarts: number[] = []
 
   for (const res of resources.value) {
     if (res.group && collapsedGroupNameSet.value.has(res.group)) continue
@@ -447,55 +497,140 @@ const taskBundle = computed(() => {
 
     for (const span of spans) {
       const running = span.endedAt === null
-      const endAt = span.endedAt ?? props.nowMs
-      const safeEnd = Math.max(span.startedAt + 1, endAt)
       const visualKind = resolveSpanVisualKind(span, lane.role)
       const toneGroup = resolveSpanToneGroup(visualKind)
       const stageText = t(`pulse.stage.${visualKind}`)
       const baseLabel =
         span.label || (running && span.stage === 'working' && liveCmd ? liveCmd : stageText)
-      const inlineText =
-        running && visualKind === 'waiting_user'
-          ? `${baseLabel} ${formatDurationCompact(Math.max(0, endAt - span.startedAt))}`
-          : baseLabel
       const taskId = String(span.id)
+      const tone = spanToneForDou(visualKind, toneGroup)
+      const barClass: (string | false)[] = [
+        'pulse-bar',
+        `is-${visualKind}`,
+        `is-tone-${toneGroup}`,
+        running && 'pulse-span-running',
+        meta.completed && 'is-completed',
+      ]
 
-      metaById.set(taskId, {
-        span,
-        lane,
-        visualKind,
-        toneGroup,
-        running,
-        liveCommand: running && span.stage === 'working' ? liveCmd : null,
-        endAt,
-      })
-
-      tasks.push({
-        id: taskId,
-        title: inlineText,
-        resource: lane.conversationId,
-        start: span.startedAt,
-        end: safeEnd,
-        tone: spanToneForDou(visualKind, toneGroup),
-        class: [
-          'pulse-bar',
-          `is-${visualKind}`,
-          `is-tone-${toneGroup}`,
-          running && 'pulse-span-running',
-          meta.completed && 'is-completed',
-        ],
-      })
+      if (span.endedAt !== null) {
+        const endAt = span.endedAt
+        const safeEnd = Math.max(span.startedAt + 1, endAt)
+        metaById.set(taskId, {
+          span,
+          lane,
+          visualKind,
+          toneGroup,
+          running: false,
+          liveCommand: null,
+          endAt,
+        })
+        tasks.push({
+          id: taskId,
+          title: baseLabel,
+          resource: lane.conversationId,
+          start: span.startedAt,
+          end: safeEnd,
+          tone,
+          class: barClass,
+        })
+      } else {
+        const index = tasks.length
+        const liveCommand = span.stage === 'working' ? liveCmd : null
+        runningEntries.push({
+          index,
+          taskId,
+          span,
+          lane,
+          visualKind,
+          toneGroup,
+          baseLabel,
+          liveCommand,
+          tone,
+          barClass,
+        })
+        if (visualKind === 'waiting_user') {
+          waitingUserStarts.push(span.startedAt)
+        }
+        metaById.set(taskId, {
+          span,
+          lane,
+          visualKind,
+          toneGroup,
+          running: true,
+          liveCommand,
+          endAt: span.startedAt + 1,
+        })
+        tasks.push({
+          id: taskId,
+          title: baseLabel,
+          resource: lane.conversationId,
+          start: span.startedAt,
+          end: span.startedAt + 1,
+          tone,
+          class: barClass,
+        })
+      }
     }
   }
 
   return {
-    doc: { version: 1, tasks, links: [] } satisfies GanttDocument,
+    tasks,
     metaById,
+    runningEntries,
+    waitingUserStarts,
+    staticDoc: { version: 1, tasks, links: [] } satisfies GanttDocument,
   }
 })
 
-const schedulerDoc = computed(() => taskBundle.value.doc)
-const taskMetaById = computed(() => taskBundle.value.metaById)
+const committedTaskNowMs = ref(props.nowMs)
+
+watch(
+  [staticTaskLayout, () => props.nowMs, schedulerPpm],
+  ([layout, nextNow], [prevLayout]) => {
+    if (layout.runningEntries.length === 0) return
+    if (layout !== prevLayout) {
+      committedTaskNowMs.value = nextNow
+      return
+    }
+    if (
+      shouldAdvancePulseDocNow(
+        committedTaskNowMs.value,
+        nextNow,
+        currentPpm(),
+        layout.waitingUserStarts,
+      )
+    ) {
+      committedTaskNowMs.value = nextNow
+    }
+  },
+  { flush: 'sync' },
+)
+
+const schedulerDoc = computed<GanttDocument>(() => {
+  const base = staticTaskLayout.value
+  if (base.runningEntries.length === 0) return base.staticDoc
+  const nowAt = committedTaskNowMs.value
+  const tasks = base.tasks.slice()
+  for (const entry of base.runningEntries) {
+    const safeEnd = Math.max(entry.span.startedAt + 1, nowAt)
+    const inlineText =
+      entry.visualKind === 'waiting_user'
+        ? `${entry.baseLabel} ${formatDurationCompact(Math.max(0, nowAt - entry.span.startedAt))}`
+        : entry.baseLabel
+    tasks[entry.index] = {
+      id: entry.taskId,
+      title: inlineText,
+      resource: entry.lane.conversationId,
+      start: entry.span.startedAt,
+      end: safeEnd,
+      tone: entry.tone,
+      class: entry.barClass,
+    }
+  }
+  return { version: 1, tasks, links: [] } satisfies GanttDocument
+})
+
+const taskMetaById = computed(() => staticTaskLayout.value.metaById)
 
 const selectedTaskIds = computed<string[]>(() =>
   props.selectedSpanId !== null ? [String(props.selectedSpanId)] : [],
@@ -506,37 +641,9 @@ function markerTooltipSub(marker: PulseMarker): string {
   return marker.label ? `${kindLabel} · ${marker.label}` : kindLabel
 }
 
-const markerBundle = computed(() => {
+const eventMarkerBundle = computed(() => {
   const list: GanttMarker[] = []
   const metaById = new Map<string, PulseMarkerMeta>()
-
-  if (props.lastReturnedAt !== null) {
-    const returnTimeText = formatClockShort(
-      props.lastReturnedAt,
-      props.viewStart,
-      props.viewEnd,
-      locale.value,
-    )
-    const label = t('pulse.axis.returnBadge', { time: returnTimeText })
-    if (props.lastReturnedAt < props.nowMs) {
-      list.push({
-        id: 'pulse:return-band',
-        date: props.lastReturnedAt,
-        endDate: props.nowMs,
-        label,
-        tone: 'primary',
-        class: 'pulse-return-band',
-      })
-    } else {
-      list.push({
-        id: 'pulse:return-band',
-        date: props.lastReturnedAt,
-        label,
-        tone: 'primary',
-        class: 'pulse-return-band',
-      })
-    }
-  }
 
   for (const res of resources.value) {
     if (res.group && collapsedGroupNameSet.value.has(res.group)) continue
@@ -564,8 +671,62 @@ const markerBundle = computed(() => {
   return { list, metaById }
 })
 
-const schedulerMarkers = computed(() => markerBundle.value.list)
-const markerMetaById = computed(() => markerBundle.value.metaById)
+const committedReturnNowMs = ref(props.nowMs)
+
+watch(
+  [() => props.lastReturnedAt, () => props.nowMs, schedulerPpm],
+  ([lastReturnedAt, nextNow], [prevLastReturnedAt]) => {
+    if (lastReturnedAt === null) return
+    if (lastReturnedAt !== prevLastReturnedAt) {
+      committedReturnNowMs.value = nextNow
+      return
+    }
+    const hadBand = lastReturnedAt < committedReturnNowMs.value
+    const hasBand = lastReturnedAt < nextNow
+    if (hadBand !== hasBand) {
+      committedReturnNowMs.value = nextNow
+      return
+    }
+    if (hasBand && shouldAdvancePulseVisualNow(committedReturnNowMs.value, nextNow, currentPpm())) {
+      committedReturnNowMs.value = nextNow
+    }
+  },
+  { flush: 'sync' },
+)
+
+const returnBandMarker = computed<GanttMarker | null>(() => {
+  if (props.lastReturnedAt === null) return null
+  const returnTimeText = formatClockShortBySpan(
+    props.lastReturnedAt,
+    viewportSpansMultipleDays.value,
+    locale.value,
+  )
+  const label = t('pulse.axis.returnBadge', { time: returnTimeText })
+  if (props.lastReturnedAt < committedReturnNowMs.value) {
+    return {
+      id: 'pulse:return-band',
+      date: props.lastReturnedAt,
+      endDate: committedReturnNowMs.value,
+      label,
+      tone: 'primary',
+      class: 'pulse-return-band',
+    }
+  }
+  return {
+    id: 'pulse:return-band',
+    date: props.lastReturnedAt,
+    label,
+    tone: 'primary',
+    class: 'pulse-return-band',
+  }
+})
+
+const schedulerMarkers = computed<GanttMarker[]>(() => {
+  const ret = returnBandMarker.value
+  const events = eventMarkerBundle.value.list
+  return ret ? [ret, ...events] : events
+})
+const markerMetaById = computed(() => eventMarkerBundle.value.metaById)
 
 function rowClass(row: SchedulerRowInfo): Record<string, boolean> | undefined {
   if (row.kind === 'group') {
@@ -598,22 +759,88 @@ function visibleRangeForViewport(vp: GanttViewport): { start: number; end: numbe
   return { start: props.viewStart, end: props.viewEnd }
 }
 
+const hasLiveConcurrency = computed(() => {
+  const pts = props.concurrency.points
+  if (pts.length > 0) return pts[pts.length - 1]!.active > 0
+  return props.allSpans.some((span) => span.occupiesSlot && span.endedAt === null)
+})
+
+const committedRailNowMs = ref(props.nowMs)
+
+watch(
+  [() => props.concurrency, () => props.allSpans, () => props.nowMs, schedulerPpm],
+  ([concurrency, allSpans, nextNow], [prevConcurrency, prevAllSpans]) => {
+    if (concurrency !== prevConcurrency || allSpans !== prevAllSpans) {
+      committedRailNowMs.value = nextNow
+      return
+    }
+    if (!hasLiveConcurrency.value) return
+    if (shouldAdvancePulseVisualNow(committedRailNowMs.value, nextNow, currentPpm())) {
+      committedRailNowMs.value = nextNow
+    }
+  },
+  { flush: 'sync' },
+)
+
+const railStepIntervals = computed(() =>
+  buildConcurrencyStepIntervals(props.concurrency, props.allSpans, committedRailNowMs.value),
+)
+
+interface RailBarsCache {
+  start: number
+  end: number
+  nowMs: number
+  height: number
+  totalWidth: number
+  xStart: number | null
+  xEnd: number | null
+  concurrency: PulseConcurrency
+  intervals: readonly PulseConcurrencyStepInterval[]
+  bars: RenderedRailBar[]
+}
+
+let lastRailBarsCache: RailBarsCache | null = null
+let currentRailBinsByStart = new Map<number, PulseRailBin>()
+
 function railBarsForScope(scope: SchedulerRailScope): RenderedRailBar[] {
   const { start, end } = visibleRangeForViewport(scope.viewport)
+  const nowMs = committedRailNowMs.value
+  const intervals = railStepIntervals.value
+  const xStart = scope.xOf(start)
+  const xEnd = scope.xOf(end)
+
+  if (
+    lastRailBarsCache &&
+    lastRailBarsCache.start === start &&
+    lastRailBarsCache.end === end &&
+    lastRailBarsCache.nowMs === nowMs &&
+    lastRailBarsCache.height === scope.height &&
+    lastRailBarsCache.totalWidth === scope.totalWidth &&
+    lastRailBarsCache.xStart === xStart &&
+    lastRailBarsCache.xEnd === xEnd &&
+    lastRailBarsCache.concurrency === props.concurrency &&
+    lastRailBarsCache.intervals === intervals
+  ) {
+    return lastRailBarsCache.bars
+  }
+
   const bins = buildConcurrencyRailBins(
     props.concurrency,
     props.allSpans,
     start,
     end,
-    props.nowMs,
+    nowMs,
     56,
+    intervals,
   )
   const maxBarHeight = Math.max(8, scope.height - 8)
   const out: RenderedRailBar[] = []
+  const byStart = new Map<number, PulseRailBin>()
   for (const bin of bins) {
     const left = scope.xOf(bin.start)
     const right = scope.xOf(bin.end)
     if (left === null || right === null) continue
+    byStart.set(bin.start, bin)
     out.push({
       bin,
       left,
@@ -621,13 +848,169 @@ function railBarsForScope(scope: SchedulerRailScope): RenderedRailBar[] {
       heightPx: Math.max(4, Math.round(bin.ratio * maxBarHeight)),
     })
   }
+  currentRailBinsByStart = byStart
+  lastRailBarsCache = {
+    start,
+    end,
+    nowMs,
+    height: scope.height,
+    totalWidth: scope.totalWidth,
+    xStart,
+    xEnd,
+    concurrency: props.concurrency,
+    intervals,
+    bars: out,
+  }
   return out
 }
 
+let currentHandoffArcsByKey = new Map<string, RenderedHandoffArc>()
+
+function isHoverPointer(event: PointerEvent): boolean {
+  return event.pointerType !== 'touch' && event.pointerType !== 'pen'
+}
+
+function createDelegatedTooltip<T>(resolveTarget: (target: EventTarget | null) => T | null) {
+  const hovered = shallowRef<T | null>(null)
+  const rendered = shallowRef<T | null>(null)
+  const open = ref(false)
+  let showTimer: ReturnType<typeof setTimeout> | undefined
+  let hideTimer: ReturnType<typeof setTimeout> | undefined
+
+  function clearTimers() {
+    if (showTimer !== undefined) {
+      clearTimeout(showTimer)
+      showTimer = undefined
+    }
+    if (hideTimer !== undefined) {
+      clearTimeout(hideTimer)
+      hideTimer = undefined
+    }
+  }
+
+  function hideImmediately(clearRendered = false) {
+    clearTimers()
+    open.value = false
+    hovered.value = null
+    if (clearRendered) rendered.value = null
+  }
+
+  function scheduleHide() {
+    if (showTimer !== undefined) {
+      clearTimeout(showTimer)
+      showTimer = undefined
+    }
+    if (!open.value) {
+      hovered.value = null
+      return
+    }
+    if (hideTimer === undefined) {
+      hideTimer = setTimeout(() => {
+        hideTimer = undefined
+        open.value = false
+        hovered.value = null
+      }, 40)
+    }
+  }
+
+  function onPointerOver(event: PointerEvent) {
+    if (!isHoverPointer(event) || schedulerPanning.value) return
+    const item = resolveTarget(event.target)
+    if (!item) {
+      scheduleHide()
+      return
+    }
+    if (hideTimer !== undefined) {
+      clearTimeout(hideTimer)
+      hideTimer = undefined
+    }
+    hovered.value = item
+    rendered.value = item
+    if (open.value) return
+    if (showTimer === undefined) {
+      showTimer = setTimeout(() => {
+        showTimer = undefined
+        if (hovered.value && !schedulerPanning.value) {
+          open.value = true
+        }
+      }, 80)
+    }
+  }
+
+  function onPointerOut(event: PointerEvent) {
+    if (!isHoverPointer(event)) return
+    if (resolveTarget(event.relatedTarget)) return
+    scheduleHide()
+  }
+
+  function onPointerLeave(event: PointerEvent) {
+    if (!isHoverPointer(event)) return
+    scheduleHide()
+  }
+
+  watch(open, (isOpen) => {
+    if (!isOpen) {
+      clearTimers()
+      hovered.value = null
+    }
+  })
+
+  return {
+    hovered,
+    rendered,
+    open,
+    clearTimers,
+    hideImmediately,
+    onPointerOver,
+    onPointerOut,
+    onPointerLeave,
+  }
+}
+
+const railTip = createDelegatedTooltip<PulseRailBin>((target) => {
+  if (!(target instanceof Element)) return null
+  const raw = target.closest('[data-rail-bin-start]')?.getAttribute('data-rail-bin-start')
+  if (!raw) return null
+  const start = Number(raw)
+  return Number.isFinite(start) ? (currentRailBinsByStart.get(start) ?? null) : null
+})
+
+const handoffTip = createDelegatedTooltip<RenderedHandoffArc>((target) => {
+  if (!(target instanceof Element)) return null
+  const key = target.closest('[data-handoff-key]')?.getAttribute('data-handoff-key')
+  return key ? (currentHandoffArcsByKey.get(key) ?? null) : null
+})
+
+watch(schedulerPanning, (panning) => {
+  if (panning) {
+    railTip.hideImmediately()
+    handoffTip.hideImmediately()
+  }
+})
+
+watch(railStepIntervals, (intervals) => {
+  if (intervals.length === 0) railTip.hideImmediately(true)
+})
+
+watch(
+  () => props.handoffs,
+  (list) => {
+    if (list.length === 0) handoffTip.hideImmediately(true)
+  },
+)
+
+watch(collapsedGroups, () => {
+  handoffTip.hideImmediately()
+})
+
 function handoffOverlayForScope(scope: SchedulerCanvasScope): HandoffOverlayModel | null {
-  if (!props.handoffs.length || scope.totalHeight <= 0) return null
+  if (!props.handoffs.length || scope.totalHeight <= 0) {
+    currentHandoffArcsByKey = new Map()
+    return null
+  }
   const { start, end } = visibleRangeForViewport(scope.viewport)
   const arcs: RenderedHandoffArc[] = []
+  const byKey = new Map<string, RenderedHandoffArc>()
   let minX = Infinity
   let maxX = -Infinity
 
@@ -644,16 +1027,19 @@ function handoffOverlayForScope(scope: SchedulerCanvasScope): HandoffOverlayMode
     const d = `M ${x} ${y1} C ${x + bend} ${y1}, ${x + bend} ${y2}, ${x} ${y2}`
     minX = Math.min(minX, x, x + bend)
     maxX = Math.max(maxX, x, x + bend)
-    arcs.push({
+    const arc: RenderedHandoffArc = {
       key: `${handoff.seq}:${handoff.fromConversationId}:${handoff.toConversationId}`,
       handoff,
       tone: classifyHandoffTone(handoff),
       d,
       x,
       y2,
-    })
+    }
+    arcs.push(arc)
+    byKey.set(arc.key, arc)
   }
 
+  currentHandoffArcsByKey = byKey
   if (!arcs.length) return null
   const left = Math.max(0, Math.floor(minX - 24))
   const right = Math.ceil(maxX + 24)
@@ -666,21 +1052,21 @@ function handoffOverlayForScope(scope: SchedulerCanvasScope): HandoffOverlayMode
 }
 
 function spanTooltipMeta(meta: PulseTaskMeta): string {
-  const startText = formatClockShort(
+  const endAt = meta.running ? props.nowMs : meta.endAt
+  const startText = formatClockShortBySpan(
     meta.span.startedAt,
-    props.viewStart,
-    props.viewEnd,
+    viewportSpansMultipleDays.value,
     locale.value,
   )
   const endText = meta.running
     ? t('pulse.tip.running')
-    : formatClockShort(meta.endAt, props.viewStart, props.viewEnd, locale.value)
-  const durText = formatDurationCompact(Math.max(0, meta.endAt - meta.span.startedAt))
+    : formatClockShortBySpan(endAt, viewportSpansMultipleDays.value, locale.value)
+  const durText = formatDurationCompact(Math.max(0, endAt - meta.span.startedAt))
   return t('pulse.tip.duration', { start: startText, end: endText, duration: durText })
 }
 
 function ribbonTooltipSub(bin: PulseRailBin): string {
-  const time = formatClockShort(bin.midAt, props.viewStart, props.viewEnd, locale.value)
+  const time = formatClockShortBySpan(bin.midAt, viewportSpansMultipleDays.value, locale.value)
   return bin.full ? t('pulse.ribbon.tipFull', { time }) : t('pulse.ribbon.tipNormal', { time })
 }
 
@@ -750,6 +1136,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  railTip.clearTimers()
+  handoffTip.clearTimers()
   emit('hoveringChange', false)
 })
 </script>
@@ -812,38 +1200,47 @@ onBeforeUnmount(() => {
       </template>
 
       <template #rail="railScope">
-        <div class="pulse-rail-track" :style="{ height: `${railScope.height}px` }">
-          <DouTooltip
-            v-for="item in railBarsForScope(railScope)"
-            :key="item.bin.start"
-            follow-cursor
-            :show-delay="80"
-            :hide-delay="40"
+        <DouTooltip
+          v-model:open="railTip.open.value"
+          follow-cursor
+          :disabled="!railTip.hovered.value || schedulerPanning"
+          :show-delay="80"
+          :hide-delay="40"
+        >
+          <div
+            class="pulse-rail-track"
+            :style="{ height: `${railScope.height}px` }"
+            @pointerover="railTip.onPointerOver"
+            @pointerout="railTip.onPointerOut"
+            @pointerleave="railTip.onPointerLeave"
           >
             <div
+              v-for="item in railBarsForScope(railScope)"
+              :key="item.bin.start"
               class="pulse-ribbon-bar"
               :class="item.bin.full ? 'is-full' : 'is-normal'"
+              :data-rail-bin-start="item.bin.start"
               :style="{
                 left: `${item.left}px`,
                 width: `${item.width}px`,
                 height: `${item.heightPx}px`,
               }"
             />
-            <template #content>
-              <div class="pulse-tip-content">
-                <div class="pulse-tip-head">
-                  {{
-                    t('pulse.ribbon.tipTitle', {
-                      active: item.bin.active,
-                      slots: item.bin.slots,
-                    })
-                  }}
-                </div>
-                <div class="pulse-tip-sub">{{ ribbonTooltipSub(item.bin) }}</div>
+          </div>
+          <template #content>
+            <div v-if="railTip.rendered.value" class="pulse-tip-content">
+              <div class="pulse-tip-head">
+                {{
+                  t('pulse.ribbon.tipTitle', {
+                    active: railTip.rendered.value.active,
+                    slots: railTip.rendered.value.slots,
+                  })
+                }}
               </div>
-            </template>
-          </DouTooltip>
-        </div>
+              <div class="pulse-tip-sub">{{ ribbonTooltipSub(railTip.rendered.value) }}</div>
+            </div>
+          </template>
+        </DouTooltip>
       </template>
 
       <template #group="{ group, count, collapsed, toggle }">
@@ -988,10 +1385,9 @@ onBeforeUnmount(() => {
           <div class="pulse-tip-meta pulse-mono">
             {{
               t('pulse.tip.at', {
-                time: formatClockShort(
+                time: formatClockShortBySpan(
                   markerMetaById.get(marker.id ?? '')!.marker.at,
-                  viewStart,
-                  viewEnd,
+                  viewportSpansMultipleDays,
                   locale,
                 ),
               })
@@ -1002,46 +1398,61 @@ onBeforeUnmount(() => {
 
       <template #overlay="canvasScope">
         <template v-for="overlay in [handoffOverlayForScope(canvasScope)]" :key="overlay ? 1 : 0">
-          <svg
+          <DouTooltip
             v-if="overlay"
-            class="pulse-handoff-svg"
-            data-pulse-handoff-svg
-            :style="{
-              left: `${overlay.left}px`,
-              width: `${overlay.width}px`,
-              height: `${overlay.height}px`,
-            }"
-            :viewBox="`${overlay.left} 0 ${overlay.width} ${overlay.height}`"
+            v-model:open="handoffTip.open.value"
+            follow-cursor
+            :disabled="!handoffTip.hovered.value || schedulerPanning"
+            :show-delay="80"
+            :hide-delay="40"
           >
-            <g v-for="arc in overlay.arcs" :key="arc.key" data-pulse-handoff-arc>
-              <DouTooltip follow-cursor :show-delay="80" :hide-delay="40">
-                <path class="pulse-handoff-hit" :d="arc.d" />
-                <template #content>
-                  <div class="pulse-tip-content">
-                    <div class="pulse-tip-head">{{ t(`pulse.handoff.${arc.tone}`) }}</div>
-                    <div v-if="arc.handoff.label" class="pulse-tip-sub">
-                      {{ arc.handoff.label }}
-                    </div>
-                    <div class="pulse-tip-meta pulse-mono">
-                      {{
-                        t('pulse.tip.at', {
-                          time: formatClockShort(arc.handoff.at, viewStart, viewEnd, locale),
-                        })
-                      }}
-                    </div>
-                  </div>
-                </template>
-              </DouTooltip>
-              <path class="pulse-handoff-path" :class="`is-${arc.tone}`" :d="arc.d" />
-              <circle
-                class="pulse-handoff-dot"
-                :class="`is-${arc.tone}`"
-                :cx="arc.x"
-                :cy="arc.y2"
-                r="3.5"
-              />
-            </g>
-          </svg>
+            <svg
+              class="pulse-handoff-svg"
+              data-pulse-handoff-svg
+              :style="{
+                left: `${overlay.left}px`,
+                width: `${overlay.width}px`,
+                height: `${overlay.height}px`,
+              }"
+              :viewBox="`${overlay.left} 0 ${overlay.width} ${overlay.height}`"
+              @pointerover="handoffTip.onPointerOver"
+              @pointerout="handoffTip.onPointerOut"
+              @pointerleave="handoffTip.onPointerLeave"
+            >
+              <g v-for="arc in overlay.arcs" :key="arc.key" data-pulse-handoff-arc>
+                <path class="pulse-handoff-hit" :data-handoff-key="arc.key" :d="arc.d" />
+                <path class="pulse-handoff-path" :class="`is-${arc.tone}`" :d="arc.d" />
+                <circle
+                  class="pulse-handoff-dot"
+                  :class="`is-${arc.tone}`"
+                  :cx="arc.x"
+                  :cy="arc.y2"
+                  r="3.5"
+                />
+              </g>
+            </svg>
+            <template #content>
+              <div v-if="handoffTip.rendered.value" class="pulse-tip-content">
+                <div class="pulse-tip-head">
+                  {{ t(`pulse.handoff.${handoffTip.rendered.value.tone}`) }}
+                </div>
+                <div v-if="handoffTip.rendered.value.handoff.label" class="pulse-tip-sub">
+                  {{ handoffTip.rendered.value.handoff.label }}
+                </div>
+                <div class="pulse-tip-meta pulse-mono">
+                  {{
+                    t('pulse.tip.at', {
+                      time: formatClockShortBySpan(
+                        handoffTip.rendered.value.handoff.at,
+                        viewportSpansMultipleDays,
+                        locale,
+                      ),
+                    })
+                  }}
+                </div>
+              </div>
+            </template>
+          </DouTooltip>
         </template>
       </template>
     </DouScheduler>

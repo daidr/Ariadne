@@ -12,13 +12,17 @@ import {
   buildAxisTicks,
   buildConcurrencyBars,
   buildConcurrencyRailBins,
+  buildConcurrencyStepIntervals,
   buildPulseFeed,
   classifyHandoffTone,
   classifyMarkerTone,
   computeAxisHeaderLayout,
   computeFetchBounds,
   computeLiveViewport,
+  computePulseTickIntervalMs,
   filterAndPartitionLanes,
+  formatClockShort,
+  formatClockShortBySpan,
   formatDurationCompact,
   isNeedsLane,
   isPulseRelevantEvent,
@@ -33,8 +37,11 @@ import {
   resolveLaneThreadSummary,
   resolveSpanToneGroup,
   resolveSpanVisualKind,
+  shouldAdvancePulseDocNow,
+  shouldAdvancePulseVisualNow,
   WINDOW_DURATION_MS,
   zoomViewport,
+  type PulseClockTickInput,
   type PulseNodeMeta,
 } from './model'
 
@@ -787,5 +794,142 @@ describe('buildConcurrencyBars and axis ticks', () => {
       ['thr_2', 'ci_failed', 'Docs'],
       ['thr_1', 'pr_opened', 'Ariadne'],
     ])
+  })
+
+  test('computePulseTickIntervalMs pauses when hidden, idle in history or hovering without live inspector, and scales by window', () => {
+    const base: PulseClockTickInput = {
+      hidden: false,
+      hasSnapshot: true,
+      isEmptyCanvas: false,
+      isNarrow: false,
+      hovering: false,
+      following: true,
+      nowMs: NOW,
+      viewStart: NOW - HOUR,
+      viewEnd: NOW + 2 * MINUTE,
+      hasRunningSpan: true,
+      hasWaitingBadge: false,
+      hasReturnBand: false,
+      hasSubMinuteLiveTimer: false,
+      selectedHasRunningSpan: false,
+    }
+
+    expect(computePulseTickIntervalMs({ ...base, hidden: true })).toBeNull()
+    expect(computePulseTickIntervalMs({ ...base, hasSnapshot: false })).toBeNull()
+    expect(computePulseTickIntervalMs({ ...base, isEmptyCanvas: true })).toBeNull()
+    expect(computePulseTickIntervalMs({ ...base, hovering: true })).toBeNull()
+    expect(
+      computePulseTickIntervalMs({ ...base, hovering: true, selectedHasRunningSpan: true }),
+    ).toBe(15_000)
+    expect(
+      computePulseTickIntervalMs({
+        ...base,
+        hovering: true,
+        selectedHasRunningSpan: true,
+        hasSubMinuteLiveTimer: true,
+      }),
+    ).toBe(1_000)
+
+    // Viewing past history without follow, waiting badge or selected running span requires no ticks.
+    expect(
+      computePulseTickIntervalMs({
+        ...base,
+        following: false,
+        viewStart: NOW - 4 * HOUR,
+        viewEnd: NOW - 3 * HOUR,
+      }),
+    ).toBeNull()
+    // Waiting badge stays visible in the lane list even when viewing history.
+    expect(
+      computePulseTickIntervalMs({
+        ...base,
+        following: false,
+        viewStart: NOW - 4 * HOUR,
+        viewEnd: NOW - 3 * HOUR,
+        hasWaitingBadge: true,
+      }),
+    ).toBe(15_000)
+
+    // Window-scaled intervals when following without sub-minute text.
+    expect(
+      computePulseTickIntervalMs({ ...base, viewStart: NOW - 15 * MINUTE, viewEnd: NOW }),
+    ).toBe(1_000)
+    expect(
+      computePulseTickIntervalMs({
+        ...base,
+        viewStart: NOW - 15 * MINUTE,
+        viewEnd: NOW,
+        hasRunningSpan: false,
+      }),
+    ).toBe(5_000)
+    expect(computePulseTickIntervalMs(base)).toBe(5_000)
+    expect(computePulseTickIntervalMs({ ...base, viewStart: NOW - 6 * HOUR, viewEnd: NOW })).toBe(
+      10_000,
+    )
+    expect(computePulseTickIntervalMs({ ...base, viewStart: NOW - 24 * HOUR, viewEnd: NOW })).toBe(
+      15_000,
+    )
+    expect(
+      computePulseTickIntervalMs({
+        ...base,
+        viewStart: NOW - 24 * HOUR,
+        viewEnd: NOW,
+        hasRunningSpan: false,
+      }),
+    ).toBe(30_000)
+    expect(computePulseTickIntervalMs({ ...base, hasSubMinuteLiveTimer: true })).toBe(1_000)
+
+    // Narrow mode pauses when completely static and not following.
+    expect(
+      computePulseTickIntervalMs({
+        ...base,
+        isNarrow: true,
+        following: false,
+        hasRunningSpan: false,
+      }),
+    ).toBeNull()
+    expect(computePulseTickIntervalMs({ ...base, isNarrow: true, following: false })).toBe(15_000)
+  })
+
+  test('shouldAdvancePulseVisualNow and shouldAdvancePulseDocNow throttle sub-pixel updates while tracking waiting_user labels', () => {
+    // At 16 px/min (~1h window over 960px), 1s is 0.27px (< 2px) and 8s is 2.13px (>= 2px).
+    expect(shouldAdvancePulseVisualNow(NOW, NOW + 1_000, 16)).toBe(false)
+    expect(shouldAdvancePulseVisualNow(NOW, NOW + 7_000, 16)).toBe(false)
+    expect(shouldAdvancePulseVisualNow(NOW, NOW + 8_000, 16)).toBe(true)
+    expect(shouldAdvancePulseVisualNow(NOW, NOW - 1_000, 16)).toBe(true)
+
+    // A sub-minute waiting_user span changes its compact duration label every second.
+    expect(shouldAdvancePulseDocNow(NOW, NOW + 1_000, 16, [NOW - 12_000])).toBe(true)
+    // A multi-minute waiting_user span keeps the same minute label within the same minute.
+    expect(shouldAdvancePulseDocNow(NOW, NOW + 1_000, 16, [NOW - 3 * MINUTE])).toBe(false)
+    expect(shouldAdvancePulseDocNow(NOW, NOW + 60_000, 0.5, [NOW - 3 * MINUTE])).toBe(true)
+  })
+
+  test('buildConcurrencyRailBins produces identical results with precomputed step intervals', () => {
+    const concurrency: PulseConcurrency = {
+      slots: 3,
+      current: 2,
+      peak: 3,
+      points: [
+        { at: NOW - 40 * MINUTE, active: 1 },
+        { at: NOW - 20 * MINUTE, active: 3 },
+        { at: NOW - 10 * MINUTE, active: 2 },
+      ],
+    }
+    const intervals = buildConcurrencyStepIntervals(concurrency, [], NOW)
+    const direct = buildConcurrencyRailBins(concurrency, [], NOW - HOUR, NOW, NOW, 56)
+    const reused = buildConcurrencyRailBins(concurrency, [], NOW - HOUR, NOW, NOW, 56, intervals)
+    expect(reused).toEqual(direct)
+    expect(reused.length).toBeGreaterThan(0)
+  })
+
+  test('formatClockShortBySpan matches formatClockShort for single-day and multi-day spans', () => {
+    const sample = NOW - 15 * MINUTE
+    expect(formatClockShortBySpan(sample, false, 'zh-CN')).toBe(
+      formatClockShort(sample, NOW - HOUR, NOW, 'zh-CN'),
+    )
+    expect(formatClockShortBySpan(sample, true, 'zh-CN')).toBe(
+      formatClockShort(sample, NOW - 36 * HOUR, NOW, 'zh-CN'),
+    )
   })
 })
