@@ -147,6 +147,7 @@ func TestBuiltinRenderers(t *testing.T) {
 	t.Parallel()
 
 	ttft := int64(1800)
+	tps := 60.0
 	liveTPS := 52.4
 	ctx := sdk.StatusBarContext{
 		Project: sdk.StatusBarProjectContext{
@@ -170,6 +171,7 @@ func TestBuiltinRenderers(t *testing.T) {
 		},
 		Metrics: &sdk.StatusBarMetricsContext{
 			TTFTMs:    &ttft,
+			TPS:       &tps,
 			LiveTPS:   &liveTPS,
 			Streaming: true,
 		},
@@ -181,20 +183,46 @@ func TestBuiltinRenderers(t *testing.T) {
 	}
 
 	ttftItem := renderBuiltinItem("builtin.ttft", ctx, "left", "zh-CN")
-	if ttftItem == nil || ttftItem.Tone != "warning" || ttftItem.Text != "TTFT 1.8s" {
+	if ttftItem == nil || ttftItem.Tone != "neutral" || ttftItem.Dot || ttftItem.Streaming || ttftItem.Text != "TTFT 1.8s" {
 		t.Fatalf("unexpected ttft item: %+v", ttftItem)
 	}
 
-	// When a new step is waiting for its first token, waiting state takes precedence
-	// over the previous step's TTFTMs.
+	// Even high TTFT values keep neutral styling without warning/danger color switches.
+	slowTTFT := int64(5200)
+	slowCtx := ctx
+	slowMetrics := *ctx.Metrics
+	slowMetrics.TTFTMs = &slowTTFT
+	slowCtx.Metrics = &slowMetrics
+	slowItem := renderBuiltinItem("builtin.ttft", slowCtx, "left", "zh-CN")
+	if slowItem == nil || slowItem.Tone != "neutral" || slowItem.Dot || slowItem.Streaming || slowItem.Text != "TTFT 5.2s" {
+		t.Fatalf("expected high TTFT to stay neutral without style change, got %+v", slowItem)
+	}
+
+	// While a new step waits for its first token, TTFT must keep the previous completed value
+	// without switching to a primary/dot/streaming waiting state.
 	waiting := int64(2300)
 	waitingCtx := ctx
 	waitingMetrics := *ctx.Metrics
 	waitingMetrics.WaitingFirstTokenMs = &waiting
 	waitingCtx.Metrics = &waitingMetrics
 	waitingItem := renderBuiltinItem("builtin.ttft", waitingCtx, "left", "zh-CN")
-	if waitingItem == nil || !waitingItem.Streaming || !waitingItem.Dot || waitingItem.Tone != "primary" || waitingItem.Text != "TTFT 2.3s…" {
-		t.Fatalf("expected waiting TTFT state to take precedence over previous TTFT, got %+v", waitingItem)
+	if waitingItem == nil || waitingItem.Streaming || waitingItem.Dot || waitingItem.Tone != "neutral" || waitingItem.Text != "TTFT 1.8s" {
+		t.Fatalf("expected waiting state to preserve previous TTFT neutrally, got %+v", waitingItem)
+	}
+
+	// Before any step has completed (TTFTMs == nil), waiting state renders nothing.
+	firstWaitCtx := ctx
+	firstWaitMetrics := sdk.StatusBarMetricsContext{
+		WaitingFirstTokenMs: &waiting,
+		LiveTPS:             &liveTPS,
+		Streaming:           true,
+	}
+	firstWaitCtx.Metrics = &firstWaitMetrics
+	if item := renderBuiltinItem("builtin.ttft", firstWaitCtx, "left", "zh-CN"); item != nil {
+		t.Fatalf("expected nil TTFT before first completed value, got %+v", item)
+	}
+	if item := renderBuiltinItem("builtin.tps", firstWaitCtx, "left", "en"); item != nil {
+		t.Fatalf("expected nil TPS when only LiveTPS is present, got %+v", item)
 	}
 
 	modelItem := renderBuiltinItem("builtin.model", ctx, "right", "en")
@@ -202,9 +230,10 @@ func TestBuiltinRenderers(t *testing.T) {
 		t.Fatalf("expected builtin.model icon cpu, got %+v", modelItem)
 	}
 
+	// TPS ignores live streaming estimates and keeps the last completed exact TPS neutrally.
 	tpsItem := renderBuiltinItem("builtin.tps", ctx, "left", "en")
-	if tpsItem == nil || !tpsItem.Streaming || !tpsItem.Dot || tpsItem.Tone != "primary" || !strings.Contains(tpsItem.Text, "52.4") {
-		t.Fatalf("unexpected streaming tps item: %+v", tpsItem)
+	if tpsItem == nil || tpsItem.Streaming || tpsItem.Dot || tpsItem.Tone != "neutral" || tpsItem.Text != "60.0 tok/s" {
+		t.Fatalf("unexpected lazy tps item: %+v", tpsItem)
 	}
 
 	ctxItem := renderBuiltinItem("builtin.context", ctx, "left", "en")
@@ -326,6 +355,7 @@ func TestServiceStreamingCachingAndErrorIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = svc.Stop(context.Background()) }()
 
 	// Simulate streaming progress and step completion.
 	started := now.UnixMilli()
@@ -362,10 +392,10 @@ func TestServiceStreamingCachingAndErrorIsolation(t *testing.T) {
 	for _, item := range update1.Items {
 		switch item.ID {
 		case "builtin.ttft":
-			sawTTFT = item.Text == "TTFT 600ms"
+			sawTTFT = item.Text == "TTFT 600ms" && item.Tone == "neutral" && !item.Dot && !item.Streaming
 		case "builtin.tps":
 			// 120 exact output tokens over 2.0s => 60.0 tok/s
-			sawTPS = strings.Contains(item.Text, "60.0") && !item.Streaming
+			sawTPS = strings.Contains(item.Text, "60.0") && item.Tone == "neutral" && !item.Dot && !item.Streaming
 		case "plugin:quota:rem":
 			sawQuota = item.Text == "Quota 82%" && item.Align == "right"
 		}
@@ -412,7 +442,7 @@ func TestServiceStreamingCachingAndErrorIsolation(t *testing.T) {
 	}
 }
 
-func TestBuiltinTTFTWaitingStateAfterPreviousStepAndShowCostGuard(t *testing.T) {
+func TestBuiltinTTFTAndTPSLazyUpdateAndShowCostGuard(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
@@ -452,8 +482,18 @@ func TestBuiltinTTFTWaitingStateAfterPreviousStepAndShowCostGuard(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = svc.Stop(context.Background()) }()
 
-	// Step 1 finishes with 500ms TTFT.
+	findItem := func(items []ItemView, id string) *ItemView {
+		for i := range items {
+			if items[i].ID == id {
+				return &items[i]
+			}
+		}
+		return nil
+	}
+
+	// Step 1 finishes with 500ms TTFT and 50.0 tok/s (50 tokens over 1.0s).
 	step1Start := now.UnixMilli()
 	step1First := step1Start + 500
 	svc.ReportStepProgress("prj_c", "thr_c", modelstep.Progress{
@@ -463,8 +503,19 @@ func TestBuiltinTTFTWaitingStateAfterPreviousStepAndShowCostGuard(t *testing.T) 
 		TotalEstTokens: 50,
 		Done:           true,
 	})
+	// Clear pending timer from Step 1 so we can assert subsequent in-flight updates schedule nothing.
+	svc.mu.Lock()
+	if p, ok := svc.pending["thr_c"]; ok {
+		if p.timer != nil {
+			p.timer.Stop()
+		}
+		delete(svc.pending, "thr_c")
+	}
+	svc.mu.Unlock()
 
-	// Step 2 begins and waits 1.4s for first token; TTFT must show waiting state instead of stale 500ms.
+	// Step 2 begins, waits 1.4s for first token, then streams tokens, then aborts.
+	// Throughout waiting, streaming, and abort, no intermediate render is scheduled
+	// and both TTFT and TPS keep Step 1's completed values in neutral style.
 	now = now.Add(3 * time.Second)
 	step2Start := now.UnixMilli()
 	svc.ReportStepProgress("prj_c", "thr_c", modelstep.Progress{
@@ -472,32 +523,71 @@ func TestBuiltinTTFTWaitingStateAfterPreviousStepAndShowCostGuard(t *testing.T) 
 		Now:       step2Start,
 	})
 	now = now.Add(1400 * time.Millisecond)
+	step2First := now.UnixMilli()
+	svc.ReportStepProgress("prj_c", "thr_c", modelstep.Progress{
+		StartedAt:      step2Start,
+		FirstOutputAt:  &step2First,
+		Now:            step2First + 600,
+		DeltaTokens:    60,
+		TotalEstTokens: 60,
+	})
+
+	svc.mu.Lock()
+	hasPendingDuringStream := svc.pending["thr_c"] != nil
+	svc.mu.Unlock()
+	if hasPendingDuringStream {
+		t.Fatal("expected no status bar render scheduled during waiting/streaming")
+	}
 
 	updateHiddenCost, err := svc.Refresh(t.Context(), "thr_c", "", false)
 	if err != nil {
 		t.Fatalf("Refresh failed: %v", err)
 	}
-	var ttftText string
-	var sawCost bool
-	for _, item := range updateHiddenCost.Items {
-		if item.ID == "builtin.ttft" {
-			ttftText = item.Text
-			if !item.Streaming || !item.Dot || item.Tone != "primary" {
-				t.Fatalf("expected waiting TTFT streaming/dot/primary, got %+v", item)
-			}
-		}
-		if item.ID == "builtin.cost" {
-			sawCost = true
-		}
+	ttftItem := findItem(updateHiddenCost.Items, "builtin.ttft")
+	if ttftItem == nil || ttftItem.Text != "TTFT 500ms" || ttftItem.Tone != "neutral" || ttftItem.Dot || ttftItem.Streaming {
+		t.Fatalf("expected previous TTFT 500ms preserved neutrally during stream, got %+v", ttftItem)
 	}
-	if ttftText != "TTFT 1.4s…" {
-		t.Fatalf("expected waiting TTFT 1.4s…, got %q (items=%+v)", ttftText, updateHiddenCost.Items)
+	tpsItem := findItem(updateHiddenCost.Items, "builtin.tps")
+	if tpsItem == nil || tpsItem.Text != "50.0 tok/s" || tpsItem.Tone != "neutral" || tpsItem.Dot || tpsItem.Streaming {
+		t.Fatalf("expected previous TPS 50.0 tok/s preserved neutrally during stream, got %+v", tpsItem)
 	}
-	if sawCost {
+	if findItem(updateHiddenCost.Items, "builtin.cost") != nil {
 		t.Fatalf("expected builtin.cost omitted when models.showCost is false, got %+v", updateHiddenCost.Items)
 	}
 
-	// Enable models.showCost and verify builtin.cost now renders.
+	// Aborting Step 2 also leaves Step 1's values untouched and schedules no render.
+	svc.ReportStepProgress("prj_c", "thr_c", modelstep.Progress{
+		StartedAt: step2Start,
+		Now:       step2First + 900,
+		Aborted:   true,
+	})
+	svc.mu.Lock()
+	hasPendingAfterAbort := svc.pending["thr_c"] != nil
+	svc.mu.Unlock()
+	if hasPendingAfterAbort {
+		t.Fatal("expected no status bar render scheduled on aborted step")
+	}
+
+	// Step 3 completes with 4.5s TTFT and 80.0 tok/s (160 tokens over 2.0s).
+	// Both values silently replace the previous numbers while staying neutral.
+	now = now.Add(5 * time.Second)
+	step3Start := now.UnixMilli()
+	step3First := step3Start + 4500
+	svc.ReportStepProgress("prj_c", "thr_c", modelstep.Progress{
+		StartedAt:     step3Start,
+		FirstOutputAt: &step3First,
+		Now:           step3First + 2000,
+		Done:          true,
+		Usage:         &core.TokenUsage{Input: 1000, Output: 160},
+	})
+	svc.mu.Lock()
+	hasPendingAfterDone := svc.pending["thr_c"] != nil
+	svc.mu.Unlock()
+	if !hasPendingAfterDone {
+		t.Fatal("expected status bar render scheduled when step finishes")
+	}
+
+	// Enable models.showCost and verify builtin.cost now renders alongside updated TTFT/TPS.
 	if _, err := store.UpdateModels(settings.Object{
 		"providers": []any{},
 		"models":    []any{},
@@ -509,13 +599,16 @@ func TestBuiltinTTFTWaitingStateAfterPreviousStepAndShowCostGuard(t *testing.T) 
 	if err != nil {
 		t.Fatalf("Refresh with showCost failed: %v", err)
 	}
-	sawCost = false
-	for _, item := range updateShownCost.Items {
-		if item.ID == "builtin.cost" && item.Text == "$0.42" {
-			sawCost = true
-		}
+	ttftAfter := findItem(updateShownCost.Items, "builtin.ttft")
+	if ttftAfter == nil || ttftAfter.Text != "TTFT 4.5s" || ttftAfter.Tone != "neutral" || ttftAfter.Dot || ttftAfter.Streaming {
+		t.Fatalf("expected updated TTFT 4.5s in neutral style, got %+v", ttftAfter)
 	}
-	if !sawCost {
+	tpsAfter := findItem(updateShownCost.Items, "builtin.tps")
+	if tpsAfter == nil || tpsAfter.Text != "80.0 tok/s" || tpsAfter.Tone != "neutral" || tpsAfter.Dot || tpsAfter.Streaming {
+		t.Fatalf("expected updated TPS 80.0 tok/s in neutral style, got %+v", tpsAfter)
+	}
+	costItem := findItem(updateShownCost.Items, "builtin.cost")
+	if costItem == nil || costItem.Text != "$0.42" {
 		t.Fatalf("expected builtin.cost $0.42 when models.showCost is true, got %+v", updateShownCost.Items)
 	}
 }

@@ -9,7 +9,11 @@ import { pluginsChanged } from '../plugin-config'
 import { state } from '../store'
 import ConversationStatusBar from './ConversationStatusBar.vue'
 import StatusBarSettingsView from './StatusBarSettings.vue'
-import { computeVisibleStatusBarItems, defaultBuiltinEntries } from './status-bar-meta'
+import {
+  BUILTIN_STATUS_BAR_LIST,
+  computeVisibleStatusBarItems,
+  defaultBuiltinEntries,
+} from './status-bar-meta'
 
 const wrappers: VueWrapper[] = []
 
@@ -130,15 +134,27 @@ describe('ConversationStatusBar component', () => {
       updatedAt: Date.now(),
       items: [
         makeItem({
+          id: 'builtin.ttft',
+          text: 'TTFT 600ms',
+          tone: 'neutral',
+          dot: false,
+          streaming: false,
+          icon: 'bolt',
+          detail: {
+            title: '首字延迟（TTFT）',
+            rows: [{ label: '首字延迟', value: '600ms' }],
+          },
+        }),
+        makeItem({
           id: 'builtin.tps',
           text: '58.4 tok/s',
-          tone: 'primary',
-          dot: true,
-          streaming: true,
+          tone: 'neutral',
+          dot: false,
+          streaming: false,
           icon: 'gauge',
           detail: {
-            title: '输出速率',
-            rows: [{ label: '当前', value: '58.4 tok/s', tone: 'primary' }],
+            title: '输出速率（TPS）',
+            rows: [{ label: '本步速率', value: '58.4 tok/s' }],
           },
           action: { kind: 'refresh' },
         }),
@@ -165,10 +181,47 @@ describe('ConversationStatusBar component', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-conversation-status-bar]').exists()).toBe(true)
+    const ttftEl = wrapper.find('[data-status-bar-item="builtin.ttft"]')
+    expect(ttftEl.text()).toContain('TTFT 600ms')
+    expect(ttftEl.classes()).toContain('is-neutral')
+    expect(ttftEl.classes()).not.toContain('is-streaming')
+    expect(ttftEl.find('.status-bar-dot').exists()).toBe(false)
+
     const tpsEl = wrapper.find('[data-status-bar-item="builtin.tps"]')
     expect(tpsEl.text()).toContain('58.4 tok/s')
-    expect(tpsEl.classes()).toContain('is-primary')
-    expect(tpsEl.classes()).toContain('is-streaming')
+    expect(tpsEl.classes()).toContain('is-neutral')
+    expect(tpsEl.classes()).not.toContain('is-streaming')
+    expect(tpsEl.find('.status-bar-dot').exists()).toBe(false)
+
+    // Lazy value update replaces text silently without introducing tone/dot/streaming changes.
+    state.statusBar['thr_1'] = {
+      ...state.statusBar['thr_1'],
+      updatedAt: Date.now() + 1000,
+      items: state.statusBar['thr_1'].items.map((item) => {
+        if (item.id === 'builtin.ttft') return { ...item, text: 'TTFT 2.4s' }
+        if (item.id === 'builtin.tps') return { ...item, text: '72.0 tok/s' }
+        return item
+      }),
+    }
+    await flushPromises()
+    expect(wrapper.find('[data-status-bar-item="builtin.ttft"]').text()).toContain('TTFT 2.4s')
+    expect(wrapper.find('[data-status-bar-item="builtin.ttft"]').classes()).toContain('is-neutral')
+    expect(wrapper.find('[data-status-bar-item="builtin.ttft"]').classes()).not.toContain(
+      'is-streaming',
+    )
+    expect(wrapper.find('[data-status-bar-item="builtin.tps"]').text()).toContain('72.0 tok/s')
+    expect(wrapper.find('[data-status-bar-item="builtin.tps"]').classes()).toContain('is-neutral')
+    expect(wrapper.find('[data-status-bar-item="builtin.tps"]').classes()).not.toContain(
+      'is-streaming',
+    )
+
+    // Settings preview metadata also keeps TTFT and TPS in calm neutral tone.
+    expect(BUILTIN_STATUS_BAR_LIST.find((item) => item.id === 'builtin.ttft')?.previewTone).toBe(
+      'neutral',
+    )
+    expect(BUILTIN_STATUS_BAR_LIST.find((item) => item.id === 'builtin.tps')?.previewTone).toBe(
+      'neutral',
+    )
 
     // Click direct-action item without detail => opens statusBar settings tab.
     await wrapper.find('[data-status-bar-item="plugin:quota:rem"]').trigger('click')

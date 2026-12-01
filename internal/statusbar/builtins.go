@@ -162,80 +162,44 @@ func renderBuiltinItem(id string, ctx sdk.StatusBarContext, align string, locale
 	switch id {
 	case "builtin.ttft":
 		m := ctx.Metrics
-		if m == nil {
+		if m == nil || m.TTFTMs == nil {
 			return nil
 		}
-		if m.Streaming && m.WaitingFirstTokenMs != nil {
-			wait := *m.WaitingFirstTokenMs
-			text := "TTFT …"
-			if wait >= 1000 {
-				text = "TTFT " + formatDurationShort(wait, en) + "…"
-			}
-			return &ItemView{
-				ID:         id,
-				ProviderID: id,
-				Text:       text,
-				Tone:       "primary",
-				Dot:        true,
-				Icon:       "bolt",
-				Align:      align,
-				Streaming:  true,
-				Tooltip:    ltext(en, "正在等待模型返回首字", "Waiting for first token"),
-				Detail: &DetailView{
-					Title: ltext(en, "首字延迟（TTFT）", "Time to First Token"),
-					Rows: []DetailRowView{
-						{Label: ltext(en, "状态", "Status"), Value: ltext(en, "等待首字中", "Waiting for first token"), Tone: "primary"},
-						{Label: ltext(en, "已等待", "Elapsed"), Value: formatDurationShort(wait, en)},
-					},
-				},
-			}
+		val := formatDurationShort(*m.TTFTMs, en)
+		rows := []DetailRowView{
+			{Label: ltext(en, "首字延迟", "Time to first token"), Value: val},
 		}
-		if m.TTFTMs != nil {
-			ms := *m.TTFTMs
-			tone := "neutral"
-			switch {
-			case ms > 4000:
-				tone = "danger"
-			case ms >= 1500:
-				tone = "warning"
-			}
-			val := formatDurationShort(ms, en)
-			rows := []DetailRowView{
-				{Label: ltext(en, "首字延迟", "Time to first token"), Value: val, Tone: tone},
-			}
-			if m.StepDurationMs != nil && *m.StepDurationMs > 0 {
-				rows = append(rows, DetailRowView{
-					Label: ltext(en, "本步耗时", "Step duration"),
-					Value: formatDurationShort(*m.StepDurationMs, en),
-				})
-			}
-			if m.TurnDurationMs != nil && *m.TurnDurationMs > 0 {
-				rows = append(rows, DetailRowView{
-					Label: ltext(en, "当前回合耗时", "Turn duration"),
-					Value: formatDurationShort(*m.TurnDurationMs, en),
-				})
-			}
-			if m.Steps > 0 {
-				rows = append(rows, DetailRowView{
-					Label: ltext(en, "已完成步数", "Steps"),
-					Value: strconv.Itoa(m.Steps),
-				})
-			}
-			return &ItemView{
-				ID:         id,
-				ProviderID: id,
-				Text:       "TTFT " + val,
-				Tone:       tone,
-				Icon:       "bolt",
-				Align:      align,
-				Tooltip:    ltext(en, "首字延迟 "+val, "Time to first token "+val),
-				Detail: &DetailView{
-					Title: ltext(en, "首字延迟（TTFT）", "Time to First Token"),
-					Rows:  rows,
-				},
-			}
+		if m.StepDurationMs != nil && *m.StepDurationMs > 0 {
+			rows = append(rows, DetailRowView{
+				Label: ltext(en, "本步耗时", "Step duration"),
+				Value: formatDurationShort(*m.StepDurationMs, en),
+			})
 		}
-		return nil
+		if m.TurnDurationMs != nil && *m.TurnDurationMs > 0 {
+			rows = append(rows, DetailRowView{
+				Label: ltext(en, "当前回合耗时", "Turn duration"),
+				Value: formatDurationShort(*m.TurnDurationMs, en),
+			})
+		}
+		if m.Steps > 0 {
+			rows = append(rows, DetailRowView{
+				Label: ltext(en, "已完成步数", "Steps"),
+				Value: strconv.Itoa(m.Steps),
+			})
+		}
+		return &ItemView{
+			ID:         id,
+			ProviderID: id,
+			Text:       "TTFT " + val,
+			Tone:       "neutral",
+			Icon:       "bolt",
+			Align:      align,
+			Tooltip:    ltext(en, "首字延迟 "+val, "Time to first token "+val),
+			Detail: &DetailView{
+				Title: ltext(en, "首字延迟（TTFT）", "Time to First Token"),
+				Rows:  rows,
+			},
+		}
 
 	case "builtin.tps":
 		m := ctx.Metrics
@@ -244,12 +208,7 @@ func renderBuiltinItem(id string, ctx sdk.StatusBarContext, align string, locale
 		}
 		var displayTPS float64
 		hasTPS := false
-		isLive := false
-		if m.Streaming && m.LiveTPS != nil && *m.LiveTPS > 0 {
-			displayTPS = *m.LiveTPS
-			hasTPS = true
-			isLive = true
-		} else if m.TPS != nil && *m.TPS > 0 {
+		if m.TPS != nil && *m.TPS > 0 {
 			displayTPS = *m.TPS
 			hasTPS = true
 		} else if m.AvgTPS != nil && *m.AvgTPS > 0 {
@@ -260,21 +219,10 @@ func renderBuiltinItem(id string, ctx sdk.StatusBarContext, align string, locale
 			return nil
 		}
 		formatted := formatTPSValue(displayTPS) + " tok/s"
-		tone := "neutral"
-		if isLive {
-			tone = "primary"
-		}
 		rows := []DetailRowView{}
-		if isLive {
-			rows = append(rows, DetailRowView{
-				Label: ltext(en, "实时估算速率", "Live estimate"),
-				Value: formatted,
-				Tone:  "primary",
-			})
-		}
 		if m.TPS != nil && *m.TPS > 0 {
 			rows = append(rows, DetailRowView{
-				Label: ltext(en, "上步精确速率", "Last step exact"),
+				Label: ltext(en, "本步速率", "Step speed"),
 				Value: formatTPSValue(*m.TPS) + " tok/s",
 			})
 		}
@@ -300,11 +248,9 @@ func renderBuiltinItem(id string, ctx sdk.StatusBarContext, align string, locale
 			ID:         id,
 			ProviderID: id,
 			Text:       formatted,
-			Tone:       tone,
-			Dot:        isLive,
+			Tone:       "neutral",
 			Icon:       "gauge",
 			Align:      align,
-			Streaming:  isLive,
 			Tooltip: ltext(
 				en,
 				"输出速率 "+formatted,
