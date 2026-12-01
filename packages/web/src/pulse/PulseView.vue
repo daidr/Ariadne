@@ -36,6 +36,7 @@ import {
   clamp,
   computeFetchBounds,
   computeLiveViewport,
+  computePulseTickIntervalMs,
   DEFAULT_LABEL_COL_WIDTH,
   filterAndPartitionLanes,
   isActiveLane,
@@ -47,6 +48,7 @@ import {
   needsRefetch,
   resolveLaneAttentions,
   resolveLaneThreadSummary,
+  resolveSpanVisualKind,
   WINDOW_DURATION_MS,
   type PulseFilter,
   type PulseNarrowTab,
@@ -116,6 +118,8 @@ const viewport = ref<PulseViewport>(computeLiveViewport(nowMs.value, WINDOW_DURA
 const snapshot = shallowRef<PulseSnapshot | null>(null)
 const loading = ref(true)
 const problem = ref<string | null>(null)
+const mounted = ref(false)
+const pageHidden = ref(typeof document !== 'undefined' ? document.hidden : false)
 
 let fetchedFrom = 0
 let fetchedTo = 0
@@ -142,7 +146,10 @@ watch(nowMs, (next) => {
 })
 
 watch(hovering, (isHovering) => {
-  if (!isHovering) canvasNowMs.value = nowMs.value
+  if (!isHovering) {
+    advanceClock()
+    canvasNowMs.value = nowMs.value
+  }
 })
 
 const currentProjectName = computed(
@@ -314,6 +321,118 @@ const showQuietWindowHint = computed(
     partitioned.value.completed.length === 0 &&
     (snapshot.value?.spans.length ?? 0) === 0,
 )
+
+const hasRunningSpan = computed(() =>
+  (snapshot.value?.spans ?? []).some((span) => span.endedAt === null),
+)
+
+const hasWaitingBadge = computed(() =>
+  (snapshot.value?.lanes ?? []).some(
+    (lane) => lane.stage === 'answer' || lane.attentionId !== null,
+  ),
+)
+
+const hasReturnBand = computed(
+  () => snapshot.value !== null && snapshot.value.lastReturnedAt !== null,
+)
+
+const selectedActiveSpan = computed<PulseSpan | null>(() => {
+  if (!selectedLane.value) return null
+  if (selectedSpanId.value !== null) {
+    const found = selectedSpans.value.find((span) => span.id === selectedSpanId.value)
+    if (found) return found
+  }
+  return selectedSpans.value.at(-1) ?? null
+})
+
+const selectedHasRunningSpan = computed(() => selectedActiveSpan.value?.endedAt === null)
+
+const latestLiveTimerStartMs = computed<number | null>(() => {
+  const data = snapshot.value
+  if (!data) return null
+  let latest: number | null = null
+  const bump = (ts: number) => {
+    if (latest === null || ts > latest) latest = ts
+  }
+
+  if (selectedActiveSpan.value?.endedAt === null) {
+    bump(selectedActiveSpan.value.startedAt)
+  }
+
+  for (const lane of data.lanes) {
+    const spans = spansByConversation.value.get(lane.conversationId) ?? []
+    if (lane.stage === 'answer' || lane.attentionId !== null) {
+      const openSpan = spans.findLast((span) => span.endedAt === null)
+      bump(openSpan?.startedAt ?? lane.activeAt)
+    }
+    if (isNarrow.value) {
+      const last = spans.at(-1)
+      if (last && last.endedAt === null) bump(last.startedAt)
+    } else {
+      for (const span of spans) {
+        if (span.endedAt === null && resolveSpanVisualKind(span, lane.role) === 'waiting_user') {
+          bump(span.startedAt)
+        }
+      }
+    }
+  }
+
+  return latest
+})
+
+const hasSubMinuteLiveTimer = computed(() => {
+  const latestStart = latestLiveTimerStartMs.value
+  if (latestStart === null) return false
+  return nowMs.value - latestStart < 60_000
+})
+
+const tickIntervalMs = computed(() =>
+  computePulseTickIntervalMs({
+    hidden: pageHidden.value,
+    hasSnapshot: snapshot.value !== null,
+    isEmptyCanvas: emptyWindow.value,
+    isNarrow: isNarrow.value,
+    hovering: hovering.value,
+    following: following.value,
+    nowMs: nowMs.value,
+    viewStart: viewport.value.viewStart,
+    viewEnd: viewport.value.viewEnd,
+    hasRunningSpan: hasRunningSpan.value,
+    hasWaitingBadge: hasWaitingBadge.value,
+    hasReturnBand: hasReturnBand.value,
+    hasSubMinuteLiveTimer: hasSubMinuteLiveTimer.value,
+    selectedHasRunningSpan: selectedHasRunningSpan.value,
+  }),
+)
+
+function advanceClock() {
+  const nextNow = currentServerNow()
+  if (nextNow <= nowMs.value) return
+  nowMs.value = nextNow
+  if (isNarrow.value && following.value && !hovering.value) {
+    const len = viewport.value.viewEnd - viewport.value.viewStart
+    viewport.value = computeLiveViewport(nextNow, len)
+  }
+}
+
+function clearTickTimer() {
+  if (tickInterval !== undefined) {
+    clearInterval(tickInterval)
+    tickInterval = undefined
+  }
+}
+
+function handleVisibilityChange() {
+  const hidden = typeof document !== 'undefined' ? document.hidden : false
+  const wasHidden = pageHidden.value
+  pageHidden.value = hidden
+  if (wasHidden && !hidden) {
+    advanceClock()
+    if (!hovering.value) {
+      canvasNowMs.value = nowMs.value
+    }
+  }
+}
 
 const emptyConcurrency = { slots: 0, current: 0, peak: 0, points: [] }
 
@@ -591,26 +710,40 @@ watch(
   },
 )
 
+watch([mounted, tickIntervalMs], ([isMounted, intervalMs], [wasMounted, prevIntervalMs]) => {
+  clearTickTimer()
+  if (!isMounted || intervalMs === null) return
+  if (wasMounted && prevIntervalMs === null) {
+    advanceClock()
+    if (!hovering.value) {
+      canvasNowMs.value = nowMs.value
+    }
+  }
+  tickInterval = setInterval(() => {
+    advanceClock()
+  }, intervalMs)
+})
+
 onMounted(() => {
   window.addEventListener('keydown', handleKeyDown)
-  tickInterval = setInterval(() => {
-    const nextNow = Math.max(nowMs.value + 1_000, currentServerNow())
-    const delta = nextNow - nowMs.value
-    nowMs.value = nextNow
-    if (isNarrow.value && following.value && !hovering.value && delta > 0) {
-      const len = viewport.value.viewEnd - viewport.value.viewStart
-      viewport.value = computeLiveViewport(nextNow, len)
-    }
-  }, 1_000)
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    pageHidden.value = document.hidden
+  }
+  mounted.value = true
 })
 
 onUnmounted(() => {
+  mounted.value = false
   window.removeEventListener('keydown', handleKeyDown)
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }
   stopLive()
   clearTimeout(liveTimer)
   clearTimeout(needsMeTimer)
   clearTimeout(panTimer)
-  if (tickInterval !== undefined) clearInterval(tickInterval)
+  clearTickTimer()
   controller.abort()
 })
 </script>

@@ -8,12 +8,15 @@ import type {
   PulseSnapshot,
   ThreadView,
 } from '@ariadne/core'
+import type { GanttDocument, GanttMarker } from '@dou-ui/gantt'
+import { DouScheduler } from '@dou-ui/gantt/scheduler'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { DouConfigProvider } from 'dou-ui'
+import { DouConfigProvider, DouTooltip } from 'dou-ui'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { defineComponent, h, nextTick } from 'vue'
 import { api } from '../api'
 import { douLocale } from '../i18n'
+import { synchronizeServerClock } from '../server-clock'
 import { openMain, state } from '../store'
 import type { WorkspaceLayoutMode } from '../workspace-layout'
 import PulseView from './PulseView.vue'
@@ -23,6 +26,20 @@ const NOW = 1_795_700_000_000
 
 const wrappers: VueWrapper[] = []
 const originalResizeObserver = globalThis.ResizeObserver
+
+function useSyncedFakeTimers(ms = NOW) {
+  vi.useFakeTimers()
+  vi.setSystemTime(ms)
+  synchronizeServerClock(String(ms + 10_000))
+  synchronizeServerClock(String(ms))
+}
+
+function visibleTipText(): string {
+  return Array.from(document.body.querySelectorAll<HTMLElement>('[role="tooltip"]'))
+    .filter((el) => el.style.display !== 'none')
+    .map((el) => el.textContent ?? '')
+    .join(' ')
+}
 
 function stubBox(el: HTMLElement, width: number, height: number, left = 0) {
   Object.defineProperty(el, 'clientWidth', { configurable: true, get: () => width })
@@ -1447,8 +1464,7 @@ describe('PulseView', () => {
   })
 
   test('pauses live now progression while hovering the canvas without disabling follow mode', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(NOW)
+    useSyncedFakeTimers()
     vi.spyOn(api, 'getPulse').mockResolvedValue(makeSnapshot())
     const wrapper = mountPulse('wide')
     await flushPromises()
@@ -1548,8 +1564,7 @@ describe('PulseView', () => {
   })
 
   test('does not loop getPulse when zoomed past 30-day retention in follow mode or panned out of range', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(NOW)
+    useSyncedFakeTimers()
     const DAY = 24 * 60 * 60_000
 
     const getPulse = vi.spyOn(api, 'getPulse').mockImplementation(async (req) => {
@@ -1609,5 +1624,526 @@ describe('PulseView', () => {
     vi.advanceTimersByTime(300)
     await flushPromises()
     expect(getPulse).toHaveBeenCalledTimes(2)
+  })
+
+  test('pauses clock ticks while document is hidden or viewing static history, and resyncs when visible again', async () => {
+    useSyncedFakeTimers()
+    let hidden = false
+    const hiddenDesc = Object.getOwnPropertyDescriptor(document, 'hidden')
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+    try {
+      vi.spyOn(api, 'getPulse').mockResolvedValue(makeSnapshot())
+      const wrapper = mountPulse('wide')
+      await flushPromises()
+      await nextTick()
+
+      const readTodayLeft = () => {
+        const style = wrapper.get('.dou-gantt__body .dou-gantt__today').attributes('style') ?? ''
+        return Number.parseFloat(style.match(/left:\s*([\d.]+)px/)?.[1] ?? '0')
+      }
+      const initialLeft = readTodayLeft()
+
+      // Default 1h window uses a 5s tick cadence so a 1s elapsed check does not churn canvasNowMs.
+      vi.advanceTimersByTime(1_000)
+      await nextTick()
+      expect(readTodayLeft()).toBeCloseTo(initialLeft, 2)
+
+      // Switching the tab to background pauses clock progression completely.
+      hidden = true
+      document.dispatchEvent(new Event('visibilitychange'))
+      await nextTick()
+      vi.advanceTimersByTime(30_000)
+      await nextTick()
+      expect(readTodayLeft()).toBeCloseTo(initialLeft, 2)
+
+      // Returning to foreground immediately catches up to current server time.
+      hidden = false
+      document.dispatchEvent(new Event('visibilitychange'))
+      await nextTick()
+      const afterVisibleLeft = readTodayLeft()
+      expect(afterVisibleLeft).toBeGreaterThan(initialLeft)
+
+      // Viewing static history (not following, no waiting badge, no running span, no return band) stops ticking.
+      const staticSnap = makeSnapshot({
+        lanes: makeSnapshot().lanes.map((l) => ({
+          ...l,
+          stage: l.role === 'coordinator' ? 'idle' : 'done',
+          attentionId: null,
+          completed: l.role !== 'coordinator',
+        })),
+        spans: makeSnapshot().spans.map((s) => ({
+          ...s,
+          endedAt: s.endedAt ?? NOW - 5 * MINUTE,
+        })),
+        lastReturnedAt: null,
+      })
+      vi.spyOn(api, 'getPulse').mockResolvedValue(staticSnap)
+      const canvas = wrapper.findComponent({ name: 'PulseCanvas' })
+      canvas.vm.$emit('update:following', false)
+      canvas.vm.$emit('viewportChange', {
+        start: NOW - 4 * 60 * MINUTE,
+        end: NOW - 3 * 60 * MINUTE,
+        width: 1000,
+      })
+      vi.advanceTimersByTime(300)
+      await flushPromises()
+      await nextTick()
+
+      const beforeIdleHistoryNow = canvas.props('nowMs') as number
+      vi.advanceTimersByTime(60_000)
+      await nextTick()
+      expect(canvas.props('nowMs')).toBe(beforeIdleHistoryNow)
+    } finally {
+      if (hiddenDesc) Object.defineProperty(document, 'hidden', hiddenDesc)
+      else Reflect.deleteProperty(document, 'hidden')
+    }
+  })
+
+  test('keeps GanttDocument stable without running spans or on sub-pixel ticks, and reuses finished tasks on incremental updates', async () => {
+    useSyncedFakeTimers()
+
+    // Case 1: With no running spans, advancing nowMs never rebuilds GanttDocument.
+    const finishedSnap = makeSnapshot({
+      spans: makeSnapshot().spans.map((s) => ({
+        ...s,
+        endedAt: s.endedAt ?? NOW - MINUTE,
+      })),
+    })
+    vi.spyOn(api, 'getPulse').mockResolvedValue(finishedSnap)
+    const finishedWrapper = mountPulse('wide')
+    await flushPromises()
+    await nextTick()
+
+    const finishedScheduler = finishedWrapper.findComponent(DouScheduler)
+    const initialFinishedDoc = finishedScheduler.props('modelValue') as GanttDocument
+    vi.advanceTimersByTime(30_000)
+    await nextTick()
+    expect(finishedScheduler.props('modelValue')).toBe(initialFinishedDoc)
+
+    // Case 2: With running spans (all > 1m old), sub-2px ticks keep GanttDocument intact;
+    // crossing the visual threshold updates running tasks while reusing finished task references.
+    vi.spyOn(api, 'getPulse').mockResolvedValue(makeSnapshot())
+    const liveWrapper = mountPulse('wide')
+    await flushPromises()
+    await nextTick()
+
+    const liveScheduler = liveWrapper.findComponent(DouScheduler)
+    const doc0 = liveScheduler.props('modelValue') as GanttDocument
+    const finishedTask1Before = doc0.tasks.find((task) => task.id === '1')
+    const finishedTask2Before = doc0.tasks.find((task) => task.id === '2')
+    const runningTaskBefore = doc0.tasks.find((task) => task.id === '6')
+    expect(finishedTask1Before).toBeDefined()
+    expect(finishedTask2Before).toBeDefined()
+    expect(runningTaskBefore).toBeDefined()
+
+    // 5s advances nowMs by 1 tick (< 2px at 1h scale over ~752px chart width) -> doc stays identical.
+    vi.advanceTimersByTime(5_000)
+    await nextTick()
+    expect(liveScheduler.props('modelValue')).toBe(doc0)
+
+    // 15s total crosses >= 2px -> running task advances while finished tasks keep exact object identity.
+    vi.advanceTimersByTime(10_000)
+    await nextTick()
+    const doc1 = liveScheduler.props('modelValue') as GanttDocument
+    expect(doc1).not.toBe(doc0)
+    expect(doc1.tasks.find((task) => task.id === '1')).toBe(finishedTask1Before)
+    expect(doc1.tasks.find((task) => task.id === '2')).toBe(finishedTask2Before)
+    const runningTaskAfter = doc1.tasks.find((task) => task.id === '6')
+    expect(runningTaskAfter).not.toBe(runningTaskBefore)
+    expect(Number(runningTaskAfter?.end)).toBeGreaterThan(Number(runningTaskBefore?.end))
+  })
+
+  test('keeps scheduler markers stable across same-day pan and zoom viewport updates and reuses static event markers across day spans', async () => {
+    vi.spyOn(api, 'getPulse').mockResolvedValue(makeSnapshot())
+    const wrapper = mountPulse('wide')
+    await flushPromises()
+    await nextTick()
+
+    const canvas = wrapper.findComponent({ name: 'PulseCanvas' })
+    const scheduler = wrapper.findComponent(DouScheduler)
+    const initialMarkers = scheduler.props('markers') as GanttMarker[]
+    const initialEventMarker = initialMarkers.find((m) => m.id?.startsWith('ev:'))
+    expect(initialEventMarker).toBeDefined()
+
+    // Same-day pans and zooms must not rebuild schedulerMarkers at all.
+    canvas.vm.$emit('viewportChange', {
+      start: NOW - 50 * MINUTE,
+      end: NOW + 10 * MINUTE,
+      width: 1000,
+    })
+    await nextTick()
+    expect(scheduler.props('markers')).toBe(initialMarkers)
+
+    canvas.vm.$emit('viewportChange', {
+      start: NOW - 30 * MINUTE,
+      end: NOW,
+      width: 1000,
+    })
+    await nextTick()
+    expect(scheduler.props('markers')).toBe(initialMarkers)
+
+    // Crossing into a multi-day span only updates the return band label and reuses every event marker object.
+    const DAY = 24 * 60 * MINUTE
+    canvas.vm.$emit('viewportChange', {
+      start: NOW - 2 * DAY,
+      end: NOW,
+      width: 1000,
+    })
+    await nextTick()
+    const multiDayMarkers = scheduler.props('markers') as GanttMarker[]
+    expect(multiDayMarkers).not.toBe(initialMarkers)
+    expect(multiDayMarkers.find((m) => m.id === initialEventMarker!.id)).toBe(initialEventMarker)
+  })
+
+  test('mounts a single shared tooltip for concurrency rail bars and handoff arcs while updating hover content dynamically', async () => {
+    useSyncedFakeTimers()
+
+    const points = Array.from({ length: 40 }, (_, index) => ({
+      at: NOW - (45 - index) * MINUTE,
+      active: index % 2 === 0 ? 3 : 1,
+    }))
+    const base = makeSnapshot()
+    const richSnap = makeSnapshot({
+      concurrency: { slots: 3, current: 2, peak: 3, points },
+      handoffs: [
+        ...base.handoffs,
+        {
+          seq: 20,
+          projectId: 'prj_1',
+          at: NOW - 5 * MINUTE,
+          fromConversationId: 'thr_reviewer',
+          toConversationId: 'thr_author',
+          kind: 'review_submitted',
+          label: 'changes_requested',
+        },
+      ],
+    })
+    vi.spyOn(api, 'getPulse').mockResolvedValue(richSnap)
+
+    const wrapper = mountPulse('wide')
+    await flushPromises()
+    await nextTick()
+
+    const bars = wrapper.findAll('.pulse-ribbon-bar')
+    expect(bars.length).toBeGreaterThanOrEqual(20)
+    expect(wrapper.findAll('[data-pulse-handoff-arc]')).toHaveLength(2)
+
+    // Rail bars and handoff arcs share one DouTooltip each instead of mounting per-bar/per-arc popups.
+    const railTrack = wrapper.get('.pulse-rail-track')
+    const allTooltips = wrapper.findAllComponents(DouTooltip)
+    const railAndHandoffTooltips = allTooltips.filter((tip) => Boolean(tip.props('followCursor')))
+    expect(railAndHandoffTooltips).toHaveLength(2)
+
+    // Hovering two different bars updates the single shared tooltip without mounting extra instances.
+    const fullBar = bars.find((bar) => bar.classes().includes('is-full'))
+    const normalBar = bars.find((bar) => bar.classes().includes('is-normal'))
+    expect(fullBar).toBeDefined()
+    expect(normalBar).toBeDefined()
+
+    fullBar!.element.dispatchEvent(
+      new PointerEvent('pointerover', { pointerType: 'mouse', bubbles: true }),
+    )
+    vi.advanceTimersByTime(100)
+    await nextTick()
+    expect(visibleTipText()).toContain('3 / 3')
+
+    // Moving directly to a normal bar updates the shared tooltip content immediately.
+    normalBar!.element.dispatchEvent(
+      new PointerEvent('pointerover', { pointerType: 'mouse', bubbles: true }),
+    )
+    await nextTick()
+    expect(visibleTipText()).toContain('1 / 3')
+
+    // Leaving the rail track hides the tooltip after the hide delay.
+    railTrack.element.dispatchEvent(
+      new PointerEvent('pointerleave', { pointerType: 'mouse', bubbles: false }),
+    )
+    vi.advanceTimersByTime(60)
+    await nextTick()
+    expect(visibleTipText().trim()).toBe('')
+
+    // Hovering handoff arcs reuses the single shared SVG tooltip and switches content per arc.
+    const handoffHits = wrapper.findAll('.pulse-handoff-hit')
+    expect(handoffHits).toHaveLength(2)
+    handoffHits[0]!.element.dispatchEvent(
+      new PointerEvent('pointerover', { pointerType: 'mouse', bubbles: true }),
+    )
+    vi.advanceTimersByTime(100)
+    await nextTick()
+    expect(visibleTipText()).toContain('请求审阅')
+
+    handoffHits[1]!.element.dispatchEvent(
+      new PointerEvent('pointerover', { pointerType: 'mouse', bubbles: true }),
+    )
+    await nextTick()
+    expect(visibleTipText()).toContain('changes_requested')
+
+    wrapper
+      .get('[data-pulse-handoff-svg]')
+      .element.dispatchEvent(
+        new PointerEvent('pointerleave', { pointerType: 'mouse', bubbles: false }),
+      )
+    vi.advanceTimersByTime(60)
+    await nextTick()
+    expect(visibleTipText().trim()).toBe('')
+  })
+
+  test('keeps tick progression aligned with server time instead of pushing nowMs into the future after mid-interval sync', async () => {
+    useSyncedFakeTimers()
+    vi.spyOn(api, 'getPulse').mockImplementation(async () =>
+      makeSnapshot({ serverNowMs: Date.now() }),
+    )
+
+    const wrapper = mountPulse('wide')
+    await flushPromises()
+    await nextTick()
+
+    // Switch to 24h window so tick interval relaxes to 30s.
+    const dayOption = wrapper.findAll('label, button').find((el) => el.text().trim() === '24h')
+    expect(dayOption).toBeDefined()
+    const radio = dayOption!.find('input[type="radio"]')
+    if (radio.exists()) await radio.setValue(true)
+    else await dayOption!.trigger('click')
+    await flushPromises()
+    await nextTick()
+
+    const canvas = wrapper.findComponent({ name: 'PulseCanvas' })
+
+    // Mid-interval (20s into the 30s timer), snapToNow syncs nowMs to NOW + 20s.
+    vi.advanceTimersByTime(20_000)
+    await wrapper.get('[data-pulse-follow]').trigger('click')
+    await nextTick()
+    expect(canvas.props('nowMs')).toBe(NOW + 20_000)
+
+    // When the 30s interval fires 10s later, nowMs must match server time (NOW + 30s), never NOW + 50s.
+    vi.advanceTimersByTime(10_000)
+    await nextTick()
+    expect(canvas.props('nowMs')).toBe(NOW + 30_000)
+
+    // Another full interval stays aligned with server time without cumulative forward drift.
+    vi.advanceTimersByTime(30_000)
+    await nextTick()
+    expect(canvas.props('nowMs')).toBe(NOW + 60_000)
+  })
+
+  test('commits running task and finished concurrency rail bounds against the new snapshot timestamp rather than a stale nowMs prop', async () => {
+    useSyncedFakeTimers()
+    const initialSnap = makeSnapshot({
+      serverNowMs: NOW,
+      concurrency: {
+        slots: 3,
+        current: 0,
+        peak: 1,
+        points: [
+          { at: NOW - 20 * MINUTE, active: 1 },
+          { at: NOW - 10 * MINUTE, active: 0 },
+        ],
+      },
+      spans: makeSnapshot().spans.map((span) => ({
+        ...span,
+        endedAt: span.endedAt ?? NOW - 10 * MINUTE,
+      })),
+    })
+
+    // Second snapshot arrives 3s later (< 2px at 1h scale) with a new running span and a newly completed burst.
+    const T1 = NOW + 3_000
+    const nextSnap = makeSnapshot({
+      serverNowMs: T1,
+      concurrency: {
+        slots: 3,
+        current: 0,
+        peak: 3,
+        points: [
+          { at: NOW - 20 * MINUTE, active: 1 },
+          { at: NOW - 10 * MINUTE, active: 0 },
+          { at: NOW + 1_000, active: 3 },
+          { at: T1, active: 0 },
+        ],
+      },
+      spans: [
+        ...initialSnap.spans,
+        {
+          id: 901,
+          conversationId: 'thr_author',
+          projectId: 'prj_1',
+          stage: 'working',
+          occupiesSlot: false,
+          startedAt: NOW - 2 * MINUTE,
+          endedAt: null,
+          label: '新启动的任务',
+          seqStart: 90,
+          seqEnd: null,
+        },
+      ],
+    })
+
+    let currentSnap = initialSnap
+    vi.spyOn(api, 'getPulse').mockImplementation(async () => currentSnap)
+
+    const wrapper = mountPulse('wide')
+    await flushPromises()
+    await nextTick()
+
+    expect(wrapper.findAll('.pulse-ribbon-bar.is-full')).toHaveLength(0)
+
+    // Advance 3s (< 2px) and trigger a fresh snapshot load via stream reconnect.
+    vi.advanceTimersByTime(3_000)
+    currentSnap = nextSnap
+    state.stream = 'connecting'
+    await nextTick()
+    state.stream = 'open'
+    await flushPromises()
+    await nextTick()
+
+    const scheduler = wrapper.findComponent(DouScheduler)
+    const doc = scheduler.props('modelValue') as GanttDocument
+    const newRunningTask = doc.tasks.find((task) => task.id === '901')
+    expect(newRunningTask).toBeDefined()
+    expect(newRunningTask?.end).toBe(T1)
+
+    // The newly completed full-concurrency burst [NOW + 1s, T1] must not be clipped at stale NOW.
+    expect(wrapper.findAll('.pulse-ribbon-bar.is-full').length).toBeGreaterThan(0)
+  })
+
+  test('catches up finished concurrency rail bars after unhovering when a snapshot arrived while hovered', async () => {
+    useSyncedFakeTimers()
+    const initialSnap = makeSnapshot({
+      serverNowMs: NOW,
+      concurrency: {
+        slots: 3,
+        current: 0,
+        peak: 1,
+        points: [
+          { at: NOW - 20 * MINUTE, active: 1 },
+          { at: NOW - 15 * MINUTE, active: 0 },
+        ],
+      },
+      spans: makeSnapshot().spans.map((span) => ({
+        ...span,
+        endedAt: span.endedAt ?? NOW - 15 * MINUTE,
+      })),
+    })
+
+    const T1 = NOW + 20_000
+    const burstSnap = makeSnapshot({
+      serverNowMs: T1,
+      concurrency: {
+        slots: 3,
+        current: 0,
+        peak: 3,
+        points: [
+          { at: NOW - 20 * MINUTE, active: 1 },
+          { at: NOW - 15 * MINUTE, active: 0 },
+          { at: NOW + 5_000, active: 3 },
+          { at: NOW + 15_000, active: 0 },
+        ],
+      },
+      spans: initialSnap.spans,
+    })
+
+    let currentSnap = initialSnap
+    vi.spyOn(api, 'getPulse').mockImplementation(async () => currentSnap)
+
+    const wrapper = mountPulse('wide')
+    await flushPromises()
+    await nextTick()
+
+    // Hover canvas so canvasNowMs stays frozen at NOW.
+    await wrapper.get('[data-pulse-canvas]').trigger('pointerenter')
+    await nextTick()
+
+    // While hovered, a new snapshot arrives whose burst happened and finished after NOW.
+    vi.advanceTimersByTime(20_000)
+    currentSnap = burstSnap
+    state.stream = 'connecting'
+    await nextTick()
+    state.stream = 'open'
+    await flushPromises()
+    await nextTick()
+
+    // Still clipped at frozen NOW while hovered.
+    expect(wrapper.findAll('.pulse-ribbon-bar.is-full')).toHaveLength(0)
+
+    // Unhovering catches canvasNowMs up to T1 without changing concurrency/allSpans refs;
+    // the completed burst bar must now render immediately.
+    await wrapper.get('[data-pulse-canvas]').trigger('pointerleave')
+    await nextTick()
+    expect(wrapper.findAll('.pulse-ribbon-bar.is-full').length).toBeGreaterThan(0)
+  })
+
+  test('resets shared handoff and rail tooltips on wheel scroll/zoom and when handoff overlay unmounts and remounts', async () => {
+    useSyncedFakeTimers()
+    const base = makeSnapshot()
+    const points = Array.from({ length: 24 }, (_, index) => ({
+      at: NOW - (30 - index) * MINUTE,
+      active: index % 2 === 0 ? 3 : 1,
+    }))
+    vi.spyOn(api, 'getPulse').mockResolvedValue(
+      makeSnapshot({
+        concurrency: { slots: 3, current: 2, peak: 3, points },
+        handoffs: base.handoffs,
+      }),
+    )
+
+    const wrapper = mountPulse('wide')
+    await flushPromises()
+    await nextTick()
+
+    const scheduler = wrapper.findComponent(DouScheduler)
+    const schedulerVm = scheduler.vm as unknown as {
+      fit: (range?: [number, number]) => void
+    }
+
+    // 1. Open the handoff tooltip by hovering a handoff arc.
+    const hitBefore = wrapper.get('.pulse-handoff-hit')
+    hitBefore.element.dispatchEvent(
+      new PointerEvent('pointerover', { pointerType: 'mouse', bubbles: true }),
+    )
+    vi.advanceTimersByTime(100)
+    await nextTick()
+    expect(visibleTipText()).toContain('请求审阅')
+
+    // Pan/fit the scheduler far into the past so all handoff arcs leave the viewport and overlay unmounts.
+    schedulerVm.fit([NOW - 6 * 60 * MINUTE, NOW - 5 * 60 * MINUTE])
+    await nextTick()
+    expect(wrapper.find('[data-pulse-handoff-svg]').exists()).toBe(false)
+    expect(visibleTipText().trim()).toBe('')
+
+    // Fit back to the live window so overlay remounts: no stale tooltip may pop up automatically.
+    schedulerVm.fit([NOW - 60 * MINUTE, NOW])
+    await nextTick()
+    expect(wrapper.find('[data-pulse-handoff-svg]').exists()).toBe(true)
+    expect(visibleTipText().trim()).toBe('')
+
+    // 2. Hover a handoff arc during the 80ms show delay, then unmount overlay via viewport change before delay elapses.
+    const hitMidDelay = wrapper.get('.pulse-handoff-hit')
+    hitMidDelay.element.dispatchEvent(
+      new PointerEvent('pointerover', { pointerType: 'mouse', bubbles: true }),
+    )
+    vi.advanceTimersByTime(30)
+    schedulerVm.fit([NOW - 6 * 60 * MINUTE, NOW - 5 * 60 * MINUTE])
+    await nextTick()
+    vi.advanceTimersByTime(100)
+    await nextTick()
+    schedulerVm.fit([NOW - 60 * MINUTE, NOW])
+    await nextTick()
+    expect(wrapper.find('[data-pulse-handoff-svg]').exists()).toBe(true)
+    expect(visibleTipText().trim()).toBe('')
+
+    // 3. Wheel scrolling/zooming on the canvas closes an open concurrency rail tooltip immediately.
+    const fullBar = wrapper.find('.pulse-ribbon-bar.is-full')
+    expect(fullBar.exists()).toBe(true)
+    fullBar.element.dispatchEvent(
+      new PointerEvent('pointerover', { pointerType: 'mouse', bubbles: true }),
+    )
+    vi.advanceTimersByTime(100)
+    await nextTick()
+    expect(visibleTipText()).toContain('3 / 3')
+
+    wrapper
+      .get('[data-pulse-canvas]')
+      .element.dispatchEvent(new WheelEvent('wheel', { deltaX: 120, bubbles: true }))
+    await nextTick()
+    expect(visibleTipText().trim()).toBe('')
   })
 })
