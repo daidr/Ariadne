@@ -424,3 +424,40 @@ func TestFileServeRangeAndChunkedStreaming(t *testing.T) {
 		}
 	})
 }
+
+func TestPrepareAndSavePreparedTx(t *testing.T) {
+	t.Parallel()
+	store := newStore(t)
+	ctx := t.Context()
+
+	// Prepare rejects non-image when allowAttachment is false without touching DB.
+	if _, err := Prepare("text/plain", []byte("hello"), false); err == nil {
+		t.Fatal("expected Prepare to reject non-image when allowAttachment=false")
+	}
+
+	// Prepare sniffs content type and computes SHA-256 outside any DB transaction.
+	prepared, err := Prepare("application/octet-stream", []byte("hello prepared world"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prepared.MIME != "text/plain" || len(prepared.Digest) != 64 {
+		t.Fatalf("unexpected prepared metadata: %+v", prepared)
+	}
+
+	var first, second Stored
+	err = store.Events.Within(ctx, func(tx *eventstore.Transaction) error {
+		var saveErr error
+		first, saveErr = store.SavePreparedTx(ctx, tx, "p1", prepared)
+		if saveErr != nil {
+			return saveErr
+		}
+		second, saveErr = store.SavePreparedTx(ctx, tx, "p1", prepared)
+		return saveErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID == "" || first.ID != second.ID || first.Size != int64(len(prepared.Data)) {
+		t.Fatalf("expected deduped prepared save, got first=%+v second=%+v", first, second)
+	}
+}

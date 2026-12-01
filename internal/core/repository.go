@@ -13,7 +13,7 @@ import (
 	"github.com/daidr/Ariadne/internal/schema"
 )
 
-var projectionTables = []string{"projects", "threads", "thread_repo_baselines", "attentions", "attention_waiters", "messages", "todos", "memories", "notices", "conversations", "transcript", "plan_nodes", "plan_edges", "plan_revisions", "plan_proposals", "plan_node_issues", "issue_writes", "used_approvals", "artifacts", "artifact_versions", "artifact_comments", "artifact_feedback", "reviews", "prompts", "search_docs", "search_text", "pulse_spans", "pulse_markers"}
+var projectionTables = []string{"projects", "threads", "thread_repo_baselines", "attentions", "attention_waiters", "messages", "todos", "memories", "notices", "conversations", "transcript", "plan_nodes", "plan_edges", "plan_revisions", "plan_proposals", "plan_node_issues", "issue_writes", "used_approvals", "artifacts", "artifact_versions", "artifact_comments", "artifact_feedback", "reviews", "prompts", "search_dirty", "search_docs", "search_text", "pulse_spans", "pulse_markers"}
 
 // DomainProjection preserves the dependency order of the original projections.
 type DomainProjection struct {
@@ -123,6 +123,52 @@ func (projection DomainProjection) Setup(ctx context.Context, tx *sql.Tx) error 
 			return err
 		}
 		if err := backfillArtifactGalleryMetadata(ctx, tx); err != nil {
+			return err
+		}
+	}
+	if version >= 67 && version <= 76 {
+		for _, col := range []struct {
+			table, name, def string
+		}{
+			{"artifacts", "pending_feedback", "INTEGER NOT NULL DEFAULT 0"},
+			{"conversations", "pending_is_user", "INTEGER NOT NULL DEFAULT 0"},
+			{"conversations", "last_handled_seq", "INTEGER NOT NULL DEFAULT 0"},
+			{"conversations", "unreported", "INTEGER NOT NULL DEFAULT 0"},
+		} {
+			if err := addColumnIfMissing(ctx, tx, col.table, col.name, col.def); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE artifacts SET pending_feedback = (
+		 SELECT COUNT(*) FROM artifact_feedback f
+		 WHERE f.artifact_id = artifacts.id AND f.done_at IS NULL AND f.withdrawn_at IS NULL
+		)`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE conversations SET
+		 last_handled_seq = coalesce((
+		  SELECT max(CAST(json_extract(t.payload, '$.sawSeq') AS INTEGER))
+		  FROM transcript t WHERE t.conversation_id = conversations.id AND t.kind = 'step'
+		 ), 0),
+		 pending_is_user = CASE WHEN pending_seq > 0 AND (
+		  EXISTS (
+		   SELECT 1 FROM transcript t JOIN messages m ON m.id = t.ref
+		   WHERE t.conversation_id = conversations.id AND t.seq = conversations.pending_seq
+		    AND t.kind = 'message' AND m.author = 'user'
+		  )
+		  OR EXISTS (
+		   SELECT 1 FROM transcript t
+		   WHERE t.conversation_id = conversations.id AND t.seq = conversations.pending_seq
+		    AND t.kind = 'note' AND json_extract(t.payload, '$.type') IN ('answer', 'artifact-feedback', 'artifact-comment')
+		  )
+		  OR EXISTS (
+		   SELECT 1 FROM events e
+		   WHERE e.seq = conversations.pending_seq AND e.type = 'turn.requested'
+		  )
+		 ) THEN 1 ELSE 0 END,
+		 unreported = CASE WHEN role = 'thread' AND last_turn_at IS NOT NULL
+		  AND coalesce((SELECT t.reported_at FROM threads t WHERE t.id = conversations.id), 0) < last_turn_at
+		 THEN 1 ELSE 0 END`); err != nil {
 			return err
 		}
 	}
@@ -282,6 +328,7 @@ type Options struct {
 type Repository struct {
 	Store *eventstore.Store
 	Reader
+	searchIndexer *searchIndexer
 	// Active external writes belong to this process; persisted unfinished writes
 	// from an earlier process are reported as uncertain. Access uses the store's
 	// writer lock, and entries are released on completion, deletion, and close.
@@ -305,14 +352,33 @@ func Open(ctx context.Context, options Options) (*Repository, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Repository{Store: store, Reader: Reader{DB: store.DB(), Now: options.Now}, issueWrites: make(map[string]activeIssueWrite)}, nil
+	indexer := newSearchIndexer(store)
+	return &Repository{
+		Store:         store,
+		Reader:        Reader{DB: store.DB(), Now: options.Now, flushSearch: indexer.Flush},
+		searchIndexer: indexer,
+		issueWrites:   make(map[string]activeIssueWrite),
+	}, nil
 }
+
+// FlushSearch drains all pending asynchronous FTS5 search index updates.
+func (repo *Repository) FlushSearch(ctx context.Context) error {
+	return repo.searchIndexer.Flush(ctx)
+}
+
 func (repo *Repository) Close() error {
-	repo.closeOnce.Do(func() { repo.closeErr = repo.Store.Close(); clear(repo.issueWrites) })
+	repo.closeOnce.Do(func() {
+		repo.searchIndexer.Close()
+		repo.closeErr = repo.Store.Close()
+		clear(repo.issueWrites)
+	})
 	return repo.closeErr
 }
 func (repo *Repository) Rebuild(ctx context.Context) error {
-	return repo.Store.Rebuild(ctx, dropProjectionTables)
+	if err := repo.Store.Rebuild(ctx, dropProjectionTables); err != nil {
+		return err
+	}
+	return repo.FlushSearch(ctx)
 }
 func (repo *Repository) DeleteProject(ctx context.Context, projectID string) error {
 	return repo.Store.Within(ctx, func(tx *eventstore.Transaction) error {

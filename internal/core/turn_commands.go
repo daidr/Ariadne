@@ -3,7 +3,9 @@ package core
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 
 	"github.com/daidr/Ariadne/internal/domainerr"
@@ -537,30 +539,19 @@ func (reader Reader) PendingIsTriage(ctx context.Context, id string) (bool, erro
 	return triage, nil
 }
 func (reader Reader) PendingIsUserMessage(ctx context.Context, id string) (bool, error) {
-	rows, err := records(ctx, reader.DB, `SELECT 1 AS ok
-		FROM conversations c
-		WHERE c.id = ? AND c.pending_seq > 0 AND (
-			EXISTS (
-				SELECT 1 FROM transcript t
-				JOIN messages m ON m.id = t.ref
-				WHERE t.conversation_id = c.id AND t.seq = c.pending_seq AND t.kind = 'message' AND m.author = 'user'
-			)
-			OR EXISTS (
-				SELECT 1 FROM transcript t
-				WHERE t.conversation_id = c.id AND t.seq = c.pending_seq AND t.kind = 'note'
-				  AND json_extract(t.payload, '$.type') IN ('answer', 'artifact-feedback', 'artifact-comment')
-			)
-			OR EXISTS (
-				SELECT 1 FROM events e
-				WHERE e.seq = c.pending_seq AND e.type = 'turn.requested'
-			)
-		)`, id)
-	return len(rows) > 0, err
+	var ok int
+	err := reader.DB.QueryRowContext(ctx, `SELECT 1 FROM conversations WHERE id = ? AND pending_seq > 0 AND pending_is_user != 0`, id).Scan(&ok)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (reader Reader) LastHandledSeq(ctx context.Context, id string) (int64, error) {
 	var seq int64
-	err := reader.DB.QueryRowContext(ctx, `SELECT coalesce(max(CAST(json_extract(payload, '$.sawSeq') AS INTEGER)), 0)
-		FROM transcript WHERE conversation_id = ? AND kind = 'step'`, id).Scan(&seq)
+	err := reader.DB.QueryRowContext(ctx, `SELECT last_handled_seq FROM conversations WHERE id = ?`, id).Scan(&seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
 	return seq, err
 }

@@ -594,3 +594,83 @@ func TestSQLiteConnectionPragmas(t *testing.T) {
 		check(t, store, true)
 	})
 }
+
+func TestBackupDoesNotHoldWriteLockInWALMode(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	store := openTestStore(t, Options{Path: filepath.Join(dir, "wal.sqlite"), Projections: []Projection{namesProjection{}}})
+	ctx := t.Context()
+
+	for i := 0; i < 40; i++ {
+		if _, err := store.Append(ctx, []NewEvent{{
+			Type:      "named",
+			ProjectID: "p1",
+			Data:      json.RawMessage(fmt.Sprintf(`{"name":"entry-%02d"}`, i)),
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Deterministic proof that file-backed WAL Backup does not acquire writeMu.
+	store.writeMu.Lock()
+	backupDone := make(chan error, 1)
+	dest1 := filepath.Join(dir, "nonblocking.sqlite")
+	go func() {
+		backupDone <- store.Backup(ctx, dest1)
+	}()
+	select {
+	case err := <-backupDone:
+		store.writeMu.Unlock()
+		if err != nil {
+			t.Fatalf("Backup while writeMu held failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		store.writeMu.Unlock()
+		t.Fatal("Backup blocked on writeMu in WAL mode")
+	}
+
+	// Verify snapshot integrity.
+	copy1 := openTestStore(t, Options{Path: dest1, Projections: []Projection{namesProjection{}}})
+	events1, err := copy1.Read(ctx, ReadOptions{ProjectID: "p1"})
+	if err != nil || len(events1) != 40 {
+		t.Fatalf("backup1 events = %d, err = %v", len(events1), err)
+	}
+
+	// Concurrent appends alongside repeated WAL backups must all succeed without busy errors.
+	var wg sync.WaitGroup
+	errCh := make(chan error, 4)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 3; i++ {
+			dest := filepath.Join(dir, fmt.Sprintf("concurrent-%d.sqlite", i))
+			if err := store.Backup(ctx, dest); err != nil {
+				errCh <- fmt.Errorf("backup %d: %w", i, err)
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 30; i++ {
+			if _, err := store.Append(ctx, []NewEvent{{
+				Type:      "named",
+				ProjectID: "p1",
+				Data:      json.RawMessage(fmt.Sprintf(`{"name":"concurrent-%02d"}`, i)),
+			}}); err != nil {
+				errCh <- fmt.Errorf("append %d: %w", i, err)
+				return
+			}
+		}
+	}()
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
+
+	allEvents, err := store.Read(ctx, ReadOptions{ProjectID: "p1"})
+	if err != nil || len(allEvents) != 70 {
+		t.Fatalf("final events = %d, want 70 (err=%v)", len(allEvents), err)
+	}
+}

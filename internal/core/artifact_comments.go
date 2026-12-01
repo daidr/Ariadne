@@ -327,7 +327,7 @@ func (repo *Repository) WithdrawArtifactFeedback(ctx context.Context, artifactID
 		if eventSeq <= 0 || notify == "" {
 			return nil
 		}
-		conv := w.one("SELECT turn_started_seq, pending_seq, pending_since FROM conversations WHERE id = ?", notify)
+		conv := w.one("SELECT turn_started_seq, pending_seq, pending_since, last_handled_seq FROM conversations WHERE id = ?", notify)
 		if w.err != nil {
 			return w.err
 		}
@@ -340,13 +340,9 @@ func (repo *Repository) WithdrawArtifactFeedback(ctx context.Context, artifactID
 			if pendingSeq < eventSeq || (pendingSince > 0 && pendingSince > eventSeq) {
 				return nil
 			}
-		}
-		seen := w.one("SELECT coalesce(max(CAST(json_extract(payload, '$.sawSeq') AS INTEGER)), 0) AS saw FROM transcript WHERE conversation_id = ? AND kind = 'step'", notify)
-		if w.err != nil {
-			return w.err
-		}
-		if seen != nil && seen.integer("saw") >= eventSeq {
-			return nil
+			if conv.integer("last_handled_seq") >= eventSeq {
+				return nil
+			}
 		}
 		reminded := w.one("SELECT 1 AS one FROM transcript WHERE conversation_id = ? AND seq > ? AND kind = 'note' AND json_extract(payload, '$.type') = 'artifact-feedback-reminder' LIMIT 1", notify, eventSeq)
 		if w.err != nil {

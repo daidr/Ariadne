@@ -35,6 +35,7 @@ func TestPurgeReleasesAllProjectData(t *testing.T) {
 			`INSERT INTO artifact_shared VALUES ('art_a','prj_a',1,x'0001',0),('art_b','prj_b',1,x'0102',0)`,
 			`INSERT INTO files VALUES ('fil_a','prj_a','text/plain',2,'hash',x'0001',0),('fil_b','prj_b','text/plain',2,'hash',x'0102',0)`,
 			`INSERT INTO search_docs VALUES (1,'prj_a','thread','thr_a',NULL,0),(2,'prj_b','thread','thr_b',NULL,0)`,
+			`INSERT INTO search_dirty VALUES (1,'prj_a',1),(2,'prj_b',1)`,
 			`INSERT INTO search_text (rowid,title,body) VALUES (1,'project a','project a'),(2,'project b','project b')`,
 			`CREATE TABLE plugin_data (project_id TEXT); INSERT INTO plugin_data VALUES ('prj_a')`,
 		} {
@@ -55,7 +56,7 @@ func TestPurgeReleasesAllProjectData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"projects", "conversations", "attentions", "attention_waiters", "used_approvals", "artifacts", "artifact_comments", "artifact_versions", "artifact_feedback", "artifact_shared", "files", "search_docs", "search_text", "plugin_data"} {
+	for _, table := range []string{"projects", "conversations", "attentions", "attention_waiters", "used_approvals", "artifacts", "artifact_comments", "artifact_versions", "artifact_feedback", "artifact_shared", "files", "search_dirty", "search_docs", "search_text", "plugin_data"} {
 		var count int
 		if err := store.DB().QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&count); err != nil {
 			t.Fatal(err)

@@ -66,6 +66,7 @@ CREATE TABLE artifacts (
       commented_at INTEGER NOT NULL DEFAULT 0,
       has_prototype INTEGER NOT NULL DEFAULT 0,
       pending_actions INTEGER NOT NULL DEFAULT 0,
+      pending_feedback INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
@@ -99,6 +100,9 @@ CREATE TABLE conversations (
       role TEXT NOT NULL,
       pending_seq INTEGER NOT NULL DEFAULT 0,
       pending_since INTEGER NOT NULL DEFAULT 0,
+      pending_is_user INTEGER NOT NULL DEFAULT 0,
+      last_handled_seq INTEGER NOT NULL DEFAULT 0,
+      unreported INTEGER NOT NULL DEFAULT 0,
       turn_id TEXT,
       turn_started_seq INTEGER,
       turn_started_at INTEGER,
@@ -358,6 +362,12 @@ CREATE TABLE search_docs (
 
 CREATE VIRTUAL TABLE search_text USING fts5(title, body, tokenize = 'trigram');
 
+CREATE TABLE search_dirty (
+      doc_id INTEGER PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      generation INTEGER NOT NULL DEFAULT 1
+    );
+
 CREATE TABLE thread_repo_baselines (
       project_id TEXT NOT NULL,
       thread_id TEXT NOT NULL,
@@ -462,13 +472,22 @@ CREATE INDEX artifact_feedback_pending ON artifact_feedback (notify, created_at,
 
 CREATE INDEX artifacts_project ON artifacts (project_id, updated_at);
 
+CREATE INDEX artifacts_project_updated ON artifacts (project_id, updated_at DESC, id DESC);
+
+CREATE INDEX artifacts_project_created ON artifacts (project_id, created_at DESC, id DESC);
+
 CREATE INDEX artifacts_updated ON artifacts (updated_at DESC, id DESC);
 
 CREATE INDEX artifacts_created ON artifacts (created_at DESC, id DESC);
 
+CREATE INDEX artifacts_title ON artifacts (lower(title), id);
+
 CREATE INDEX attentions_message ON attentions (message_id);
 
 CREATE INDEX attentions_project ON attentions (project_id, closed);
+
+CREATE INDEX attentions_open ON attentions (created_at DESC, id DESC)
+  WHERE closed = 0;
 
 CREATE INDEX attentions_conversation_approval ON attentions (conversation_id, created_at)
   WHERE message_id IS NULL AND purpose IS NOT NULL;
@@ -477,7 +496,25 @@ CREATE INDEX attention_waiters_thread ON attention_waiters (thread_id, attention
 
 CREATE INDEX conversations_project ON conversations (project_id);
 
+CREATE INDEX conversations_pending ON conversations (pending_since, id)
+  WHERE pending_seq > 0 AND turn_id IS NULL;
+
+CREATE INDEX conversations_running ON conversations (id)
+  WHERE turn_id IS NOT NULL;
+
+CREATE INDEX conversations_needs_me ON conversations (project_id, id)
+  WHERE role = 'thread' AND turn_id IS NULL AND pending_seq = 0
+    AND (last_outcome = 'failed' OR (last_outcome IN ('completed', 'cancelled') AND unreported = 1));
+
 CREATE INDEX events_project ON events (project_id, seq);
+
+CREATE INDEX events_project_type_conv_seq ON events (project_id, type, json_extract(data, '$.conversationId'), seq DESC);
+
+CREATE INDEX events_project_conv_seq ON events (project_id, json_extract(data, '$.conversationId'), seq)
+  WHERE json_extract(data, '$.conversationId') IS NOT NULL;
+
+CREATE INDEX events_research_steps ON events (project_id, json_extract(data, '$.conversationId'), json_extract(data, '$.toolCallId'), seq)
+  WHERE type = 'research.step';
 
 CREATE INDEX files_hash ON files (project_id, sha256);
 
@@ -516,8 +553,23 @@ CREATE INDEX search_docs_project ON search_docs (project_id, kind, at);
 
 CREATE INDEX search_docs_kind_at ON search_docs (kind, at DESC);
 
+CREATE INDEX search_dirty_project ON search_dirty (project_id);
+
 CREATE INDEX threads_project ON threads (project_id, id);
 
 CREATE INDEX threads_project_changed ON threads (project_id, changed_seq);
+
+CREATE INDEX threads_aside_due ON threads (project_id, id)
+  WHERE coalesce(review_of, '') = '' AND aside_due = 1;
+
+CREATE INDEX threads_aside_pending ON threads (aside_until, id)
+  WHERE aside_until IS NOT NULL AND aside_due = 0;
+
+CREATE INDEX threads_ready_review ON threads (project_id, id)
+  WHERE coalesce(review_of, '') = '' AND last_report = 'ready' AND stopped_reason IS NULL
+    AND reviewing = 0
+    AND (reviewed_at IS NULL OR reviewed_at < coalesce(reported_at, 0))
+    AND (merged IS NULL OR coalesce(CAST(json_extract(merged, '$.at') AS INTEGER), 0) < coalesce(reported_at, 0))
+    AND coalesce(json_extract(pull_request, '$.state'), '') NOT IN ('open', 'closed', 'merged');
 
 CREATE INDEX transcript_conversation ON transcript (conversation_id, id);

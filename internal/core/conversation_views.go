@@ -31,6 +31,7 @@ type ConversationView struct {
 	ProjectID     string         `json:"projectId"`
 	Role          string         `json:"role"`
 	PendingSeq    int64          `json:"pendingSeq"`
+	PendingIsUser bool           `json:"-"`
 	Turn          *TurnView      `json:"turn"`
 	LastOutcome   any            `json:"lastOutcome"`
 	LastError     any            `json:"lastError"`
@@ -45,7 +46,7 @@ func toConversation(row record) (ConversationView, error) {
 	if err != nil {
 		return ConversationView{}, err
 	}
-	view := ConversationView{ID: row.text("id"), ProjectID: row.text("project_id"), Role: row.text("role"), PendingSeq: row.integer("pending_seq"), LastOutcome: row["last_outcome"], LastError: lastError, Usage: usage(row), ContextTokens: row.integer("context_tokens"), Compactions: row.integer("compactions")}
+	view := ConversationView{ID: row.text("id"), ProjectID: row.text("project_id"), Role: row.text("role"), PendingSeq: row.integer("pending_seq"), PendingIsUser: row.integer("pending_seq") > 0 && row.flag("pending_is_user"), LastOutcome: row["last_outcome"], LastError: lastError, Usage: usage(row), ContextTokens: row.integer("context_tokens"), Compactions: row.integer("compactions")}
 	if row.present("turn_id") {
 		view.Turn = &TurnView{ID: row.text("turn_id"), StartedAt: row.integer("turn_started_at"), Model: row["model"], Activity: row["activity"]}
 	}
@@ -83,7 +84,7 @@ func (reader Reader) listConversations(ctx context.Context, query string) ([]Con
 	return result, nil
 }
 func (reader Reader) ListPendingConversations(ctx context.Context) ([]ConversationView, error) {
-	return reader.listConversations(ctx, `SELECT * FROM conversations WHERE pending_seq > 0 AND turn_id IS NULL AND id NOT IN (SELECT id FROM threads WHERE stopped_reason IS NOT NULL) ORDER BY pending_since`)
+	return reader.listConversations(ctx, `SELECT c.* FROM conversations c LEFT JOIN threads t ON t.id = c.id WHERE c.pending_seq > 0 AND c.turn_id IS NULL AND t.stopped_reason IS NULL ORDER BY c.pending_since, c.id`)
 }
 func (reader Reader) ListRunningConversations(ctx context.Context) ([]ConversationView, error) {
 	return reader.listConversations(ctx, "SELECT * FROM conversations WHERE turn_id IS NOT NULL")

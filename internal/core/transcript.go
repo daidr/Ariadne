@@ -114,9 +114,9 @@ func transcriptEvent(w *projectionWriter, e eventstore.Event, d object) {
 			if len(asks) > 0 {
 				payload = object{"openAsks": asks}
 			}
-			addEntry(w, e, id, "message", d["messageId"], payload, true)
+			addTranscriptEntry(w, e, id, "message", d["messageId"], payload, true, true)
 		} else if d.str("kind") == "relay" {
-			addEntry(w, e, id, "message", d["messageId"], nil, true)
+			addTranscriptEntry(w, e, id, "message", d["messageId"], nil, true, false)
 		}
 		if c := coordinator(w, e.ProjectID); d.str("author") == "user" && c != nil && c != id && len(array(d, "comments")) == 0 {
 			payload := pick(d, "messageId", "content")
@@ -259,27 +259,31 @@ func transcriptEvent(w *projectionWriter, e eventstore.Event, d object) {
 			pendingSince := conv.integer("pending_since")
 			switch {
 			case pendingSeq == seq && pendingSince == seq:
-				w.run("UPDATE conversations SET pending_seq = 0, pending_since = 0 WHERE id = ?", notify)
+				w.run("UPDATE conversations SET pending_seq = 0, pending_since = 0, pending_is_user = 0 WHERE id = ?", notify)
 			case pendingSeq == seq:
 				prevT := w.one("SELECT coalesce(max(seq), 0) AS seq FROM transcript WHERE conversation_id = ? AND woke = 1 AND seq >= ? AND seq < ?", notify, pendingSince, seq)
 				prevE := w.one(`SELECT coalesce(max(seq), 0) AS seq FROM events
-						WHERE seq >= ? AND seq < ?
-						  AND ((type = 'turn.requested' AND json_extract(data, '$.conversationId') = ?)
-						    OR (type = 'turn.finished' AND json_extract(data, '$.conversationId') = ? AND json_extract(data, '$.outcome') IN ('interrupted', 'suspended')))`,
-					pendingSince, seq, notify, notify)
+						WHERE project_id = ? AND json_extract(data, '$.conversationId') = ? AND seq >= ? AND seq < ?
+						  AND (type = 'turn.requested'
+						    OR (type = 'turn.finished' AND json_extract(data, '$.outcome') IN ('interrupted', 'suspended')))`,
+					e.ProjectID, notify, pendingSince, seq)
 				nextSeq := max(prevT.integer("seq"), prevE.integer("seq"))
 				if nextSeq > 0 {
-					w.run("UPDATE conversations SET pending_seq = ? WHERE id = ?", nextSeq, notify)
+					w.run(`UPDATE conversations SET pending_seq = ?1, pending_is_user = CASE WHEN (
+						EXISTS (SELECT 1 FROM transcript t JOIN messages m ON m.id = t.ref WHERE t.conversation_id = conversations.id AND t.seq = ?1 AND t.kind = 'message' AND m.author = 'user')
+						OR EXISTS (SELECT 1 FROM transcript t WHERE t.conversation_id = conversations.id AND t.seq = ?1 AND t.kind = 'note' AND json_extract(t.payload, '$.type') IN ('answer', 'artifact-feedback', 'artifact-comment'))
+						OR EXISTS (SELECT 1 FROM events e WHERE e.seq = ?1 AND e.type = 'turn.requested')
+					) THEN 1 ELSE 0 END WHERE id = ?2`, nextSeq, notify)
 				} else {
-					w.run("UPDATE conversations SET pending_seq = 0, pending_since = 0 WHERE id = ?", notify)
+					w.run("UPDATE conversations SET pending_seq = 0, pending_since = 0, pending_is_user = 0 WHERE id = ?", notify)
 				}
 			case pendingSince == seq:
 				nextT := w.one("SELECT coalesce(min(seq), 0) AS seq FROM transcript WHERE conversation_id = ? AND woke = 1 AND seq > ? AND seq <= ?", notify, seq, pendingSeq)
 				nextE := w.one(`SELECT coalesce(min(seq), 0) AS seq FROM events
-						WHERE seq > ? AND seq <= ?
-						  AND ((type = 'turn.requested' AND json_extract(data, '$.conversationId') = ?)
-						    OR (type = 'turn.finished' AND json_extract(data, '$.conversationId') = ? AND json_extract(data, '$.outcome') IN ('interrupted', 'suspended')))`,
-					seq, pendingSeq, notify, notify)
+						WHERE project_id = ? AND json_extract(data, '$.conversationId') = ? AND seq > ? AND seq <= ?
+						  AND (type = 'turn.requested'
+						    OR (type = 'turn.finished' AND json_extract(data, '$.outcome') IN ('interrupted', 'suspended')))`,
+					e.ProjectID, notify, seq, pendingSeq)
 				tSeq, eSeq := nextT.integer("seq"), nextE.integer("seq")
 				var nextSince int64
 				switch {
@@ -293,7 +297,7 @@ func transcriptEvent(w *projectionWriter, e eventstore.Event, d object) {
 				if nextSince > 0 {
 					w.run("UPDATE conversations SET pending_since = ? WHERE id = ?", nextSince, notify)
 				} else {
-					w.run("UPDATE conversations SET pending_seq = 0, pending_since = 0 WHERE id = ?", notify)
+					w.run("UPDATE conversations SET pending_seq = 0, pending_since = 0, pending_is_user = 0 WHERE id = ?", notify)
 				}
 			}
 		}
