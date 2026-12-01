@@ -28,14 +28,22 @@ func scripted(scripts ...[]sdk.Part) sdk.ModelProvider {
 func TestRetryDropsFailedOutputAndKeepsFinalUsage(t *testing.T) {
 	provider := scripted(
 		[]sdk.Part{{Type: "text", Text: "discard me"}, {Type: "tool-input", Name: "send_message", Arguments: `{"content":"preview`}, {Type: "finish", Reason: "error", Error: "busy", Busy: true, Retryable: true, RetryAfterMS: new(int64(0))}},
-		[]sdk.Part{{Type: "reasoning", Text: "thinking", StartedAt: 50}, {Type: "text", Text: "answer"}, {Type: "tool-call", ID: "call", Name: "read_file", Arguments: "{}"}, {Type: "usage", Input: new(int64(100)), Output: new(int64(10)), ContextInput: new(int64(0)), Cached: new(int64(20)), CostUSD: new(float64(0))}, {Type: "finish", Reason: "tool-calls"}},
+		[]sdk.Part{{Type: "reasoning", Text: "thinking", StartedAt: 150}, {Type: "text", Text: "answer"}, {Type: "tool-call", ID: "call", Name: "read_file", Arguments: "{}"}, {Type: "usage", Input: new(int64(100)), Output: new(int64(10)), ContextInput: new(int64(0)), Cached: new(int64(20)), CostUSD: new(float64(0))}, {Type: "finish", Reason: "tool-calls"}},
 	)
 	retries, inputs, resets := []Retry{}, 0, 0
-	result, err := Request(t.Context(), provider, nil, sdk.Request{}, Options{Now: func() time.Time { return time.UnixMilli(100) }, OnRetry: func(retry Retry) error { retries = append(retries, retry); return nil }, OnInput: func(*int, string, string) { inputs++ }, Reset: func() { resets++ }})
+	var nowCalls int
+	now := func() time.Time {
+		nowCalls++
+		if nowCalls <= 2 {
+			return time.UnixMilli(100)
+		}
+		return time.UnixMilli(200)
+	}
+	result, err := Request(t.Context(), provider, nil, sdk.Request{}, Options{Now: now, OnRetry: func(retry Retry) error { retries = append(retries, retry); return nil }, OnInput: func(*int, string, string) { inputs++ }, Reset: func() { resets++; nowCalls = 0 }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Text != "answer" || len(result.ToolCalls) != 1 || result.Timing.StartedAt != 100 || result.Timing.FirstOutputAt == nil || *result.Timing.FirstOutputAt != 50 {
+	if result.Text != "answer" || len(result.ToolCalls) != 1 || result.Timing.StartedAt != 100 || result.Timing.FirstOutputAt == nil || *result.Timing.FirstOutputAt != 150 {
 		t.Fatal("wrong final attempt", result)
 	}
 	if len(retries) != 1 || retries[0].Attempt != 1 || retries[0].DelayMS != 0 || inputs != 1 || resets != 1 {
@@ -335,6 +343,55 @@ func TestTimingRequestStartOutputStartFinishedAtAndStepOutput(t *testing.T) {
 		}
 		if res.Timing.FirstOutputAt == nil || *res.Timing.FirstOutputAt != 1300 {
 			t.Fatalf("FirstOutputAt = %v, want 1300", res.Timing.FirstOutputAt)
+		}
+	})
+
+	t.Run("stale pre-delivery reasoning earlier than StartedAt does not poison FirstOutputAt", func(t *testing.T) {
+		var nowMs int64 = 2000
+		provider := sdk.ModelProvider{Stream: func(_ context.Context, _ map[string]any, _ sdk.Request) iter.Seq[sdk.Part] {
+			return func(yield func(sdk.Part) bool) {
+				if !yield(sdk.Part{Type: "request-start", StartedAt: 2000}) {
+					return
+				}
+				// Stale reasoning from previous step (StartedAt=1500 < 2000).
+				if !yield(sdk.Part{Type: "reasoning", Text: "previous step thought", StartedAt: 1500}) {
+					return
+				}
+				// Real output for this step starts at 2300.
+				nowMs = 2300
+				if !yield(sdk.Part{Type: "output-start", StartedAt: 2300}) {
+					return
+				}
+				nowMs = 2800
+				if !yield(sdk.Part{Type: "text", Text: "hello world"}) {
+					return
+				}
+				yield(sdk.Part{Type: "finish", Reason: "stop", FinishedAt: 2800})
+			}
+		}}
+		var doneProgress *Progress
+		res, err := Request(t.Context(), provider, nil, sdk.Request{}, Options{
+			Retries: new(0),
+			Now:     func() time.Time { return time.UnixMilli(nowMs) },
+			OnProgress: func(p Progress) {
+				if p.Done {
+					cp := p
+					doneProgress = &cp
+				}
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Reasoning) != 1 || res.Reasoning[0].Text != "previous step thought" {
+			t.Fatalf("reasoning content should be preserved, got %+v", res.Reasoning)
+		}
+		if res.Timing.FirstOutputAt == nil || *res.Timing.FirstOutputAt != 2300 {
+			t.Fatalf("FirstOutputAt = %v, want 2300 (stale reasoning must not poison TTFT)", res.Timing.FirstOutputAt)
+		}
+		wantEst := EstimateTextTokens("hello world")
+		if doneProgress == nil || doneProgress.TotalEstTokens != wantEst {
+			t.Fatalf("TotalEstTokens = %+v, want %v (stale reasoning must not inflate step estimate)", doneProgress, wantEst)
 		}
 	})
 }

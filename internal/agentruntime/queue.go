@@ -37,6 +37,15 @@ func (q *eventQueue) push(event Event) bool {
 	if event.Type == "alive" && len(q.items) > 0 && q.items[len(q.items)-1].Type == "alive" {
 		return true
 	}
+	if event.Type == "output-start" && len(q.items) > 0 {
+		prev := &q.items[len(q.items)-1]
+		if prev.Type == "output-start" && prev.StopReason == event.StopReason {
+			if event.StartedAt > 0 && (prev.StartedAt == 0 || event.StartedAt < prev.StartedAt) {
+				prev.StartedAt = event.StartedAt
+			}
+			return true
+		}
+	}
 	size := eventSize(event)
 	if len(q.items) >= q.limit || size > q.maxSize-q.bytes {
 		q.items, q.bytes, q.err = nil, 0, errQueueLimit
@@ -89,6 +98,8 @@ func (q *eventQueue) markPreDeliveryEvents() {
 			q.items[i].Usage.StepOutput = new(int64(0))
 		case "output-start":
 			q.items[i] = Event{Type: "alive"}
+		case "reasoning":
+			q.items[i].PreDelivery = true
 		}
 	}
 }

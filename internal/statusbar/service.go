@@ -454,27 +454,28 @@ func applyStepEventMetricsLocked(m *conversationMetrics, data map[string]any, fi
 	if recordedFinishedAt, ok := asInt64(timing["finishedAt"]); ok && recordedFinishedAt > 0 {
 		finishedAt = recordedFinishedAt
 	}
+	validFirst := hasFirst && firstOutputAt > 0 && (startedAt <= 0 || firstOutputAt >= startedAt)
 	outputTokens, exact := stepOutputFromEventData(data)
-	if !exact && hasFirst && firstOutputAt > 0 {
+	if !exact && validFirst {
 		outputTokens = estimateStepOutputFromEventData(data)
 	}
 
 	m.hydrated = true
 	updatedMetrics := false
-	if startedAt > 0 && hasFirst && firstOutputAt >= startedAt {
+	if startedAt > 0 && validFirst {
 		ttft := firstOutputAt - startedAt
 		m.lastTTFTMs = &ttft
 		updatedMetrics = true
 	}
 	if outputTokens > 0 {
-		m.lastStepOutputTokens = outputTokens
 		genStart := startedAt
-		if hasFirst && firstOutputAt > 0 {
+		if validFirst {
 			genStart = firstOutputAt
 		}
 		if genStart > 0 && finishedAt >= genStart {
 			genMs := max(int64(50), finishedAt-genStart)
 			tps := float64(outputTokens) * 1000.0 / float64(genMs)
+			m.lastStepOutputTokens = outputTokens
 			m.lastTPS = &tps
 			updatedMetrics = true
 		}
@@ -513,25 +514,25 @@ func (service *Service) ReportStepProgress(projectID, conversationID string, pro
 		m.streaming = false
 		m.hydrated = true
 		updatedMetrics := false
-		if progress.StartedAt > 0 && progress.FirstOutputAt != nil && *progress.FirstOutputAt >= progress.StartedAt {
+		validFirst := progress.FirstOutputAt != nil && *progress.FirstOutputAt > 0 && (progress.StartedAt <= 0 || *progress.FirstOutputAt >= progress.StartedAt)
+		if progress.StartedAt > 0 && validFirst {
 			ttft := *progress.FirstOutputAt - progress.StartedAt
 			m.lastTTFTMs = &ttft
 			updatedMetrics = true
 		}
 		outTokens, exact := stepOutputFromUsage(progress.Usage)
-		hasFirst := progress.FirstOutputAt != nil && *progress.FirstOutputAt > 0
-		if !exact && hasFirst && progress.TotalEstTokens >= 1 {
+		if !exact && validFirst && progress.TotalEstTokens >= 1 {
 			outTokens = int64(math.Round(progress.TotalEstTokens))
 		}
 		if outTokens > 0 {
-			m.lastStepOutputTokens = outTokens
 			genStart := progress.StartedAt
-			if hasFirst {
+			if validFirst {
 				genStart = *progress.FirstOutputAt
 			}
 			if genStart > 0 && nowMs >= genStart {
 				genMs := max(int64(50), nowMs-genStart)
 				tps := float64(outTokens) * 1000.0 / float64(genMs)
+				m.lastStepOutputTokens = outTokens
 				m.lastTPS = &tps
 				m.turnSteps++
 				m.turnOutputTokens += outTokens

@@ -316,6 +316,122 @@ func TestClaudeTimingAndStepOutputBoundaries(t *testing.T) {
 		}
 	})
 
+	t.Run("long thinking and tool input deltas emit output-start once and coalesce as alive", func(t *testing.T) {
+		var nowMs int64 = 1000
+		var events []agentruntime.Event
+		d := &claudeDriver{
+			ctx: agentruntime.DriverContext{
+				Now:  func() time.Time { return time.UnixMilli(nowMs) },
+				Emit: func(event agentruntime.Event) { events = append(events, event) },
+			},
+			seen:      map[string]claudeTokens{},
+			streamed:  map[string]bool{},
+			splitMsgs: map[string]bool{},
+		}
+		if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"message_start","message":{"id":"m_long","usage":{"input_tokens":100,"output_tokens":1}}}}`)); err != nil {
+			t.Fatal(err)
+		}
+		nowMs = 1200
+		if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"thinking"}}}`)); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 600; i++ {
+			nowMs++
+			if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"a"}}}`)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Empty input_json_delta before tool block start must not emit output-start.
+		if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":""}}}`)); err != nil {
+			t.Fatal(err)
+		}
+		nowMs = 2000
+		if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use"}}}`)); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 600; i++ {
+			nowMs++
+			if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"x"}}}`)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		outputStarts := 0
+		for _, ev := range events {
+			if ev.Type == "output-start" {
+				outputStarts++
+			}
+		}
+		if outputStarts != 2 {
+			t.Fatalf("expected exactly 2 output-start events (1 thinking + 1 tool), got %d", outputStarts)
+		}
+	})
+
+	t.Run("PrepareStep after message_stop still fences split assistant reasoning and usage", func(t *testing.T) {
+		var nowMs int64 = 1000
+		var events []agentruntime.Event
+		d := &claudeDriver{
+			ctx: agentruntime.DriverContext{
+				Now:  func() time.Time { return time.UnixMilli(nowMs) },
+				Emit: func(event agentruntime.Event) { events = append(events, event) },
+			},
+			seen:      map[string]claudeTokens{},
+			streamed:  map[string]bool{},
+			splitMsgs: map[string]bool{},
+		}
+		// Step 1 starts m1, streams thinking, receives message_stop while tool is running.
+		if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1","usage":{"input_tokens":500,"output_tokens":1}}}}`)); err != nil {
+			t.Fatal(err)
+		}
+		nowMs = 1300
+		if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"thinking"}}}`)); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"message_stop"}}`)); err != nil {
+			t.Fatal(err)
+		}
+		// Step 2 begins: PrepareStep runs synchronously before delivery.
+		events = nil
+		d.PrepareStep()
+		// Late assistant line for m1 arrives after message_stop and PrepareStep.
+		nowMs = 2000
+		if err := d.onLine([]byte(`{"type":"assistant","message":{"id":"m1","content":[{"type":"thinking","thinking":"step1 plan"}],"usage":{"input_tokens":500,"output_tokens":80}}}`)); err != nil {
+			t.Fatal(err)
+		}
+		var sawReasoning, sawUsage bool
+		for _, ev := range events {
+			if ev.Type == "reasoning" {
+				sawReasoning = true
+				if !ev.PreDelivery || ev.StartedAt != 0 {
+					t.Fatalf("split m1 reasoning must be PreDelivery=true StartedAt=0, got %+v", ev)
+				}
+			}
+			if ev.Type == "usage" {
+				sawUsage = true
+				if ev.Usage.Output != 79 || ev.Usage.StepOutput == nil || *ev.Usage.StepOutput != 0 {
+					t.Fatalf("split m1 usage must have Output=79 StepOutput=0, got %+v", ev.Usage)
+				}
+			}
+		}
+		if !sawReasoning || !sawUsage {
+			t.Fatalf("expected late m1 reasoning and usage, got %+v", events)
+		}
+		// Next assistant message m2 (even without message_start) must not remain stuck in split state.
+		events = nil
+		nowMs = 2400
+		if err := d.onLine([]byte(`{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"final"}],"usage":{"input_tokens":700,"output_tokens":45}}}`)); err != nil {
+			t.Fatal(err)
+		}
+		var m2Usage *agentruntime.Usage
+		for i := range events {
+			if events[i].Type == "usage" {
+				m2Usage = &events[i].Usage
+			}
+		}
+		if m2Usage == nil || m2Usage.Output != 45 || m2Usage.StepOutput != nil {
+			t.Fatalf("m2 usage should not be stuck in split state, got %+v", m2Usage)
+		}
+	})
+
 	t.Run("parallel tool split and multi-step result keep billing Output but set StepOutput=0", func(t *testing.T) {
 		var events []agentruntime.Event
 		d := &claudeDriver{
@@ -327,12 +443,8 @@ func TestClaudeTimingAndStepOutputBoundaries(t *testing.T) {
 		if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1","usage":{"input_tokens":500,"output_tokens":1}}}}`)); err != nil {
 			t.Fatal(err)
 		}
-		// Simulate tools.Call splitting m1 before message_stop.
-		d.mu.Lock()
-		d.msgSplit = true
-		d.msgDeferredOut = 0
-		d.thinkingStart = 0
-		d.mu.Unlock()
+		// Simulate PrepareStep splitting m1 before message_stop.
+		d.PrepareStep()
 		// Subsequent message_delta for split m1 must keep billing Output=79 but StepOutput=0.
 		if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":80}}}`)); err != nil {
 			t.Fatal(err)

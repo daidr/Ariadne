@@ -745,11 +745,16 @@ func (m *Sessions) Stream(ctx context.Context, settings map[string]any, request 
 		if configurable, ok := s.driver.(EffortConfigurer); ok {
 			err = configurable.Configure(ctx, request.Effort)
 		}
+		stepStartedAt := m.options.Now().UnixMilli()
 		if err == nil {
 			if !fresh {
+				if preparer, ok := s.driver.(StepPreparer); ok {
+					preparer.PrepareStep()
+				}
 				s.queue.markPreDeliveryEvents()
 			}
-			if !yield(sdk.Part{Type: "request-start", StartedAt: m.options.Now().UnixMilli()}) {
+			stepStartedAt = m.options.Now().UnixMilli()
+			if !yield(sdk.Part{Type: "request-start", StartedAt: stepStartedAt}) {
 				return
 			}
 			err = deliver(ctx)
@@ -760,11 +765,11 @@ func (m *Sessions) Stream(ctx context.Context, settings map[string]any, request 
 			}
 			return
 		}
-		retained = m.consume(ctx, s, request, yield)
+		retained = m.consume(ctx, s, request, stepStartedAt, yield)
 	}
 }
 
-func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request, yield func(sdk.Part) bool) bool {
+func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request, stepStartedAt int64, yield func(sdk.Part) bool) bool {
 	calls := []sdk.ToolCall{}
 	callStartedAt := []int64{}
 	var text strings.Builder
@@ -910,11 +915,23 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 			}
 		case "reasoning":
 			if event.Text != "" {
+				if event.PreDelivery {
+					ts := event.StartedAt
+					if ts <= 0 || ts >= stepStartedAt {
+						ts = max(int64(1), stepStartedAt-1)
+					}
+					if !yield(sdk.Part{Type: "reasoning", Text: event.Text, StartedAt: ts}) {
+						return false
+					}
+					break
+				}
 				ts := event.StartedAt
 				if ts == 0 {
 					ts = m.options.Now().UnixMilli()
 				}
-				lastOutputAt = m.options.Now().UnixMilli()
+				if ts >= stepStartedAt {
+					lastOutputAt = m.options.Now().UnixMilli()
+				}
 				if !yield(sdk.Part{Type: "reasoning", Text: event.Text, StartedAt: ts}) {
 					return false
 				}

@@ -1026,13 +1026,18 @@ func TestStepMetricsStepOutputFinishedAtAndHydration(t *testing.T) {
 		}
 	}
 
-	// Step 4: Clock guard (nowMs < genStart) must not corrupt TPS.
+	// Step 4: Clock guard (nowMs < genStart) must preserve BOTH lastTPS and lastStepOutputTokens
+	// on live updates AND cold hydration.
+	prevOutTokens := int64(math.Round(est3))
+	s4Start := s3Finish + 500
+	s4First := s3Finish + 900
+	s4Finish := s3Finish + 800
 	svc.ReportStepProgress("prj_m", "thr_m", modelstep.Progress{
-		StartedAt:     s3Finish + 500,
-		FirstOutputAt: new(s3Finish + 900),
-		Now:           s3Finish + 800,
+		StartedAt:     s4Start,
+		FirstOutputAt: &s4First,
+		Now:           s4Finish,
 		Done:          true,
-		Usage:         &core.TokenUsage{Output: 100},
+		Usage:         &core.TokenUsage{Output: 999},
 	})
 	live4, err := svc.Refresh(t.Context(), "thr_m", "", false)
 	if err != nil {
@@ -1040,5 +1045,58 @@ func TestStepMetricsStepOutputFinishedAtAndHydration(t *testing.T) {
 	}
 	if tps := findItem(live4.Items, "builtin.tps"); tps == nil || tps.Text != wantEstTPS {
 		t.Fatalf("clock skew step overwrote TPS: got %+v, want %s", tps, wantEstTPS)
+	}
+	svc.mu.Lock()
+	gotLastOut := svc.metrics["thr_m"].lastStepOutputTokens
+	svc.mu.Unlock()
+	if gotLastOut != prevOutTokens {
+		t.Fatalf("clock skew step overwrote lastStepOutputTokens: got %d, want %d", gotLastOut, prevOutTokens)
+	}
+
+	// Verify hydration path also keeps lastStepOutputTokens intact on clock skew and rejects firstOutputAt < startedAt.
+	mHyd := &conversationMetrics{}
+	applyStepEventMetricsLocked(mHyd, map[string]any{
+		"usage":  map[string]any{"output": float64(100), "stepOutput": float64(100)},
+		"timing": map[string]any{"startedAt": float64(1000), "firstOutputAt": float64(1300), "finishedAt": float64(2300)},
+	}, 2300)
+	// Clock skew step (finishedAt < firstOutputAt): must NOT overwrite lastStepOutputTokens or lastTPS.
+	applyStepEventMetricsLocked(mHyd, map[string]any{
+		"usage":  map[string]any{"output": float64(777), "stepOutput": float64(777)},
+		"timing": map[string]any{"startedAt": float64(3000), "firstOutputAt": float64(3500), "finishedAt": float64(3400)},
+	}, 3400)
+	if mHyd.lastStepOutputTokens != 100 || mHyd.lastTPS == nil || math.Abs(*mHyd.lastTPS-100.0) > 0.1 {
+		t.Fatalf("hydrated clock skew corrupted metrics: out=%d tps=%v", mHyd.lastStepOutputTokens, mHyd.lastTPS)
+	}
+	// Step with firstOutputAt < startedAt: must NOT use stale firstOutputAt as genStart or trigger estimation fallback.
+	applyStepEventMetricsLocked(mHyd, map[string]any{
+		"text":   strings.Repeat("word ", 40),
+		"usage":  map[string]any{"output": float64(500), "stepOutput": float64(0)},
+		"timing": map[string]any{"startedAt": float64(4000), "firstOutputAt": float64(3500), "finishedAt": float64(5000)},
+	}, 5000)
+	if mHyd.lastStepOutputTokens != 100 || mHyd.lastTPS == nil || math.Abs(*mHyd.lastTPS-100.0) > 0.1 {
+		t.Fatalf("stale firstOutputAt < startedAt triggered fallback estimation: out=%d tps=%v", mHyd.lastStepOutputTokens, mHyd.lastTPS)
+	}
+	// Step with exact StepOutput=200 and stale firstOutputAt < startedAt must use startedAt (4000->5000 = 1s => 200 tok/s),
+	// NOT stale firstOutputAt (1000->5000 = 4s => 50 tok/s).
+	applyStepEventMetricsLocked(mHyd, map[string]any{
+		"usage":  map[string]any{"output": float64(200), "stepOutput": float64(200)},
+		"timing": map[string]any{"startedAt": float64(4000), "firstOutputAt": float64(1000), "finishedAt": float64(5000)},
+	}, 5000)
+	if mHyd.lastTPS == nil || math.Abs(*mHyd.lastTPS-200.0) > 0.1 {
+		t.Fatalf("stale firstOutputAt < startedAt diluted hydrated TPS: got %v, want ~200.0", mHyd.lastTPS)
+	}
+	// Live ReportStepProgress with exact StepOutput=200 and stale firstOutputAt < startedAt must also use startedAt.
+	svc.ReportStepProgress("prj_m", "thr_m", modelstep.Progress{
+		StartedAt:     s4Start + 2000,
+		FirstOutputAt: new(s4Start + 1000),
+		Now:           s4Start + 3000,
+		Done:          true,
+		Usage:         &core.TokenUsage{Output: 200, StepOutput: new(int64(200))},
+	})
+	svc.mu.Lock()
+	liveStaleTPS := svc.metrics["thr_m"].lastTPS
+	svc.mu.Unlock()
+	if liveStaleTPS == nil || math.Abs(*liveStaleTPS-200.0) > 0.1 {
+		t.Fatalf("stale firstOutputAt < startedAt diluted live TPS: got %v, want ~200.0", liveStaleTPS)
 	}
 }

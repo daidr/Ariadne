@@ -24,6 +24,7 @@ type Event struct {
 	Usage                                   Usage
 	StopReason                              string
 	StartedAt                               int64
+	PreDelivery                             bool
 	Retryable, Busy                         bool
 	AgentError                              *sdk.AgentError
 }
@@ -65,6 +66,13 @@ type EffortConfigurer interface {
 }
 type Checkpointer interface {
 	Checkpoint() (json.RawMessage, error)
+}
+
+// StepPreparer is called synchronously right before pre-delivery queue cleanup
+// and input/tool-result delivery on a reused session so drivers can fence
+// earlier-step message state without racing the tool-call return goroutine.
+type StepPreparer interface {
+	PrepareStep()
 }
 
 // UsageDrainer allows a stateful driver whose billing totals arrive only when

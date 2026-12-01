@@ -285,8 +285,8 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 	emitProgress := func(delta float64, done, aborted bool, usage *core.TokenUsage) {
 		emitProgressAt(delta, done, aborted, usage, options.Now().UnixMilli())
 	}
-	recordFirstOutput := func(at int64, allowBeforeStart bool) bool {
-		if at <= 0 || (!allowBeforeStart && at < result.Timing.StartedAt) {
+	recordFirstOutput := func(at int64) bool {
+		if at <= 0 || at < result.Timing.StartedAt {
 			return false
 		}
 		if result.Timing.FirstOutputAt == nil {
@@ -294,7 +294,7 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 			result.Timing.FirstOutputAt = &v
 			return true
 		}
-		if at >= result.Timing.StartedAt && at < *result.Timing.FirstOutputAt {
+		if at < *result.Timing.FirstOutputAt {
 			v := at
 			result.Timing.FirstOutputAt = &v
 		}
@@ -350,14 +350,16 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 			last = part.Type
 			if part.Type != "tool-call" || part.StartedAt > 0 {
 				at := options.Now().UnixMilli()
-				allowBeforeStart := false
-				if part.Type == "reasoning" && part.StartedAt > 0 {
+				if part.Type == "reasoning" {
+					if part.StartedAt > 0 {
+						at = part.StartedAt
+					}
+				} else if part.Type == "tool-call" {
 					at = part.StartedAt
-					allowBeforeStart = true
 				} else if part.StartedAt >= result.Timing.StartedAt {
 					at = part.StartedAt
 				}
-				if recordFirstOutput(at, allowBeforeStart) {
+				if recordFirstOutput(at) {
 					firstReached = true
 				}
 			}
@@ -374,7 +376,7 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 				if part.StartedAt > 0 {
 					at = part.StartedAt
 				}
-				if recordFirstOutput(at, false) {
+				if recordFirstOutput(at) {
 					firstReached = true
 				}
 			}
@@ -386,7 +388,7 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 				return nil, nil, fail("too many reasoning blocks", false, request)
 			}
 			result.Reasoning = append(result.Reasoning, sdk.Reasoning{Text: part.Text, Signature: part.Signature, Redacted: part.Redacted})
-			if !part.Redacted {
+			if !part.Redacted && (part.StartedAt == 0 || part.StartedAt >= result.Timing.StartedAt) {
 				deltaTokens = EstimateTextTokens(part.Text)
 			}
 		case "tool-call":
@@ -412,7 +414,7 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 				if part.StartedAt >= result.Timing.StartedAt {
 					at = part.StartedAt
 				}
-				if recordFirstOutput(at, false) {
+				if recordFirstOutput(at) {
 					firstReached = true
 				}
 			}
