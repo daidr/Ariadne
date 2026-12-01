@@ -39,6 +39,7 @@ import {
   shallowRef,
   useTemplateRef,
   watch,
+  type Directive,
 } from 'vue'
 import StageIcon from '../components/StageIcon.vue'
 import { locale, t } from '../i18n'
@@ -187,6 +188,7 @@ const schedulerTotalHeight = ref(0)
 const schedulerTableWidth = ref(labelWidth.value)
 const schedulerPpm = ref(0)
 const schedulerPanning = ref(false)
+const schedulerViewportKey = ref('')
 const emptyLayerTopPx = computed(
   () => TIME_HEADER_HEIGHT_PX + RAIL_HEIGHT_PX + schedulerTotalHeight.value,
 )
@@ -255,11 +257,22 @@ const SchedulerBridge = defineComponent({
       },
       { immediate: true },
     )
+    watch(
+      () => {
+        const vp = scheduler.viewport.value
+        return `${vp.start}:${vp.end}:${vp.dayWidth}:${Math.round(vp.width)}`
+      },
+      (key) => {
+        schedulerViewportKey.value = key
+      },
+      { immediate: true },
+    )
     onBeforeUnmount(() => {
       syncDocumentDragLock(false)
       schedulerTotalHeight.value = 0
       schedulerPpm.value = 0
       schedulerPanning.value = false
+      schedulerViewportKey.value = ''
     })
     return () => null
   },
@@ -584,27 +597,23 @@ const staticTaskLayout = computed(() => {
 
 const committedTaskNowMs = ref(props.nowMs)
 
-watch(
-  [staticTaskLayout, () => props.nowMs, schedulerPpm],
-  ([layout, nextNow], [prevLayout]) => {
-    if (layout.runningEntries.length === 0) return
-    if (layout !== prevLayout) {
-      committedTaskNowMs.value = nextNow
-      return
-    }
-    if (
-      shouldAdvancePulseDocNow(
-        committedTaskNowMs.value,
-        nextNow,
-        currentPpm(),
-        layout.waitingUserStarts,
-      )
-    ) {
-      committedTaskNowMs.value = nextNow
-    }
-  },
-  { flush: 'sync' },
-)
+watch([staticTaskLayout, () => props.nowMs, schedulerPpm], ([layout, nextNow], [prevLayout]) => {
+  if (layout.runningEntries.length === 0) return
+  if (layout !== prevLayout) {
+    committedTaskNowMs.value = nextNow
+    return
+  }
+  if (
+    shouldAdvancePulseDocNow(
+      committedTaskNowMs.value,
+      nextNow,
+      currentPpm(),
+      layout.waitingUserStarts,
+    )
+  ) {
+    committedTaskNowMs.value = nextNow
+  }
+})
 
 const schedulerDoc = computed<GanttDocument>(() => {
   const base = staticTaskLayout.value
@@ -691,7 +700,6 @@ watch(
       committedReturnNowMs.value = nextNow
     }
   },
-  { flush: 'sync' },
 )
 
 const returnBandMarker = computed<GanttMarker | null>(() => {
@@ -765,6 +773,28 @@ const hasLiveConcurrency = computed(() => {
   return props.allSpans.some((span) => span.occupiesSlot && span.endedAt === null)
 })
 
+const latestActiveConcurrencyEnd = computed(() => {
+  const pts = props.concurrency.points
+  if (pts.length > 0) {
+    let latest = -Infinity
+    for (let i = 0; i < pts.length; i++) {
+      const curr = pts[i]!
+      if (curr.active <= 0) continue
+      const next = pts[i + 1]
+      if (next && next.at > curr.at && next.at > latest) {
+        latest = next.at
+      }
+    }
+    return latest
+  }
+  let latest = -Infinity
+  for (const span of props.allSpans) {
+    if (!span.occupiesSlot || span.endedAt === null || span.endedAt <= span.startedAt) continue
+    if (span.endedAt > latest) latest = span.endedAt
+  }
+  return latest
+})
+
 const committedRailNowMs = ref(props.nowMs)
 
 watch(
@@ -774,12 +804,21 @@ watch(
       committedRailNowMs.value = nextNow
       return
     }
-    if (!hasLiveConcurrency.value) return
+    if (!hasLiveConcurrency.value) {
+      const activeEnd = latestActiveConcurrencyEnd.value
+      if (committedRailNowMs.value >= activeEnd) return
+      if (
+        nextNow >= activeEnd ||
+        shouldAdvancePulseVisualNow(committedRailNowMs.value, nextNow, currentPpm())
+      ) {
+        committedRailNowMs.value = nextNow
+      }
+      return
+    }
     if (shouldAdvancePulseVisualNow(committedRailNowMs.value, nextNow, currentPpm())) {
       committedRailNowMs.value = nextNow
     }
   },
-  { flush: 'sync' },
 )
 
 const railStepIntervals = computed(() =>
@@ -981,12 +1020,35 @@ const handoffTip = createDelegatedTooltip<RenderedHandoffArc>((target) => {
   return key ? (currentHandoffArcsByKey.get(key) ?? null) : null
 })
 
+const vResetHandoffTip: Directive = {
+  beforeUnmount() {
+    handoffTip.hideImmediately(true)
+  },
+}
+
+function hideDelegatedTips() {
+  railTip.hideImmediately()
+  handoffTip.hideImmediately()
+}
+
 watch(schedulerPanning, (panning) => {
-  if (panning) {
-    railTip.hideImmediately()
-    handoffTip.hideImmediately()
-  }
+  if (panning) hideDelegatedTips()
 })
+
+watch(schedulerViewportKey, () => {
+  hideDelegatedTips()
+})
+
+watch([() => props.viewStart, () => props.viewEnd], () => {
+  hideDelegatedTips()
+})
+
+watch(
+  () => resources.value.map((res) => `${res.id}:${res.group ?? ''}`).join('|'),
+  () => {
+    handoffTip.hideImmediately()
+  },
+)
 
 watch(railStepIntervals, (intervals) => {
   if (intervals.length === 0) railTip.hideImmediately(true)
@@ -995,7 +1057,21 @@ watch(railStepIntervals, (intervals) => {
 watch(
   () => props.handoffs,
   (list) => {
-    if (list.length === 0) handoffTip.hideImmediately(true)
+    if (list.length === 0) {
+      handoffTip.hideImmediately(true)
+      return
+    }
+    const current = handoffTip.hovered.value
+    if (
+      current &&
+      !list.some(
+        (handoff) =>
+          `${handoff.seq}:${handoff.fromConversationId}:${handoff.toConversationId}` ===
+          current.key,
+      )
+    ) {
+      handoffTip.hideImmediately()
+    }
   },
 )
 
@@ -1102,6 +1178,7 @@ function onMarkerClick(marker: GanttMarker) {
 }
 
 function onViewportChange(vp: GanttViewport) {
+  hideDelegatedTips()
   emit('viewportChange', vp)
 }
 
@@ -1150,6 +1227,7 @@ onBeforeUnmount(() => {
     @dragstart.prevent
     @pointerenter="emit('hoveringChange', true)"
     @pointerleave="emit('hoveringChange', false)"
+    @wheel.passive="hideDelegatedTips"
     @dblclick="onCanvasDblClick"
   >
     <DouScheduler
@@ -1407,6 +1485,7 @@ onBeforeUnmount(() => {
             :hide-delay="40"
           >
             <svg
+              v-reset-handoff-tip
               class="pulse-handoff-svg"
               data-pulse-handoff-svg
               :style="{

@@ -1887,4 +1887,263 @@ describe('PulseView', () => {
     await nextTick()
     expect(visibleTipText().trim()).toBe('')
   })
+
+  test('keeps tick progression aligned with server time instead of pushing nowMs into the future after mid-interval sync', async () => {
+    useSyncedFakeTimers()
+    vi.spyOn(api, 'getPulse').mockImplementation(async () =>
+      makeSnapshot({ serverNowMs: Date.now() }),
+    )
+
+    const wrapper = mountPulse('wide')
+    await flushPromises()
+    await nextTick()
+
+    // Switch to 24h window so tick interval relaxes to 30s.
+    const dayOption = wrapper.findAll('label, button').find((el) => el.text().trim() === '24h')
+    expect(dayOption).toBeDefined()
+    const radio = dayOption!.find('input[type="radio"]')
+    if (radio.exists()) await radio.setValue(true)
+    else await dayOption!.trigger('click')
+    await flushPromises()
+    await nextTick()
+
+    const canvas = wrapper.findComponent({ name: 'PulseCanvas' })
+
+    // Mid-interval (20s into the 30s timer), snapToNow syncs nowMs to NOW + 20s.
+    vi.advanceTimersByTime(20_000)
+    await wrapper.get('[data-pulse-follow]').trigger('click')
+    await nextTick()
+    expect(canvas.props('nowMs')).toBe(NOW + 20_000)
+
+    // When the 30s interval fires 10s later, nowMs must match server time (NOW + 30s), never NOW + 50s.
+    vi.advanceTimersByTime(10_000)
+    await nextTick()
+    expect(canvas.props('nowMs')).toBe(NOW + 30_000)
+
+    // Another full interval stays aligned with server time without cumulative forward drift.
+    vi.advanceTimersByTime(30_000)
+    await nextTick()
+    expect(canvas.props('nowMs')).toBe(NOW + 60_000)
+  })
+
+  test('commits running task and finished concurrency rail bounds against the new snapshot timestamp rather than a stale nowMs prop', async () => {
+    useSyncedFakeTimers()
+    const initialSnap = makeSnapshot({
+      serverNowMs: NOW,
+      concurrency: {
+        slots: 3,
+        current: 0,
+        peak: 1,
+        points: [
+          { at: NOW - 20 * MINUTE, active: 1 },
+          { at: NOW - 10 * MINUTE, active: 0 },
+        ],
+      },
+      spans: makeSnapshot().spans.map((span) => ({
+        ...span,
+        endedAt: span.endedAt ?? NOW - 10 * MINUTE,
+      })),
+    })
+
+    // Second snapshot arrives 3s later (< 2px at 1h scale) with a new running span and a newly completed burst.
+    const T1 = NOW + 3_000
+    const nextSnap = makeSnapshot({
+      serverNowMs: T1,
+      concurrency: {
+        slots: 3,
+        current: 0,
+        peak: 3,
+        points: [
+          { at: NOW - 20 * MINUTE, active: 1 },
+          { at: NOW - 10 * MINUTE, active: 0 },
+          { at: NOW + 1_000, active: 3 },
+          { at: T1, active: 0 },
+        ],
+      },
+      spans: [
+        ...initialSnap.spans,
+        {
+          id: 901,
+          conversationId: 'thr_author',
+          projectId: 'prj_1',
+          stage: 'working',
+          occupiesSlot: false,
+          startedAt: NOW - 2 * MINUTE,
+          endedAt: null,
+          label: '新启动的任务',
+          seqStart: 90,
+          seqEnd: null,
+        },
+      ],
+    })
+
+    let currentSnap = initialSnap
+    vi.spyOn(api, 'getPulse').mockImplementation(async () => currentSnap)
+
+    const wrapper = mountPulse('wide')
+    await flushPromises()
+    await nextTick()
+
+    expect(wrapper.findAll('.pulse-ribbon-bar.is-full')).toHaveLength(0)
+
+    // Advance 3s (< 2px) and trigger a fresh snapshot load via stream reconnect.
+    vi.advanceTimersByTime(3_000)
+    currentSnap = nextSnap
+    state.stream = 'connecting'
+    await nextTick()
+    state.stream = 'open'
+    await flushPromises()
+    await nextTick()
+
+    const scheduler = wrapper.findComponent(DouScheduler)
+    const doc = scheduler.props('modelValue') as GanttDocument
+    const newRunningTask = doc.tasks.find((task) => task.id === '901')
+    expect(newRunningTask).toBeDefined()
+    expect(newRunningTask?.end).toBe(T1)
+
+    // The newly completed full-concurrency burst [NOW + 1s, T1] must not be clipped at stale NOW.
+    expect(wrapper.findAll('.pulse-ribbon-bar.is-full').length).toBeGreaterThan(0)
+  })
+
+  test('catches up finished concurrency rail bars after unhovering when a snapshot arrived while hovered', async () => {
+    useSyncedFakeTimers()
+    const initialSnap = makeSnapshot({
+      serverNowMs: NOW,
+      concurrency: {
+        slots: 3,
+        current: 0,
+        peak: 1,
+        points: [
+          { at: NOW - 20 * MINUTE, active: 1 },
+          { at: NOW - 15 * MINUTE, active: 0 },
+        ],
+      },
+      spans: makeSnapshot().spans.map((span) => ({
+        ...span,
+        endedAt: span.endedAt ?? NOW - 15 * MINUTE,
+      })),
+    })
+
+    const T1 = NOW + 20_000
+    const burstSnap = makeSnapshot({
+      serverNowMs: T1,
+      concurrency: {
+        slots: 3,
+        current: 0,
+        peak: 3,
+        points: [
+          { at: NOW - 20 * MINUTE, active: 1 },
+          { at: NOW - 15 * MINUTE, active: 0 },
+          { at: NOW + 5_000, active: 3 },
+          { at: NOW + 15_000, active: 0 },
+        ],
+      },
+      spans: initialSnap.spans,
+    })
+
+    let currentSnap = initialSnap
+    vi.spyOn(api, 'getPulse').mockImplementation(async () => currentSnap)
+
+    const wrapper = mountPulse('wide')
+    await flushPromises()
+    await nextTick()
+
+    // Hover canvas so canvasNowMs stays frozen at NOW.
+    await wrapper.get('[data-pulse-canvas]').trigger('pointerenter')
+    await nextTick()
+
+    // While hovered, a new snapshot arrives whose burst happened and finished after NOW.
+    vi.advanceTimersByTime(20_000)
+    currentSnap = burstSnap
+    state.stream = 'connecting'
+    await nextTick()
+    state.stream = 'open'
+    await flushPromises()
+    await nextTick()
+
+    // Still clipped at frozen NOW while hovered.
+    expect(wrapper.findAll('.pulse-ribbon-bar.is-full')).toHaveLength(0)
+
+    // Unhovering catches canvasNowMs up to T1 without changing concurrency/allSpans refs;
+    // the completed burst bar must now render immediately.
+    await wrapper.get('[data-pulse-canvas]').trigger('pointerleave')
+    await nextTick()
+    expect(wrapper.findAll('.pulse-ribbon-bar.is-full').length).toBeGreaterThan(0)
+  })
+
+  test('resets shared handoff and rail tooltips on wheel scroll/zoom and when handoff overlay unmounts and remounts', async () => {
+    useSyncedFakeTimers()
+    const base = makeSnapshot()
+    const points = Array.from({ length: 24 }, (_, index) => ({
+      at: NOW - (30 - index) * MINUTE,
+      active: index % 2 === 0 ? 3 : 1,
+    }))
+    vi.spyOn(api, 'getPulse').mockResolvedValue(
+      makeSnapshot({
+        concurrency: { slots: 3, current: 2, peak: 3, points },
+        handoffs: base.handoffs,
+      }),
+    )
+
+    const wrapper = mountPulse('wide')
+    await flushPromises()
+    await nextTick()
+
+    const scheduler = wrapper.findComponent(DouScheduler)
+    const schedulerVm = scheduler.vm as unknown as {
+      fit: (range?: [number, number]) => void
+    }
+
+    // 1. Open the handoff tooltip by hovering a handoff arc.
+    const hitBefore = wrapper.get('.pulse-handoff-hit')
+    hitBefore.element.dispatchEvent(
+      new PointerEvent('pointerover', { pointerType: 'mouse', bubbles: true }),
+    )
+    vi.advanceTimersByTime(100)
+    await nextTick()
+    expect(visibleTipText()).toContain('请求审阅')
+
+    // Pan/fit the scheduler far into the past so all handoff arcs leave the viewport and overlay unmounts.
+    schedulerVm.fit([NOW - 6 * 60 * MINUTE, NOW - 5 * 60 * MINUTE])
+    await nextTick()
+    expect(wrapper.find('[data-pulse-handoff-svg]').exists()).toBe(false)
+    expect(visibleTipText().trim()).toBe('')
+
+    // Fit back to the live window so overlay remounts: no stale tooltip may pop up automatically.
+    schedulerVm.fit([NOW - 60 * MINUTE, NOW])
+    await nextTick()
+    expect(wrapper.find('[data-pulse-handoff-svg]').exists()).toBe(true)
+    expect(visibleTipText().trim()).toBe('')
+
+    // 2. Hover a handoff arc during the 80ms show delay, then unmount overlay via viewport change before delay elapses.
+    const hitMidDelay = wrapper.get('.pulse-handoff-hit')
+    hitMidDelay.element.dispatchEvent(
+      new PointerEvent('pointerover', { pointerType: 'mouse', bubbles: true }),
+    )
+    vi.advanceTimersByTime(30)
+    schedulerVm.fit([NOW - 6 * 60 * MINUTE, NOW - 5 * 60 * MINUTE])
+    await nextTick()
+    vi.advanceTimersByTime(100)
+    await nextTick()
+    schedulerVm.fit([NOW - 60 * MINUTE, NOW])
+    await nextTick()
+    expect(wrapper.find('[data-pulse-handoff-svg]').exists()).toBe(true)
+    expect(visibleTipText().trim()).toBe('')
+
+    // 3. Wheel scrolling/zooming on the canvas closes an open concurrency rail tooltip immediately.
+    const fullBar = wrapper.find('.pulse-ribbon-bar.is-full')
+    expect(fullBar.exists()).toBe(true)
+    fullBar.element.dispatchEvent(
+      new PointerEvent('pointerover', { pointerType: 'mouse', bubbles: true }),
+    )
+    vi.advanceTimersByTime(100)
+    await nextTick()
+    expect(visibleTipText()).toContain('3 / 3')
+
+    wrapper
+      .get('[data-pulse-canvas]')
+      .element.dispatchEvent(new WheelEvent('wheel', { deltaX: 120, bubbles: true }))
+    await nextTick()
+    expect(visibleTipText().trim()).toBe('')
+  })
 })

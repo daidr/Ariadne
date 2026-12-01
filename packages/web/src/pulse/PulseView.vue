@@ -147,7 +147,7 @@ watch(nowMs, (next) => {
 
 watch(hovering, (isHovering) => {
   if (!isHovering) {
-    advanceClock(0)
+    advanceClock()
     canvasNowMs.value = nowMs.value
   }
 })
@@ -405,8 +405,8 @@ const tickIntervalMs = computed(() =>
   }),
 )
 
-function advanceClock(minStepMs = 0) {
-  const nextNow = Math.max(nowMs.value + minStepMs, currentServerNow())
+function advanceClock() {
+  const nextNow = currentServerNow()
   if (nextNow <= nowMs.value) return
   nowMs.value = nextNow
   if (isNarrow.value && following.value && !hovering.value) {
@@ -427,7 +427,7 @@ function handleVisibilityChange() {
   const wasHidden = pageHidden.value
   pageHidden.value = hidden
   if (wasHidden && !hidden) {
-    advanceClock(0)
+    advanceClock()
     if (!hovering.value) {
       canvasNowMs.value = nowMs.value
     }
@@ -714,13 +714,13 @@ watch([mounted, tickIntervalMs], ([isMounted, intervalMs], [wasMounted, prevInte
   clearTickTimer()
   if (!isMounted || intervalMs === null) return
   if (wasMounted && prevIntervalMs === null) {
-    advanceClock(0)
+    advanceClock()
     if (!hovering.value) {
       canvasNowMs.value = nowMs.value
     }
   }
   tickInterval = setInterval(() => {
-    advanceClock(intervalMs)
+    advanceClock()
   }, intervalMs)
 })
 
