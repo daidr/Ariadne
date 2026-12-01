@@ -188,3 +188,49 @@ func TestTooManyRetainedBlocksEndTheStream(t *testing.T) {
 		t.Fatal(last)
 	}
 }
+
+func TestStreamThinkingAndToolUseStartedAt(t *testing.T) {
+	var tick int64 = 1000
+	body := sse(
+		map[string]any{"type": "message_start", "message": map[string]any{"usage": map[string]any{"input_tokens": 100, "output_tokens": 1}}},
+		map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "thinking", "thinking": ""}},
+		map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "thinking_delta", "thinking": "step 1"}},
+		map[string]any{"type": "content_block_stop", "index": 0},
+		map[string]any{"type": "content_block_start", "index": 1, "content_block": map[string]any{"type": "tool_use", "id": "t1", "name": "lookup", "input": map[string]any{}}},
+		map[string]any{"type": "content_block_delta", "index": 1, "delta": map[string]any{"type": "input_json_delta", "partial_json": `{"q":"a"}`}},
+		map[string]any{"type": "content_block_stop", "index": 1},
+		map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": "tool_use"}, "usage": map[string]any{"output_tokens": 42}},
+		map[string]any{"type": "message_stop"},
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, body) }))
+	defer server.Close()
+
+	provider := Provider{
+		Client: server.Client(),
+		Now: func() time.Time {
+			tick += 100
+			return time.UnixMilli(tick)
+		},
+	}
+	var reasoningPart, toolInputPart, toolCallPart *sdk.Part
+	for part := range provider.Stream(t.Context(), Settings{BaseURL: server.URL}, sdk.Request{}) {
+		p := part
+		switch p.Type {
+		case "reasoning":
+			reasoningPart = &p
+		case "tool-input":
+			toolInputPart = &p
+		case "tool-call":
+			toolCallPart = &p
+		}
+	}
+	if reasoningPart == nil || reasoningPart.StartedAt != 1100 {
+		t.Fatalf("reasoning StartedAt = %+v, want 1100", reasoningPart)
+	}
+	if toolInputPart == nil || toolInputPart.StartedAt != 1200 {
+		t.Fatalf("tool-input StartedAt = %+v, want 1200", toolInputPart)
+	}
+	if toolCallPart == nil || toolCallPart.StartedAt != 1200 {
+		t.Fatalf("tool-call StartedAt = %+v, want 1200", toolCallPart)
+	}
+}

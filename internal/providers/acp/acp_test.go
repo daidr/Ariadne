@@ -300,6 +300,9 @@ func TestACPMidTurnUsageBeforeFirstMessage(t *testing.T) {
 		tokenValue(finalUsage.ContextInput) != 55000 {
 		t.Fatalf("unexpected final ACP usage after mid-turn update: %+v", finalUsage)
 	}
+	if finalUsage.StepOutput == nil || *finalUsage.StepOutput != 0 {
+		t.Fatalf("multi-step ACP TurnUsage after tool calls must set StepOutput=0, got %+v", finalUsage)
+	}
 }
 
 func TestACPHistoryBudgetMinimumFloor(t *testing.T) {
@@ -412,6 +415,47 @@ func TestACPRebuildAfterCancelDrainsSettledTurnUsage(t *testing.T) {
 		tokenValue(finalUsage.Reasoning) != 25 ||
 		tokenValue(finalUsage.ContextInput) != 18000 {
 		t.Fatalf("expected drained pre-cancel usage merged with new session usage and ContextInput=18000, got %+v", finalUsage)
+	}
+	if finalUsage.StepOutput == nil || *finalUsage.StepOutput != 80 {
+		t.Fatalf("drained pre-cancel usage must not inflate rebuilt StepOutput: want 80, got %+v", finalUsage)
+	}
+}
+
+func TestACPThoughtChunkOutputStartAndStartedAt(t *testing.T) {
+	t.Parallel()
+	var nowMs int64 = 1000
+	var events []agentruntime.Event
+	d := &acpDriver{
+		ctx: agentruntime.DriverContext{
+			Now:  func() time.Time { return time.UnixMilli(nowMs) },
+			Emit: func(ev agentruntime.Event) { events = append(events, ev) },
+		},
+		started:   true,
+		active:    true,
+		sessionID: "sess-1",
+	}
+
+	nowMs = 1350
+	d.notification("session/update", json.RawMessage(`{"sessionId":"sess-1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"first thought "}}}`))
+	nowMs = 1600
+	d.notification("session/update", json.RawMessage(`{"sessionId":"sess-1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"second thought"}}}`))
+	nowMs = 1900
+	d.notification("session/update", json.RawMessage(`{"sessionId":"sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"answer"}}}`))
+
+	if len(events) != 4 {
+		t.Fatalf("expected 4 events (output-start, alive, reasoning, text), got %+v", events)
+	}
+	if events[0].Type != "output-start" || events[0].StartedAt != 1350 {
+		t.Fatalf("first thought chunk must emit output-start at 1350, got %+v", events[0])
+	}
+	if events[1].Type != "alive" {
+		t.Fatalf("subsequent thought chunk should emit alive, got %+v", events[1])
+	}
+	if events[2].Type != "reasoning" || events[2].StartedAt != 1350 || events[2].Text != "first thought second thought" {
+		t.Fatalf("flushed reasoning must preserve thoughtStartedAt=1350, got %+v", events[2])
+	}
+	if events[3].Type != "text" || events[3].Text != "answer" {
+		t.Fatalf("expected text event, got %+v", events[3])
 	}
 }
 

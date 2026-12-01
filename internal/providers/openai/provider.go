@@ -225,6 +225,7 @@ func nonzero(value int64) *int64 {
 
 type toolBuffer struct {
 	id        string
+	startedAt int64
 	name      strings.Builder
 	arguments strings.Builder
 }
@@ -321,7 +322,7 @@ func (provider Provider) readStream(ctx context.Context, response *http.Response
 					stopped = true
 					return false
 				}
-				call = &toolBuffer{}
+				call = &toolBuffer{startedAt: provider.now().UnixMilli()}
 				calls[piece.Index] = call
 				order[piece.Index] = len(order)
 			}
@@ -332,7 +333,7 @@ func (provider Provider) readStream(ctx context.Context, response *http.Response
 			call.arguments.WriteString(piece.Function.Arguments)
 			if piece.Function.Arguments != "" && call.name.Len() != 0 {
 				index := order[piece.Index]
-				if !emit(sdk.Part{Type: "tool-input", Call: &index, Name: call.name.String(), Arguments: call.arguments.String()}) {
+				if !emit(sdk.Part{Type: "tool-input", Call: &index, Name: call.name.String(), Arguments: call.arguments.String(), StartedAt: call.startedAt}) {
 					return false
 				}
 			}
@@ -374,7 +375,7 @@ func (provider Provider) readStream(ctx context.Context, response *http.Response
 		if arguments == "" {
 			arguments = "{}"
 		}
-		if !emit(sdk.Part{Type: "tool-call", ID: call.id, Name: call.name.String(), Arguments: arguments}) {
+		if !emit(sdk.Part{Type: "tool-call", ID: call.id, Name: call.name.String(), Arguments: arguments, StartedAt: call.startedAt}) {
 			return
 		}
 	}

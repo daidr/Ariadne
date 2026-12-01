@@ -3,6 +3,7 @@ package agentruntime
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/daidr/Ariadne/sdk"
 )
@@ -14,6 +15,7 @@ type ToolOutput struct {
 }
 type Usage struct {
 	Input, Output                               int64
+	StepOutput                                  *int64
 	ContextInput, Cached, CacheWrite, Reasoning *int64
 	CostUSD                                     *float64
 }
@@ -21,6 +23,8 @@ type Event struct {
 	Type, Text, ID, Name, Arguments, Detail string
 	Usage                                   Usage
 	StopReason                              string
+	StartedAt                               int64
+	PreDelivery                             bool
 	Retryable, Busy                         bool
 	AgentError                              *sdk.AgentError
 }
@@ -37,6 +41,7 @@ type DriverContext struct {
 	Directory  string
 	Persistent bool
 	Resume     json.RawMessage
+	Now        func() time.Time
 	Emit       func(Event)
 }
 
@@ -61,6 +66,13 @@ type EffortConfigurer interface {
 }
 type Checkpointer interface {
 	Checkpoint() (json.RawMessage, error)
+}
+
+// StepPreparer is called synchronously right before pre-delivery queue cleanup
+// and input/tool-result delivery on a reused session so drivers can fence
+// earlier-step message state without racing the tool-call return goroutine.
+type StepPreparer interface {
+	PrepareStep()
 }
 
 // UsageDrainer allows a stateful driver whose billing totals arrive only when

@@ -509,3 +509,159 @@ func TestCodexTokenUsageEmitsContextInputWithoutTotalGrowth(t *testing.T) {
 		t.Fatalf("expected contextInput-only usage event, got %+v", events)
 	}
 }
+
+func TestCodexTimingAndLateUsageIsolation(t *testing.T) {
+	t.Parallel()
+	var nowMs int64 = 1000
+	var events []agentruntime.Event
+	d := &codexDriver{
+		ctx: agentruntime.DriverContext{
+			Now:  func() time.Time { return time.UnixMilli(nowMs) },
+			Emit: func(event agentruntime.Event) { events = append(events, event) },
+			Tools: agentruntime.AgentTools{
+				Call: func(context.Context, string, any) agentruntime.ToolOutput {
+					return agentruntime.ToolOutput{Content: "ok"}
+				},
+			},
+		},
+		started:        true,
+		streamed:       map[string]bool{},
+		reasoningStart: map[string]codexReasoning{},
+	}
+
+	// 1. userMessage completed before any model output emits request-start.
+	nowMs = 1200
+	d.notification("item/completed", json.RawMessage(`{"item":{"type":"userMessage","id":"u1"}}`))
+	if len(events) != 1 || events[0].Type != "request-start" || events[0].StartedAt != 1200 {
+		t.Fatalf("expected request-start at 1200, got %+v", events)
+	}
+
+	// 2. reasoning item/started emits output-start once, subsequent deltas emit alive,
+	// and item/completed preserves StartedAt=1500.
+	nowMs = 1500
+	d.notification("item/started", json.RawMessage(`{"item":{"type":"reasoning","id":"r1"}}`))
+	nowMs = 1750
+	for i := 0; i < 600; i++ {
+		d.notification("item/reasoning/summaryTextDelta", json.RawMessage(`{"itemId":"r1","delta":"thinking"}`))
+	}
+	nowMs = 1900
+	d.notification("item/completed", json.RawMessage(`{"item":{"type":"reasoning","id":"r1","summary":["thinking"]}}`))
+	if events[1].Type != "output-start" || events[1].StartedAt != 1500 {
+		t.Fatalf("expected output-start at 1500, got %+v", events[1])
+	}
+	outputStarts := 0
+	for _, ev := range events[1:] {
+		if ev.Type == "output-start" {
+			outputStarts++
+		}
+	}
+	if outputStarts != 1 {
+		t.Fatalf("expected exactly 1 output-start across 600 reasoning deltas, got %d", outputStarts)
+	}
+	lastEv := events[len(events)-1]
+	if lastEv.Type != "reasoning" || lastEv.StartedAt != 1500 || lastEv.Text != "thinking" {
+		t.Fatalf("expected reasoning at 1500, got %+v", lastEv)
+	}
+
+	// 2b. Zero-output ContextInput update during step 1 must NOT mark stepSawOutputUsage=true.
+	d.notification("thread/tokenUsage/updated", json.RawMessage(`{"tokenUsage":{"total":{"inputTokens":0,"outputTokens":0},"last":{"inputTokens":900}}}`))
+
+	// 3. Tool call returns before step 1's output usage arrives:
+	// awaitingPrevStepUsage becomes true. A zero-output ContextInput update arriving next
+	// must NOT clear awaitingPrevStepUsage before the real late output usage arrives.
+	if _, err := d.request(t.Context(), "item/tool/call", json.RawMessage(`{"tool":"lookup","arguments":{"q":"x"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	events = nil
+	d.notification("thread/tokenUsage/updated", json.RawMessage(`{"tokenUsage":{"total":{"inputTokens":0,"outputTokens":0},"last":{"inputTokens":950}}}`))
+	d.notification("thread/tokenUsage/updated", json.RawMessage(`{"tokenUsage":{"total":{"inputTokens":1000,"outputTokens":200},"last":{"inputTokens":1000}}}`))
+	if len(events) != 2 || events[1].Type != "usage" {
+		t.Fatalf("expected contextInput + late usage events, got %+v", events)
+	}
+	if events[1].Usage.Output != 200 || events[1].Usage.StepOutput == nil || *events[1].Usage.StepOutput != 0 {
+		t.Fatalf("late usage after zero-output ContextInput update must keep Output=200 and mark StepOutput=0, got %+v", events[1].Usage)
+	}
+
+	// 4. Step 2 produces visible output, then its own usage arrives without StepOutput=0.
+	events = nil
+	nowMs = 2400
+	d.notification("item/agentMessage/delta", json.RawMessage(`{"itemId":"m2","delta":"hello"}`))
+	d.notification("thread/tokenUsage/updated", json.RawMessage(`{"tokenUsage":{"total":{"inputTokens":2200,"outputTokens":280},"last":{"inputTokens":1200}}}`))
+	if len(events) != 2 || events[1].Type != "usage" {
+		t.Fatalf("expected step 2 usage event, got %+v", events)
+	}
+	if events[1].Usage.Output != 80 || events[1].Usage.StepOutput != nil {
+		t.Fatalf("step 2 own usage must have Output=80 and StepOutput=nil, got %+v", events[1].Usage)
+	}
+
+	// 5. If step 2 already saw usage before another tool call, step 3's usage is NOT marked StepOutput=0.
+	if _, err := d.request(t.Context(), "item/tool/call", json.RawMessage(`{"tool":"lookup","arguments":{"q":"y"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	events = nil
+	d.notification("thread/tokenUsage/updated", json.RawMessage(`{"tokenUsage":{"total":{"inputTokens":3500,"outputTokens":340},"last":{"inputTokens":1300}}}`))
+	if len(events) != 1 || events[0].Type != "usage" || events[0].Usage.Output != 60 || events[0].Usage.StepOutput != nil {
+		t.Fatalf("expected normal usage after step with prior usage, got %+v", events)
+	}
+
+	// 6. item.StartedAtMs fallback works even when ctx.Now is non-nil (production path).
+	events = nil
+	nowMs = 4000
+	d.notification("item/completed", json.RawMessage(`{"item":{"type":"agentMessage","id":"m_fallback","text":"direct","startedAtMs":3700}}`))
+	d.notification("item/completed", json.RawMessage(`{"item":{"type":"reasoning","id":"r_fallback","summary":["direct thought"],"startedAtMs":3600}}`))
+	d.notification("item/completed", json.RawMessage(`{"item":{"type":"agentMessage","id":"m_future","text":"future","startedAtMs":9999}}`))
+	if len(events) != 3 {
+		t.Fatalf("expected 3 completed events, got %+v", events)
+	}
+	if events[0].Type != "text" || events[0].StartedAt != 3700 {
+		t.Fatalf("agentMessage StartedAtMs fallback failed: %+v", events[0])
+	}
+	if events[1].Type != "reasoning" || events[1].StartedAt != 3600 {
+		t.Fatalf("reasoning StartedAtMs fallback failed: %+v", events[1])
+	}
+	if events[2].Type != "text" || events[2].StartedAt != 0 {
+		t.Fatalf("future StartedAtMs must be ignored: %+v", events[2])
+	}
+
+	// 7. PrepareStep fences an in-flight reasoning item and arms awaitingPrevStepUsage before tool return finishes.
+	d.notification("turn/completed", json.RawMessage(`{"turn":{"status":"completed"}}`))
+	events = nil
+	nowMs = 5000
+	d.notification("item/started", json.RawMessage(`{"item":{"type":"reasoning","id":"r_inflight"}}`))
+	toolRelease := make(chan struct{})
+	toolCalled := make(chan struct{})
+	toolDone := make(chan struct{})
+	d.ctx.Tools.Call = func(context.Context, string, any) agentruntime.ToolOutput {
+		close(toolCalled)
+		<-toolRelease
+		return agentruntime.ToolOutput{Content: "done"}
+	}
+	go func() {
+		defer close(toolDone)
+		_, _ = d.request(t.Context(), "item/tool/call", json.RawMessage(`{"tool":"lookup","arguments":{"q":"z"}}`))
+	}()
+	<-toolCalled
+	// Next step prepares before tool goroutine returns.
+	d.PrepareStep()
+	events = nil
+	nowMs = 5600
+	// Late delta and completion for step 1's in-flight reasoning must be fenced and must NOT mark stepSawModelOutput=true.
+	d.notification("item/reasoning/summaryTextDelta", json.RawMessage(`{"itemId":"r_inflight","delta":"tail"}`))
+	d.notification("item/completed", json.RawMessage(`{"item":{"type":"reasoning","id":"r_inflight","summary":["step1 thought"]}}`))
+	// Late usage for step 1 arriving before tool goroutine finishes defer must STILL get StepOutput=0.
+	d.notification("thread/tokenUsage/updated", json.RawMessage(`{"tokenUsage":{"total":{"inputTokens":4500,"outputTokens":490},"last":{"inputTokens":1500}}}`))
+	close(toolRelease)
+	<-toolDone
+	if len(events) != 3 {
+		t.Fatalf("expected alive + pre-delivery reasoning + late usage, got %+v", events)
+	}
+	if events[0].Type != "alive" {
+		t.Fatalf("late delta for prevStep reasoning should emit alive, got %+v", events[0])
+	}
+	if events[1].Type != "reasoning" || !events[1].PreDelivery || events[1].StartedAt != 5000 {
+		t.Fatalf("late prevStep reasoning must be PreDelivery=true StartedAt=5000, got %+v", events[1])
+	}
+	if events[2].Type != "usage" || events[2].Usage.Output != 150 || events[2].Usage.StepOutput == nil || *events[2].Usage.StepOutput != 0 {
+		t.Fatalf("late usage fenced by PrepareStep must have Output=150 StepOutput=0, got %+v", events[2])
+	}
+}

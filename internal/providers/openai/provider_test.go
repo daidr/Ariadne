@@ -124,3 +124,59 @@ func TestTooManyRetainedToolCallsEndTheStream(t *testing.T) {
 		t.Fatal(last)
 	}
 }
+
+func TestStreamReasoningAndToolCallStartedAt(t *testing.T) {
+	var tick int64 = 1000
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fl := w.(http.Flusher)
+		writeChunk := func(v any) {
+			b, _ := json.Marshal(v)
+			_, _ = io.WriteString(w, "data: "+string(b)+"\n\n")
+			fl.Flush()
+		}
+		// Chunk 1: first reasoning delta (clock will return 1100)
+		writeChunk(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"reasoning_content": "plan "}}}})
+		// Chunk 2: second reasoning delta
+		writeChunk(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"reasoning_content": "done"}}}})
+		// Chunk 3: first tool delta (name only, empty args; clock will return 1200)
+		writeChunk(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "c1", "function": map[string]any{"name": "lookup", "arguments": ""}}}}}}})
+		// Chunk 4: tool arguments delta
+		writeChunk(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "function": map[string]any{"arguments": `{"q":"x"}`}}}}, "finish_reason": "tool_calls"}}})
+		// Chunk 5: empty-arg second tool call (clock will return 1300)
+		writeChunk(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{map[string]any{"index": 1, "id": "c2", "function": map[string]any{"name": "ping", "arguments": ""}}}}}}})
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		fl.Flush()
+	}))
+	defer server.Close()
+
+	provider := Provider{
+		Client: server.Client(),
+		Now: func() time.Time {
+			tick += 100
+			return time.UnixMilli(tick)
+		},
+	}
+	var reasoningPart, toolInputPart *sdk.Part
+	var toolCalls []sdk.Part
+	for part := range provider.Stream(t.Context(), Settings{BaseURL: server.URL, APIKey: "k"}, sdk.Request{Model: "m"}) {
+		p := part
+		switch p.Type {
+		case "reasoning":
+			reasoningPart = &p
+		case "tool-input":
+			toolInputPart = &p
+		case "tool-call":
+			toolCalls = append(toolCalls, p)
+		}
+	}
+	if reasoningPart == nil || reasoningPart.StartedAt != 1100 {
+		t.Fatalf("reasoning StartedAt = %+v, want 1100", reasoningPart)
+	}
+	if toolInputPart == nil || toolInputPart.StartedAt != 1200 {
+		t.Fatalf("tool-input StartedAt = %+v, want 1200", toolInputPart)
+	}
+	if len(toolCalls) != 2 || toolCalls[0].StartedAt != 1200 || toolCalls[1].StartedAt != 1300 {
+		t.Fatalf("tool-calls StartedAt = %+v, want [1200, 1300]", toolCalls)
+	}
+}

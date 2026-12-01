@@ -58,8 +58,10 @@ type Part struct {
 	Signature    string      `json:"signature,omitempty"`
 	Redacted     bool        `json:"redacted,omitempty"`
 	StartedAt    int64       `json:"startedAt,omitempty"`
+	FinishedAt   int64       `json:"finishedAt,omitempty"`
 	Input        *int64      `json:"input,omitempty"`
 	Output       *int64      `json:"output,omitempty"`
+	StepOutput   *int64      `json:"stepOutput,omitempty"`
 	ContextInput *int64      `json:"contextInput,omitempty"`
 	Cached       *int64      `json:"cached,omitempty"`
 	CacheWrite   *int64      `json:"cacheWrite,omitempty"`

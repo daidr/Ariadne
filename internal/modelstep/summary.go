@@ -32,6 +32,7 @@ func Summarise(ctx context.Context, provider sdk.ModelProvider, settings map[str
 	request.Conversation = ""
 	options.Retries = new(0)
 	options.OnInput = nil
+	options.OnProgress = nil
 	options.Reset = nil
 	options.OnRetry = nil
 	options.summary = true

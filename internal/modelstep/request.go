@@ -101,7 +101,7 @@ func UsageOf(part sdk.Part) *core.TokenUsage {
 		}
 		return new(*pointer)
 	}
-	usage := &core.TokenUsage{Input: value(part.Input), Output: value(part.Output), ContextInput: copyCount(part.ContextInput)}
+	usage := &core.TokenUsage{Input: value(part.Input), Output: value(part.Output), StepOutput: copyCount(part.StepOutput), ContextInput: copyCount(part.ContextInput)}
 	if value(part.Cached) != 0 {
 		usage.Cached = copyCount(part.Cached)
 	}
@@ -155,7 +155,7 @@ func fail(detail string, busy bool, request sdk.Request) *Failure {
 	}
 	return failure
 }
-func estimateTextTokens(text string) float64 {
+func EstimateTextTokens(text string) float64 {
 	if text == "" {
 		return 0
 	}
@@ -256,18 +256,15 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 	defer watch.close()
 	result = &Result{Reasoning: []sdk.Reasoning{}, ToolCalls: []sdk.ToolCall{}, Timing: core.CallTiming{StartedAt: options.Now().UnixMilli()}}
 	completed := false
-	var streamFirstAt *int64
 	var totalEstTokens float64
-	emitProgress := func(delta float64, done, aborted bool, usage *core.TokenUsage) {
+	var streamFinishedAt int64
+	emitProgressAt := func(delta float64, done, aborted bool, usage *core.TokenUsage, nowMs int64) {
 		if options.OnProgress == nil {
 			return
 		}
 		var first *int64
 		if result != nil && result.Timing.FirstOutputAt != nil {
 			v := *result.Timing.FirstOutputAt
-			first = &v
-		} else if streamFirstAt != nil {
-			v := *streamFirstAt
 			first = &v
 		}
 		started := int64(0)
@@ -277,13 +274,31 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 		options.OnProgress(Progress{
 			StartedAt:      started,
 			FirstOutputAt:  first,
-			Now:            options.Now().UnixMilli(),
+			Now:            nowMs,
 			DeltaTokens:    delta,
 			TotalEstTokens: totalEstTokens,
 			Done:           done,
 			Aborted:        aborted,
 			Usage:          usage,
 		})
+	}
+	emitProgress := func(delta float64, done, aborted bool, usage *core.TokenUsage) {
+		emitProgressAt(delta, done, aborted, usage, options.Now().UnixMilli())
+	}
+	recordFirstOutput := func(at int64) bool {
+		if at <= 0 || at < result.Timing.StartedAt {
+			return false
+		}
+		if result.Timing.FirstOutputAt == nil {
+			v := at
+			result.Timing.FirstOutputAt = &v
+			return true
+		}
+		if at < *result.Timing.FirstOutputAt {
+			v := at
+			result.Timing.FirstOutputAt = &v
+		}
+		return false
 	}
 	emitProgress(0, false, false, nil)
 	defer func() {
@@ -326,34 +341,55 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 		if part.Type != "tool-input" {
 			size += partSize
 		}
-		output := part.Type == "text" || part.Type == "reasoning" || part.Type == "tool-call"
+		output := (part.Type == "text" && part.Text != "") || part.Type == "reasoning" || part.Type == "tool-call"
 		if options.summary {
-			output = part.Type == "reasoning" || part.Type == "text" && part.Text != ""
+			output = part.Type == "reasoning" || (part.Type == "text" && part.Text != "")
 		}
 		firstReached := false
 		if output {
 			last = part.Type
-			if result.Timing.FirstOutputAt == nil {
+			if part.Type != "tool-call" || part.StartedAt > 0 {
 				at := options.Now().UnixMilli()
-				if part.Type == "reasoning" && part.StartedAt != 0 {
+				if part.Type == "reasoning" {
+					if part.StartedAt > 0 {
+						at = part.StartedAt
+					}
+				} else if part.Type == "tool-call" {
+					at = part.StartedAt
+				} else if part.StartedAt >= result.Timing.StartedAt {
 					at = part.StartedAt
 				}
-				result.Timing.FirstOutputAt = &at
-				firstReached = true
+				if recordFirstOutput(at) {
+					firstReached = true
+				}
 			}
 		}
 		deltaTokens := 0.0
 		switch part.Type {
+		case "request-start":
+			if result.Timing.FirstOutputAt == nil && part.StartedAt > result.Timing.StartedAt {
+				result.Timing.StartedAt = part.StartedAt
+			}
+		case "output-start":
+			if !options.summary || part.Reason != "tool" {
+				at := options.Now().UnixMilli()
+				if part.StartedAt > 0 {
+					at = part.StartedAt
+				}
+				if recordFirstOutput(at) {
+					firstReached = true
+				}
+			}
 		case "text":
 			text.WriteString(part.Text)
-			deltaTokens = estimateTextTokens(part.Text)
+			deltaTokens = EstimateTextTokens(part.Text)
 		case "reasoning":
 			if len(result.Reasoning) >= maxBlocks {
 				return nil, nil, fail("too many reasoning blocks", false, request)
 			}
 			result.Reasoning = append(result.Reasoning, sdk.Reasoning{Text: part.Text, Signature: part.Signature, Redacted: part.Redacted})
-			if !part.Redacted {
-				deltaTokens = estimateTextTokens(part.Text)
+			if !part.Redacted && (part.StartedAt == 0 || part.StartedAt >= result.Timing.StartedAt) {
+				deltaTokens = EstimateTextTokens(part.Text)
 			}
 		case "tool-call":
 			if len(result.ToolCalls) >= maxCalls {
@@ -361,7 +397,7 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 			}
 			callIndex := len(result.ToolCalls)
 			result.ToolCalls = append(result.ToolCalls, sdk.ToolCall{ID: part.ID, Name: part.Name, Arguments: part.Arguments})
-			est := estimateTextTokens(part.Name) + estimateTextTokens(part.Arguments)
+			est := EstimateTextTokens(part.Name) + EstimateTextTokens(part.Arguments)
 			if prev, ok := toolInputEst[callIndex]; ok {
 				if est > prev {
 					deltaTokens = est - prev
@@ -373,16 +409,20 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 			if options.OnInput != nil {
 				options.OnInput(part.Call, part.Name, part.Arguments)
 			}
-			if streamFirstAt == nil && result.Timing.FirstOutputAt == nil && (part.Name != "" || part.Arguments != "") {
+			if !options.summary && (part.Name != "" || part.Arguments != "") {
 				at := options.Now().UnixMilli()
-				streamFirstAt = &at
-				firstReached = true
+				if part.StartedAt >= result.Timing.StartedAt {
+					at = part.StartedAt
+				}
+				if recordFirstOutput(at) {
+					firstReached = true
+				}
 			}
 			callKey := -1
 			if part.Call != nil {
 				callKey = *part.Call
 			}
-			est := estimateTextTokens(part.Name) + estimateTextTokens(part.Arguments)
+			est := EstimateTextTokens(part.Name) + EstimateTextTokens(part.Arguments)
 			if prev := toolInputEst[callKey]; est > prev {
 				deltaTokens = est - prev
 				toolInputEst[callKey] = est
@@ -390,6 +430,9 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 		case "usage":
 			result.Usage = UsageOf(part)
 		case "finish":
+			if part.FinishedAt > 0 {
+				streamFinishedAt = part.FinishedAt
+			}
 			if part.Reason == "error" {
 				return nil, &part, nil
 			}
@@ -410,8 +453,15 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 	}
 	result.Text = text.String()
 	if attempt.Err() == nil {
+		finishedAt := options.Now().UnixMilli()
+		if streamFinishedAt > 0 && streamFinishedAt <= finishedAt && streamFinishedAt >= result.Timing.StartedAt {
+			if result.Timing.FirstOutputAt == nil || streamFinishedAt >= *result.Timing.FirstOutputAt {
+				finishedAt = streamFinishedAt
+			}
+		}
+		result.Timing.FinishedAt = &finishedAt
 		completed = true
-		emitProgress(0, true, false, result.Usage)
+		emitProgressAt(0, true, false, result.Usage, finishedAt)
 	}
 	return result, nil, nil
 }

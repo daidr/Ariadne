@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -721,6 +722,227 @@ func TestDisableQuietAndDefaultQuietWindow(t *testing.T) {
 		lastPart(t, got, "tool-calls")
 		if elapsed > 200*time.Millisecond {
 			t.Fatalf("DisableQuiet waited %v (expected immediate flush, well under 500ms Quiet)", elapsed)
+		}
+	})
+}
+
+type preparingFakeDriver struct {
+	*fakeDriver
+	onPrepare func()
+}
+
+func (d *preparingFakeDriver) PrepareStep() {
+	if d.onPrepare != nil {
+		d.onPrepare()
+	}
+}
+
+func TestSessionTimingPreDeliveryAndPendingUsageIsolation(t *testing.T) {
+	t.Run("markPreDeliveryEvents isolates queued late usage and output-start across steps", func(t *testing.T) {
+		var clock atomic.Int64
+		clock.Store(1000)
+		now := func() time.Time { return time.UnixMilli(clock.Load()) }
+		toolReturned := make(chan struct{})
+		m := newTestSessions(t, Kind{Name: "fake", Create: func(ctx DriverContext) (Driver, error) {
+			return &fakeDriver{ctx: ctx, onPrompt: func(f *fakeDriver, _ Input) {
+				go func() {
+					clock.Store(1400)
+					_ = f.ctx.Tools.Call(f.life, "lookup", map[string]any{"q": "1"})
+					close(toolReturned)
+					// Step 2 produces its own output and usage after tool return.
+					clock.Store(2300)
+					f.ctx.Emit(Event{Type: "output-start", StartedAt: 2300})
+					clock.Store(2800)
+					f.ctx.Emit(Event{Type: "text", Text: "step 2 reply"})
+					f.ctx.Emit(Event{Type: "usage", Usage: Usage{Input: 300, Output: 50}})
+					f.ctx.Emit(Event{Type: "done"})
+				}()
+			}}, nil
+		}}, SessionOptions{Now: now, Quiet: 40 * time.Millisecond})
+
+		// Step 1 ends on tool call; FinishedAt must record lastOutputAt (1400) before Quiet wait.
+		req1 := sdk.Request{
+			Conversation: "conv-pre-delivery",
+			Tools:        []sdk.Tool{{Name: "lookup"}},
+			Messages:     []sdk.Message{user("go")},
+		}
+		got1 := parts(m, req1)
+		lastPart(t, got1, "tool-calls")
+		fin1 := got1[len(got1)-1]
+		var callID string
+		var reqStart1 int64
+		for _, p := range got1 {
+			if p.Type == "request-start" {
+				reqStart1 = p.StartedAt
+			}
+			if p.Type == "tool-call" {
+				callID = p.ID
+			}
+		}
+		if reqStart1 != 1000 || fin1.FinishedAt != 1400 || callID == "" {
+			t.Fatalf("step 1 timing mismatch: reqStart=%d fin=%+v callID=%q", reqStart1, fin1, callID)
+		}
+
+		// Simulate late Step 1 usage, stale output-start, and stale reasoning arriving in the queue while tool runs.
+		m.mu.Lock()
+		s := m.pool["conv-pre-delivery"]
+		m.mu.Unlock()
+		s.queue.push(Event{Type: "output-start", StartedAt: 1450})
+		s.queue.push(Event{Type: "reasoning", Text: "step 1 thought", StartedAt: 1300})
+		s.queue.push(Event{Type: "usage", Usage: Usage{Input: 200, Output: 180}})
+
+		// Step 2 delivers tool result at t=2000.
+		clock.Store(2000)
+		req2 := sdk.Request{
+			Conversation: "conv-pre-delivery",
+			Tools:        []sdk.Tool{{Name: "lookup"}},
+			Messages: []sdk.Message{
+				user("go"),
+				{Role: "assistant", ToolCalls: []sdk.ToolCall{{ID: callID, Name: "lookup", Arguments: `{"q":"1"}`}}},
+				{Role: "tool", ToolCallID: callID, Content: "ok"},
+			},
+		}
+		got2 := parts(m, req2)
+		<-toolReturned
+		lastPart(t, got2, "stop")
+		var usage2 *sdk.Part
+		var firstOutStart int64
+		var reasoningStart int64
+		for i := range got2 {
+			if got2[i].Type == "output-start" && firstOutStart == 0 {
+				firstOutStart = got2[i].StartedAt
+			}
+			if got2[i].Type == "reasoning" {
+				reasoningStart = got2[i].StartedAt
+			}
+			if got2[i].Type == "usage" {
+				usage2 = &got2[i]
+			}
+		}
+		if firstOutStart != 2300 {
+			t.Fatalf("queued pre-delivery output-start leaked into step 2: firstOutStart=%d, want 2300", firstOutStart)
+		}
+		if reasoningStart <= 0 || reasoningStart >= 2000 {
+			t.Fatalf("queued pre-delivery reasoning must keep StartedAt < stepStartedAt (2000), got %d", reasoningStart)
+		}
+		if usage2 == nil || *usage2.Output != 230 || usage2.StepOutput == nil || *usage2.StepOutput != 50 {
+			t.Fatalf("step 2 usage = %+v, want Output=230 (180+50 billing) and StepOutput=50 (step 2 only)", usage2)
+		}
+	})
+
+	t.Run("eventQueue coalesces consecutive output-start events without overflowing", func(t *testing.T) {
+		q := newEventQueue()
+		for i := 0; i < 1000; i++ {
+			if !q.push(Event{Type: "output-start", StartedAt: int64(1500 + i)}) {
+				t.Fatalf("push %d unexpectedly overflowed queue", i)
+			}
+		}
+		ev, empty, err := q.tryNext(t.Context())
+		if err != nil || empty || ev.Type != "output-start" || ev.StartedAt != 1500 {
+			t.Fatalf("unexpected coalesced event: ev=%+v empty=%v err=%v", ev, empty, err)
+		}
+		if _, empty, err := q.tryNext(t.Context()); err != nil || !empty {
+			t.Fatalf("expected empty queue after coalesced output-start, empty=%v err=%v", empty, err)
+		}
+	})
+
+	t.Run("StepPreparer runs synchronously before pre-delivery queue fencing and tool resolution", func(t *testing.T) {
+		var order []string
+		var mu sync.Mutex
+		record := func(step string) {
+			mu.Lock()
+			order = append(order, step)
+			mu.Unlock()
+		}
+		toolReturned := make(chan struct{})
+		m := newTestSessions(t, Kind{Name: "fake", Create: func(ctx DriverContext) (Driver, error) {
+			fd := &fakeDriver{ctx: ctx, onPrompt: func(f *fakeDriver, _ Input) {
+				go func() {
+					_ = f.ctx.Tools.Call(f.life, "lookup", map[string]any{"q": "1"})
+					record("tool-returned")
+					close(toolReturned)
+					f.ctx.Emit(Event{Type: "text", Text: "ok"})
+					f.ctx.Emit(Event{Type: "done"})
+				}()
+			}}
+			return &preparingFakeDriver{
+				fakeDriver: fd,
+				onPrepare: func() {
+					record("prepare")
+					// Emit an event during PrepareStep; markPreDeliveryEvents must still catch it right after.
+					ctx.Emit(Event{Type: "output-start", StartedAt: 1111})
+				},
+			}, nil
+		}}, SessionOptions{Quiet: 20 * time.Millisecond})
+
+		got1 := parts(m, sdk.Request{Conversation: "conv-prep", Tools: []sdk.Tool{{Name: "lookup"}}, Messages: []sdk.Message{user("go")}})
+		lastPart(t, got1, "tool-calls")
+		var callID string
+		for _, p := range got1 {
+			if p.Type == "tool-call" {
+				callID = p.ID
+			}
+		}
+		got2 := parts(m, sdk.Request{
+			Conversation: "conv-prep",
+			Tools:        []sdk.Tool{{Name: "lookup"}},
+			Messages: []sdk.Message{
+				user("go"),
+				{Role: "assistant", ToolCalls: []sdk.ToolCall{{ID: callID, Name: "lookup", Arguments: `{"q":"1"}`}}},
+				{Role: "tool", ToolCallID: callID, Content: "ok"},
+			},
+		})
+		<-toolReturned
+		lastPart(t, got2, "stop")
+		mu.Lock()
+		gotOrder := append([]string{}, order...)
+		mu.Unlock()
+		if len(gotOrder) != 2 || gotOrder[0] != "prepare" || gotOrder[1] != "tool-returned" {
+			t.Fatalf("PrepareStep must run synchronously before tool resolution, got order %v", gotOrder)
+		}
+		for _, p := range got2 {
+			if p.Type == "output-start" && p.StartedAt == 1111 {
+				t.Fatalf("event emitted before/during PrepareStep was not fenced by markPreDeliveryEvents: %+v", got2)
+			}
+		}
+	})
+
+	t.Run("pendingUsage from closed session preserves billing Output without inflating StepOutput", func(t *testing.T) {
+		created := 0
+		m := newTestSessions(t, Kind{Name: "fake", Create: func(ctx DriverContext) (Driver, error) {
+			created++
+			id := created
+			fd := &fakeDriver{ctx: ctx, onPrompt: func(f *fakeDriver, _ Input) {
+				if id == 1 {
+					go func() { _ = f.ctx.Tools.Call(f.life, "lookup", map[string]any{}) }()
+					return
+				}
+				f.ctx.Emit(Event{Type: "text", Text: "rebuilt reply"})
+				f.ctx.Emit(Event{Type: "usage", Usage: Usage{Input: 400, Output: 60}})
+				f.ctx.Emit(Event{Type: "done"})
+			}}
+			var drained *Usage
+			if id == 1 {
+				drained = &Usage{Input: 5000, Output: 320}
+			}
+			return &budgetedDrainingDriver{fakeDriver: fd, budget: DefaultHistoryReplayBytes, drained: drained}, nil
+		}}, SessionOptions{})
+
+		got1 := parts(m, sdk.Request{Conversation: "conv-pending-stepout", Tools: []sdk.Tool{{Name: "lookup"}}, Messages: []sdk.Message{user("turn 1")}})
+		lastPart(t, got1, "tool-calls")
+
+		// Rewritten history (e.g. post-compaction) closes session 1 (draining 320 Output into pendingUsage)
+		// and opens session 2 (which generates 60 Output).
+		got2 := parts(m, sdk.Request{Conversation: "conv-pending-stepout", Tools: []sdk.Tool{{Name: "lookup"}}, Messages: []sdk.Message{user("compacted summary")}})
+		lastPart(t, got2, "stop")
+		var usage2 *sdk.Part
+		for i := range got2 {
+			if got2[i].Type == "usage" {
+				usage2 = &got2[i]
+			}
+		}
+		if usage2 == nil || *usage2.Output != 380 || usage2.StepOutput == nil || *usage2.StepOutput != 60 {
+			t.Fatalf("rebuilt step usage = %+v, want Output=380 and StepOutput=60", usage2)
 		}
 	})
 }

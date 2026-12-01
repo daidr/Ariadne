@@ -257,6 +257,8 @@ type acpDriver struct {
 	active, restorable              bool
 	agentProfile                    string
 	thought                         strings.Builder
+	thoughtStartedAt                int64
+	turnToolCalls                   int
 	contextUsed                     *int64
 	thoughtOption                   acpConfigOption
 	defaultLevel                    string
@@ -302,11 +304,19 @@ func (d *acpDriver) emitLocked(event agentruntime.Event) {
 	}
 }
 
+func (d *acpDriver) now() time.Time {
+	if d.ctx.Now != nil {
+		return d.ctx.Now()
+	}
+	return time.Now()
+}
+
 func (d *acpDriver) flushThoughtLocked() {
 	if text := textutil.Trim(d.thought.String()); text != "" {
-		d.emitLocked(agentruntime.Event{Type: "reasoning", Text: text})
+		d.emitLocked(agentruntime.Event{Type: "reasoning", Text: text, StartedAt: d.thoughtStartedAt})
 	}
 	d.thought.Reset()
+	d.thoughtStartedAt = 0
 }
 
 func (d *acpDriver) emitChunksLocked(chunks []string) {
@@ -400,7 +410,13 @@ func (d *acpDriver) notification(method string, raw json.RawMessage) {
 				d.emitLocked(agentruntime.Event{Type: "failed", Detail: "ACP reasoning exceeded its size limit"})
 				return
 			}
+			firstThought := d.thought.Len() == 0
 			d.thought.WriteString(update.Content.Text)
+			if firstThought {
+				d.thoughtStartedAt = d.now().UnixMilli()
+				d.emitLocked(agentruntime.Event{Type: "output-start", StartedAt: d.thoughtStartedAt})
+				return
+			}
 		}
 		d.emitLocked(agentruntime.Event{Type: "alive"})
 		return
@@ -480,7 +496,19 @@ func (d *acpDriver) Start(life context.Context) error {
 		if d.bridge == nil {
 			return d.diagnosticError("tool bridge", errors.New("ACP tools require an agent tool bridge"))
 		}
-		registration, err := d.bridge.Add(d.ctx.Tools)
+		tools := d.ctx.Tools
+		if call := tools.Call; call != nil {
+			tools.Call = func(callCtx context.Context, name string, args any) agentruntime.ToolOutput {
+				d.mu.Lock()
+				if d.active {
+					d.flushThoughtLocked()
+					d.turnToolCalls++
+				}
+				d.mu.Unlock()
+				return call(callCtx, name, args)
+			}
+		}
+		registration, err := d.bridge.Add(tools)
 		if err != nil {
 			return d.diagnosticError("tool bridge", err)
 		}
@@ -633,6 +661,8 @@ func (d *acpDriver) Prompt(ctx context.Context, input agentruntime.Input, effort
 	}
 	d.first = false
 	d.active = true
+	d.thoughtStartedAt = 0
+	d.turnToolCalls = 0
 	if d.filter != nil {
 		d.filter.Reset()
 	}
@@ -703,9 +733,18 @@ func (d *acpDriver) Prompt(ctx context.Context, input agentruntime.Input, effort
 			if d.hooks.AdjustInputTokens != nil {
 				input = d.hooks.AdjustInputTokens(*u)
 			}
+			var stepOutput *int64
+			if d.turnToolCalls > 0 {
+				// ACP returns one aggregated TurnUsage when session/prompt finishes.
+				// After tool calls, u.Output sums every step of the turn rather than
+				// only the final step. Keep Output for billing, but prevent single-step
+				// TPS from dividing turn totals by the final step's short duration.
+				stepOutput = new(int64(0))
+			}
 			d.emitLocked(agentruntime.Event{Type: "usage", Usage: agentruntime.Usage{
 				Input:        input,
 				Output:       u.Output,
+				StepOutput:   stepOutput,
 				Cached:       &u.Cached,
 				CacheWrite:   &u.Written,
 				Reasoning:    &u.Thought,
@@ -774,6 +813,8 @@ func (d *acpDriver) Close(ctx context.Context, discard bool) error {
 	d.requests.Wait()
 	d.mu.Lock()
 	d.thought.Reset()
+	d.thoughtStartedAt = 0
+	d.turnToolCalls = 0
 	if d.filter != nil {
 		d.filter.Reset()
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -828,5 +830,273 @@ func TestInvalidateAllAndDropProjectDoNotStallWaitersOrPolluteCache(t *testing.T
 	svc2.mu.Unlock()
 	if remaining != 0 || svc2.LastError("drop-net") != "" {
 		t.Fatalf("stale fetch repopulated cache or error after DropProject: cacheLen=%d err=%q", remaining, svc2.LastError("drop-net"))
+	}
+}
+
+func TestStepMetricsStepOutputFinishedAtAndHydration(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	repo, err := core.Open(t.Context(), core.Options{Path: filepath.Join(dir, "state.sqlite")})
+	if err != nil {
+		t.Fatalf("core.Open failed: %v", err)
+	}
+	defer repo.Close()
+
+	store, err := settings.Open(filepath.Join(dir, "settings.json"))
+	if err != nil {
+		t.Fatalf("settings.Open failed: %v", err)
+	}
+	reg := NewRegistry()
+	if err := store.UpdateStatusBar(settings.Object{
+		"enabled": true,
+		"entries": []any{
+			settings.Object{"id": "builtin.ttft", "enabled": true, "scope": "all", "align": "right"},
+			settings.Object{"id": "builtin.tps", "enabled": true, "scope": "all", "align": "right"},
+		},
+	}, reg.Kinds(), reg.Validate); err != nil {
+		t.Fatalf("UpdateStatusBar failed: %v", err)
+	}
+
+	now := time.UnixMilli(1_700_000_000_000)
+	nowFn := func() time.Time { return now }
+	seed := func(convID string) {
+		evts := []eventstore.NewEvent{
+			{Type: "project.created", ProjectID: "prj_m", Data: json.RawMessage(`{"name":"Metrics","coordinatorId":"crd_m"}`)},
+			{Type: "thread.created", ProjectID: "prj_m", Data: json.RawMessage(`{"threadId":"` + convID + `","title":"Metrics","creator":"user"}`)},
+		}
+		if _, err := repo.Store.Append(t.Context(), evts); err != nil {
+			t.Fatalf("append seed failed: %v", err)
+		}
+	}
+	newSvc := func() *Service {
+		hub := realtime.NewHub()
+		svc, err := NewService(Options{
+			Repository: repo,
+			Settings:   store,
+			Registry:   reg,
+			State:      realtime.NewState(hub),
+			Now:        nowFn,
+		})
+		if err != nil {
+			t.Fatalf("NewService failed: %v", err)
+		}
+		return svc
+	}
+
+	seed("thr_m")
+	turnID, err := repo.StartTurn(t.Context(), "thr_m", "test-model")
+	if err != nil {
+		t.Fatalf("StartTurn failed: %v", err)
+	}
+	svc := newSvc()
+	findItem := func(items []ItemView, id string) *ItemView {
+		for i := range items {
+			if items[i].ID == id {
+				return &items[i]
+			}
+		}
+		return nil
+	}
+
+	// Step 1: Output=280 includes 200 late/drained tokens, StepOutput=80 is this step's output.
+	// StartedAt=1000, FirstOutputAt=1300 (TTFT=300ms), FinishedAt=2100 (genMs=800ms -> 80 / 0.8 = 100.0 tok/s).
+	// Event DB timestamp is intentionally delayed (+500ms) to verify timing.finishedAt takes precedence.
+	s1Start := int64(1_700_000_001_000)
+	s1First := s1Start + 300
+	s1Finish := s1First + 800
+	step1Usage := &core.TokenUsage{Input: 1000, Output: 280, StepOutput: new(int64(80))}
+	svc.ReportStepProgress("prj_m", "thr_m", modelstep.Progress{
+		StartedAt:     s1Start,
+		FirstOutputAt: &s1First,
+		Now:           s1Finish,
+		Done:          true,
+		Usage:         step1Usage,
+	})
+	if err := repo.RecordStep(t.Context(), "thr_m", turnID, core.Step{
+		Text:  "step one answer",
+		Usage: step1Usage,
+		Timing: core.CallTiming{
+			StartedAt:     s1Start,
+			FirstOutputAt: &s1First,
+			FinishedAt:    &s1Finish,
+		},
+	}); err != nil {
+		t.Fatalf("RecordStep 1 failed: %v", err)
+	}
+
+	live1, err := svc.Refresh(t.Context(), "thr_m", "", false)
+	if err != nil {
+		t.Fatalf("Refresh live1 failed: %v", err)
+	}
+	hydrated1, err := newSvc().Refresh(t.Context(), "thr_m", "", false)
+	if err != nil {
+		t.Fatalf("Refresh hydrated1 failed: %v", err)
+	}
+	for label, view := range map[string]*Update{"live1": live1, "hydrated1": hydrated1} {
+		ttft := findItem(view.Items, "builtin.ttft")
+		tps := findItem(view.Items, "builtin.tps")
+		if ttft == nil || ttft.Text != "TTFT 300ms" || tps == nil || tps.Text != "100.0 tok/s" {
+			t.Fatalf("%s: expected TTFT 300ms and 100.0 tok/s, got ttft=%+v tps=%+v", label, ttft, tps)
+		}
+	}
+
+	// Step 2: Explicit StepOutput=0 with FirstOutputAt==nil (e.g. second split tool call).
+	// Must preserve Step 1's TTFT and TPS on both live and cold-hydrated services.
+	s2Start := s1Finish + 200
+	s2Finish := s2Start + 50
+	step2Usage := &core.TokenUsage{Input: 0, Output: 120, StepOutput: new(int64(0))}
+	svc.ReportStepProgress("prj_m", "thr_m", modelstep.Progress{
+		StartedAt: s2Start,
+		Now:       s2Finish,
+		Done:      true,
+		Usage:     step2Usage,
+	})
+	if err := repo.RecordStep(t.Context(), "thr_m", turnID, core.Step{
+		ToolCalls: []sdk.ToolCall{{ID: "c2", Name: "lookup", Arguments: `{"q":"2"}`}},
+		Usage:     step2Usage,
+		Timing: core.CallTiming{
+			StartedAt:  s2Start,
+			FinishedAt: &s2Finish,
+		},
+	}); err != nil {
+		t.Fatalf("RecordStep 2 failed: %v", err)
+	}
+
+	live2, err := svc.Refresh(t.Context(), "thr_m", "", false)
+	if err != nil {
+		t.Fatalf("Refresh live2 failed: %v", err)
+	}
+	hydrated2, err := newSvc().Refresh(t.Context(), "thr_m", "", false)
+	if err != nil {
+		t.Fatalf("Refresh hydrated2 failed: %v", err)
+	}
+	for label, view := range map[string]*Update{"live2": live2, "hydrated2": hydrated2} {
+		ttft := findItem(view.Items, "builtin.ttft")
+		tps := findItem(view.Items, "builtin.tps")
+		if ttft == nil || ttft.Text != "TTFT 300ms" || tps == nil || tps.Text != "100.0 tok/s" {
+			t.Fatalf("%s: zero-StepOutput non-streaming step corrupted metrics: ttft=%+v tps=%+v", label, ttft, tps)
+		}
+	}
+
+	// Step 3: Explicit StepOutput=0 WITH FirstOutputAt != nil (e.g. ACP multi-step final answer).
+	// Output=500 is turn-wide; both live and hydrated must fall back to estimated tokens for this step's text.
+	step3Text := strings.Repeat("word ", 40) // 200 ASCII chars -> 50 estimated tokens
+	est3 := modelstep.EstimateTextTokens(step3Text)
+	s3Start := s2Finish + 100
+	s3First := s3Start + 400
+	s3Finish := s3First + 1000
+	step3Usage := &core.TokenUsage{Input: 2000, Output: 500, StepOutput: new(int64(0))}
+	svc.ReportStepProgress("prj_m", "thr_m", modelstep.Progress{
+		StartedAt:      s3Start,
+		FirstOutputAt:  &s3First,
+		Now:            s3Finish,
+		TotalEstTokens: est3,
+		Done:           true,
+		Usage:          step3Usage,
+	})
+	if err := repo.RecordStep(t.Context(), "thr_m", turnID, core.Step{
+		Text:  step3Text,
+		Usage: step3Usage,
+		Timing: core.CallTiming{
+			StartedAt:     s3Start,
+			FirstOutputAt: &s3First,
+			FinishedAt:    &s3Finish,
+		},
+	}); err != nil {
+		t.Fatalf("RecordStep 3 failed: %v", err)
+	}
+
+	live3, err := svc.Refresh(t.Context(), "thr_m", "", false)
+	if err != nil {
+		t.Fatalf("Refresh live3 failed: %v", err)
+	}
+	hydrated3, err := newSvc().Refresh(t.Context(), "thr_m", "", false)
+	if err != nil {
+		t.Fatalf("Refresh hydrated3 failed: %v", err)
+	}
+	wantEstTPS := fmt.Sprintf("%.1f tok/s", math.Round(est3))
+	if est3 < 10 || est3 > 100 {
+		t.Fatalf("unexpected estimated tokens %v", est3)
+	}
+	for label, view := range map[string]*Update{"live3": live3, "hydrated3": hydrated3} {
+		ttft := findItem(view.Items, "builtin.ttft")
+		tps := findItem(view.Items, "builtin.tps")
+		if ttft == nil || ttft.Text != "TTFT 400ms" || tps == nil || tps.Text != wantEstTPS {
+			t.Fatalf("%s: expected fallback TTFT 400ms and %s (not 500.0 tok/s), got ttft=%+v tps=%+v", label, wantEstTPS, ttft, tps)
+		}
+	}
+
+	// Step 4: Clock guard (nowMs < genStart) must preserve BOTH lastTPS and lastStepOutputTokens
+	// on live updates AND cold hydration.
+	prevOutTokens := int64(math.Round(est3))
+	s4Start := s3Finish + 500
+	s4First := s3Finish + 900
+	s4Finish := s3Finish + 800
+	svc.ReportStepProgress("prj_m", "thr_m", modelstep.Progress{
+		StartedAt:     s4Start,
+		FirstOutputAt: &s4First,
+		Now:           s4Finish,
+		Done:          true,
+		Usage:         &core.TokenUsage{Output: 999},
+	})
+	live4, err := svc.Refresh(t.Context(), "thr_m", "", false)
+	if err != nil {
+		t.Fatalf("Refresh live4 failed: %v", err)
+	}
+	if tps := findItem(live4.Items, "builtin.tps"); tps == nil || tps.Text != wantEstTPS {
+		t.Fatalf("clock skew step overwrote TPS: got %+v, want %s", tps, wantEstTPS)
+	}
+	svc.mu.Lock()
+	gotLastOut := svc.metrics["thr_m"].lastStepOutputTokens
+	svc.mu.Unlock()
+	if gotLastOut != prevOutTokens {
+		t.Fatalf("clock skew step overwrote lastStepOutputTokens: got %d, want %d", gotLastOut, prevOutTokens)
+	}
+
+	// Verify hydration path also keeps lastStepOutputTokens intact on clock skew and rejects firstOutputAt < startedAt.
+	mHyd := &conversationMetrics{}
+	applyStepEventMetricsLocked(mHyd, map[string]any{
+		"usage":  map[string]any{"output": float64(100), "stepOutput": float64(100)},
+		"timing": map[string]any{"startedAt": float64(1000), "firstOutputAt": float64(1300), "finishedAt": float64(2300)},
+	}, 2300)
+	// Clock skew step (finishedAt < firstOutputAt): must NOT overwrite lastStepOutputTokens or lastTPS.
+	applyStepEventMetricsLocked(mHyd, map[string]any{
+		"usage":  map[string]any{"output": float64(777), "stepOutput": float64(777)},
+		"timing": map[string]any{"startedAt": float64(3000), "firstOutputAt": float64(3500), "finishedAt": float64(3400)},
+	}, 3400)
+	if mHyd.lastStepOutputTokens != 100 || mHyd.lastTPS == nil || math.Abs(*mHyd.lastTPS-100.0) > 0.1 {
+		t.Fatalf("hydrated clock skew corrupted metrics: out=%d tps=%v", mHyd.lastStepOutputTokens, mHyd.lastTPS)
+	}
+	// Step with firstOutputAt < startedAt: must NOT use stale firstOutputAt as genStart or trigger estimation fallback.
+	applyStepEventMetricsLocked(mHyd, map[string]any{
+		"text":   strings.Repeat("word ", 40),
+		"usage":  map[string]any{"output": float64(500), "stepOutput": float64(0)},
+		"timing": map[string]any{"startedAt": float64(4000), "firstOutputAt": float64(3500), "finishedAt": float64(5000)},
+	}, 5000)
+	if mHyd.lastStepOutputTokens != 100 || mHyd.lastTPS == nil || math.Abs(*mHyd.lastTPS-100.0) > 0.1 {
+		t.Fatalf("stale firstOutputAt < startedAt triggered fallback estimation: out=%d tps=%v", mHyd.lastStepOutputTokens, mHyd.lastTPS)
+	}
+	// Step with exact StepOutput=200 and stale firstOutputAt < startedAt must use startedAt (4000->5000 = 1s => 200 tok/s),
+	// NOT stale firstOutputAt (1000->5000 = 4s => 50 tok/s).
+	applyStepEventMetricsLocked(mHyd, map[string]any{
+		"usage":  map[string]any{"output": float64(200), "stepOutput": float64(200)},
+		"timing": map[string]any{"startedAt": float64(4000), "firstOutputAt": float64(1000), "finishedAt": float64(5000)},
+	}, 5000)
+	if mHyd.lastTPS == nil || math.Abs(*mHyd.lastTPS-200.0) > 0.1 {
+		t.Fatalf("stale firstOutputAt < startedAt diluted hydrated TPS: got %v, want ~200.0", mHyd.lastTPS)
+	}
+	// Live ReportStepProgress with exact StepOutput=200 and stale firstOutputAt < startedAt must also use startedAt.
+	svc.ReportStepProgress("prj_m", "thr_m", modelstep.Progress{
+		StartedAt:     s4Start + 2000,
+		FirstOutputAt: new(s4Start + 1000),
+		Now:           s4Start + 3000,
+		Done:          true,
+		Usage:         &core.TokenUsage{Output: 200, StepOutput: new(int64(200))},
+	})
+	svc.mu.Lock()
+	liveStaleTPS := svc.metrics["thr_m"].lastTPS
+	svc.mu.Unlock()
+	if liveStaleTPS == nil || math.Abs(*liveStaleTPS-200.0) > 0.1 {
+		t.Fatalf("stale firstOutputAt < startedAt diluted live TPS: got %v, want ~200.0", liveStaleTPS)
 	}
 }

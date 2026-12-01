@@ -199,6 +199,8 @@ export interface TokenUsage {
   contextInput?: number
   input: number
   output: number
+  /** Single-step output tokens used for TPS; 0 indicates an aggregated multi-step total. */
+  stepOutput?: number
   cached?: number
   /** The part of `input` written to the provider's cache. */
   cacheWrite?: number
@@ -233,10 +235,11 @@ export interface StepInput {
   images: boolean
 }
 
-/** When a model call was sent and when its first output came, in ms since the epoch. */
+/** When a model call was sent, when its first output came, and when the stream finished, in ms since the epoch. */
 export interface CallTiming {
   startedAt: number
   firstOutputAt: number | null
+  finishedAt?: number
 }
 
 /**
