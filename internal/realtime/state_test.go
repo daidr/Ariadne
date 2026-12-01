@@ -348,6 +348,108 @@ func TestTransientStateSnapshotsOrderReentrantAndConcurrent(t *testing.T) {
 	subWG.Wait()
 }
 
+func TestTransientStatePreservesWriteOrderAndStopsPublishingAfterClose(t *testing.T) {
+	t.Parallel()
+	// Verify that the last update delivered to a hub subscriber for a shared key
+	// always matches the final retained state in State.Snapshots.
+	for range 30 {
+		hub := NewHub()
+		state := NewState(hub)
+		sub, unsubscribe := hub.Subscribe("p1")
+
+		var wg sync.WaitGroup
+		for w := range 4 {
+			wg.Add(1)
+			go func(worker int) {
+				defer wg.Done()
+				for i := range 25 {
+					retain := i%5 != 4
+					payload := fmt.Sprintf(`{"w":%d,"i":%d,"retain":%t}`, worker, i, retain)
+					_ = state.Set(Update{
+						Kind:           "draft",
+						ProjectID:      "p1",
+						ConversationID: "shared",
+						Data:           json.RawMessage(payload),
+					}, retain)
+				}
+			}(w)
+		}
+		wg.Wait()
+
+		var lastHub *Update
+		for {
+			u, ok, _, _ := sub.next()
+			if !ok {
+				break
+			}
+			copyU := u
+			lastHub = &copyU
+		}
+		var snap *Update
+		for u := range state.Snapshots("p1") {
+			copyU := u
+			snap = &copyU
+		}
+		if lastHub == nil {
+			t.Fatal("expected at least one hub update")
+		}
+		var hubPayload struct {
+			Retain bool `json:"retain"`
+		}
+		if err := json.Unmarshal(lastHub.Data, &hubPayload); err != nil {
+			t.Fatal(err)
+		}
+		if hubPayload.Retain {
+			if snap == nil || string(snap.Data) != string(lastHub.Data) {
+				t.Fatalf("retained snapshot %v diverged from last hub update %s", snap, string(lastHub.Data))
+			}
+		} else if snap != nil {
+			t.Fatalf("expected cleared snapshot after final retain=false update %s, got %s", string(lastHub.Data), string(snap.Data))
+		}
+		unsubscribe()
+		state.Close()
+		hub.Close()
+	}
+
+	// Verify that once State.Close returns, no concurrent Set can publish into Hub afterwards.
+	for range 20 {
+		hub := NewHub()
+		state := NewState(hub)
+		sub, unsubscribe := hub.Subscribe("p1")
+
+		var wg sync.WaitGroup
+		for w := range 4 {
+			wg.Add(1)
+			go func(worker int) {
+				defer wg.Done()
+				for i := range 50 {
+					_ = state.Set(Update{
+						Kind:           "draft",
+						ProjectID:      "p1",
+						ConversationID: fmt.Sprintf("c_%d", worker),
+						Data:           json.RawMessage(fmt.Sprintf(`{"i":%d}`, i)),
+					}, true)
+				}
+			}(w)
+		}
+		time.Sleep(time.Millisecond)
+		state.Close()
+		// Drain everything queued up to Close(); nothing else may arrive after Close() returned.
+		for {
+			_, ok, _, _ := sub.next()
+			if !ok {
+				break
+			}
+		}
+		wg.Wait()
+		if leaked, ok, _, _ := sub.next(); ok {
+			t.Fatalf("update leaked to hub after State.Close returned: %+v", leaked)
+		}
+		unsubscribe()
+		hub.Close()
+	}
+}
+
 func BenchmarkStateSnapshots(b *testing.B) {
 	hub := NewHub()
 	defer hub.Close()

@@ -615,6 +615,7 @@ func TestSchedulerNonSchedulingEventsSkipFill(t *testing.T) {
 		{Type: "turn.step", ProjectID: prj.ID, Data: json.RawMessage(`{"conversationId":"` + thr.ID + `","turnId":"trn_1","text":"hi","finish":"tool_calls","sawSeq":0,"input":{"call":1}}`)},
 		{Type: "tool.finished", ProjectID: prj.ID, Data: json.RawMessage(`{"conversationId":"` + thr.ID + `","turnId":"trn_1","toolCallId":"tc_1","name":"read","content":"ok"}`)},
 		{Type: "todo.updated", ProjectID: prj.ID, Data: json.RawMessage(`{"conversationId":"` + thr.ID + `","items":[]}`)},
+		{Type: "artifact.feedback_done", ProjectID: prj.ID, Data: json.RawMessage(`{"artifactId":"art_1","round":1,"summary":"done"}`)},
 		{Type: "pull_request.synced", ProjectID: prj.ID, Data: json.RawMessage(`{"threadId":"` + thr.ID + `","pullRequest":{"number":1,"state":"open"}}`)},
 	}); err != nil {
 		t.Fatal(err)

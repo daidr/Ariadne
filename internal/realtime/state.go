@@ -9,7 +9,14 @@ import (
 
 // State retains only current transient updates for reconnects. Durable messages
 // and tool results remain in the event log. It does not own its Hub.
+//
+// Lock order: writeMu -> mu. writeMu serializes Set (including hub publishing),
+// DropProject, and Close so entries and hub delivery stay ordered and no update
+// can be published after DropProject/Close returns. mu protects only the
+// in-memory state fields so Snapshots acquires only mu.RLock() and never waits
+// on hub fan-out.
 type State struct {
+	writeMu sync.Mutex
 	mu      sync.RWMutex
 	hub     *Hub
 	entries map[string]Update
@@ -53,6 +60,8 @@ func (state *State) Set(update Update, retain bool) error {
 		return errors.New("transient state exceeds encoded frame limit")
 	}
 	key := updateKey(normalized)
+	state.writeMu.Lock()
+	defer state.writeMu.Unlock()
 	state.mu.Lock()
 	if state.closed {
 		state.mu.Unlock()
@@ -134,6 +143,8 @@ func (state *State) Snapshots(project string) iter.Seq[Update] {
 }
 
 func (state *State) DropProject(project string) {
+	state.writeMu.Lock()
+	defer state.writeMu.Unlock()
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	order := state.order[:0]
@@ -151,6 +162,8 @@ func (state *State) DropProject(project string) {
 }
 
 func (state *State) Close() {
+	state.writeMu.Lock()
+	defer state.writeMu.Unlock()
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	state.closed = true

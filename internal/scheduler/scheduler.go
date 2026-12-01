@@ -43,7 +43,7 @@ var nonSchedulingEventTypes = map[string]bool{
 	"artifact.created":               true,
 	"artifact.revised":               true,
 	"artifact.feedback_withdrawn":    true,
-	"artifact.feedback_finished":     true,
+	"artifact.feedback_done":         true,
 	"pull_request.synced":            true,
 	"workspace.opened":               true,
 	"workspace.removed":              true,
