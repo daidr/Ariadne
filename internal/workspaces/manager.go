@@ -105,7 +105,7 @@ func New(options Options) (*Manager, error) {
 	manager.notes = notes
 	manager.discarding = map[string]bool{}
 	manager.workspaces = leases.New[*workspaceConnection](leases.Options{Idle: 32, TTL: options.CacheTTL})
-	manager.mentions = leases.New[*mentionList](leases.Options{Idle: 16, TTL: 30 * time.Second, LoadTimeout: 20 * time.Second, Now: options.Now})
+	manager.mentions = leases.New[*mentionList](leases.Options{Idle: 16, TTL: mentionCacheIdleTTL, LoadTimeout: 20 * time.Second, Now: options.Now})
 	state := options.State
 	repo := options.Repository
 	manager.Background = background.New(background.Options{OnChange: func(thread string) {

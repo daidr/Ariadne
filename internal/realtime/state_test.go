@@ -2,7 +2,10 @@ package realtime
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -216,6 +219,154 @@ func TestJSONEscapedLenMatchesEncodingJSON(t *testing.T) {
 		want := len(encoded) - 2
 		if got := jsonEscapedLen(sample); got != want {
 			t.Fatalf("jsonEscapedLen(%q) = %d, want %d (encoded=%s)", sample, got, want, encoded)
+		}
+	}
+}
+
+func TestTransientStateSnapshotsOrderReentrantAndConcurrent(t *testing.T) {
+	t.Parallel()
+	hub := NewHub()
+	defer hub.Close()
+	state := NewState(hub)
+	defer state.Close()
+
+	// Insert updates out of kind priority order and across two projects.
+	inputs := []Update{
+		{Kind: "update", Data: json.RawMessage(`{"v":1}`)},
+		{Kind: "draft", ProjectID: "p1", ConversationID: "c1", Data: json.RawMessage(`{"d":1}`)},
+		{Kind: "statusBar", ProjectID: "p1", ConversationID: "c1", Data: json.RawMessage(`{"s":1}`)},
+		{Kind: "background", ProjectID: "p2", ConversationID: "c2", Data: json.RawMessage(`{"b":2}`)},
+		{Kind: "live", ProjectID: "p1", ConversationID: "c1", Data: json.RawMessage(`{"l":1}`)},
+		{Kind: "draft", ProjectID: "p1", ConversationID: "c3", Data: json.RawMessage(`{"d":3}`)},
+		{Kind: "background", ProjectID: "p1", ConversationID: "c1", Data: json.RawMessage(`{"b":1}`)},
+	}
+	for _, u := range inputs {
+		if err := state.Set(u, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var allKeys []string
+	for u := range state.Snapshots("") {
+		allKeys = append(allKeys, updateKey(u))
+	}
+	wantAll := []string{"live:c1", "background:c2", "background:c1", "draft:c1", "draft:c3", "statusBar:c1", "update"}
+	if !slices.Equal(allKeys, wantAll) {
+		t.Fatalf("Snapshots(\"\") order = %v, want %v", allKeys, wantAll)
+	}
+
+	var p1Keys []string
+	for u := range state.Snapshots("p1") {
+		p1Keys = append(p1Keys, updateKey(u))
+	}
+	wantP1 := []string{"live:c1", "background:c1", "draft:c1", "draft:c3", "statusBar:c1"}
+	if !slices.Equal(p1Keys, wantP1) {
+		t.Fatalf("Snapshots(\"p1\") order = %v, want %v", p1Keys, wantP1)
+	}
+
+	// Re-entrant Set / DropProject inside Snapshots callback must not deadlock because the lock is released before yield.
+	reentered := false
+	for u := range state.Snapshots("p1") {
+		if !reentered {
+			reentered = true
+			if err := state.Set(Update{Kind: "draft", ProjectID: "p1", ConversationID: "c9", Data: json.RawMessage(`{"d":9}`)}, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if u.Kind == "background" {
+			break // early break must also behave cleanly
+		}
+	}
+
+	// Concurrent writers, snapshot readers, DropProject, and hub subscriber under contention.
+	sub, unsubscribe := hub.Subscribe("")
+	defer unsubscribe()
+	var (
+		subWG  sync.WaitGroup
+		workWG sync.WaitGroup
+	)
+	stop := make(chan struct{})
+	subWG.Add(1)
+	go func() {
+		defer subWG.Done()
+		for {
+			_, _, closed, _ := sub.next()
+			if closed {
+				return
+			}
+			select {
+			case <-stop:
+				return
+			case <-sub.wake:
+			}
+		}
+	}()
+	for w := range 4 {
+		workWG.Add(1)
+		go func(worker int) {
+			defer workWG.Done()
+			proj := fmt.Sprintf("proj_%d", worker%2)
+			for i := range 80 {
+				conv := fmt.Sprintf("conv_%d_%d", worker, i%10)
+				_ = state.Set(Update{
+					Kind:           "draft",
+					ProjectID:      proj,
+					ConversationID: conv,
+					Data:           json.RawMessage(fmt.Sprintf(`{"w":%d,"i":%d}`, worker, i)),
+				}, i%4 != 0)
+				if i%25 == 0 {
+					state.DropProject("proj_1")
+				}
+			}
+		}(w)
+	}
+	for r := range 4 {
+		workWG.Add(1)
+		go func(reader int) {
+			defer workWG.Done()
+			filter := ""
+			if reader%2 == 1 {
+				filter = "proj_0"
+			}
+			for range 60 {
+				count := 0
+				for u := range state.Snapshots(filter) {
+					if len(u.Data) > 0 {
+						u.Data[0] = 'X' // mutating returned copy must not race with State
+					}
+					count++
+					if reader == 3 && count >= 3 {
+						break
+					}
+				}
+			}
+		}(r)
+	}
+	workWG.Wait()
+	close(stop)
+	unsubscribe()
+	subWG.Wait()
+}
+
+func BenchmarkStateSnapshots(b *testing.B) {
+	hub := NewHub()
+	defer hub.Close()
+	state := NewState(hub)
+	defer state.Close()
+	kinds := []string{"live", "background", "draft", "statusBar"}
+	for i := range 200 {
+		if err := state.Set(Update{
+			Kind:           kinds[i%len(kinds)],
+			ProjectID:      fmt.Sprintf("p%d", i%5),
+			ConversationID: fmt.Sprintf("c%d", i),
+			Data:           json.RawMessage(`{"text":"streaming chunk"}`),
+		}, true); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ResetTimer()
+	for b.Loop() {
+		for range state.Snapshots("p1") {
 		}
 	}
 }

@@ -314,3 +314,52 @@ func TestJanitorMultiRepoEmbeddedProtectionAndCleanup(t *testing.T) {
 		}
 	})
 }
+
+func TestJanitorSweepSkipsKeepProjectsAndRevalidatesBeforeRemoval(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	manager, repo, project, _ := localJanitorFixture(t, "")
+	if _, err := repo.SetProjectSettings(ctx, project.ID, map[string]any{
+		"workspace": map[string]any{"retention": "keep"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	thread, wtDir := openAndReportThread(t, manager, repo, project.ID, "done")
+	if err := repo.SyncPullRequest(ctx, thread.ID, map[string]any{"number": 7, "state": "merged", "headSha": "abc"}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	janitor := NewJanitor(manager, JanitorOptions{
+		Now: func() time.Time { return time.UnixMilli(thread.ActiveAt).Add(48 * time.Hour) },
+	})
+	if err := janitor.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	current, err := repo.GetThread(ctx, thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Workspace == nil || current.Workspace.Removed {
+		t.Fatalf("keep project thread was unexpectedly removed: %+v", current.Workspace)
+	}
+	if _, err := os.Stat(wtDir); err != nil {
+		t.Fatalf("worktree for keep project disappeared: %v", err)
+	}
+
+	// Switching retention to merged lets Sweep clean up the merged PR worktree.
+	if _, err := repo.SetProjectSettings(ctx, project.ID, map[string]any{
+		"workspace": map[string]any{"retention": "merged"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := janitor.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	current, err = repo.GetThread(ctx, thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Workspace == nil || !current.Workspace.Removed {
+		t.Fatalf("merged PR thread was not cleaned up by Sweep: %+v", current.Workspace)
+	}
+}

@@ -196,13 +196,16 @@ func (janitor *Janitor) Sweep(ctx context.Context) error {
 		return err
 	}
 	for _, project := range projects {
+		if project.Settings.Workspace.Retention == "keep" {
+			continue
+		}
 		threads, err := janitor.manager.options.Repository.ListThreads(ctx, project.ID)
 		if err != nil {
 			return err
 		}
 		for _, thread := range threads {
 			if candidate(thread) || parked(thread) {
-				if err := janitor.Check(ctx, thread.ID); err != nil {
+				if err := janitor.check(ctx, thread.ID, &thread, &project); err != nil {
 					janitor.failed(err)
 				}
 			}
@@ -219,39 +222,43 @@ func candidate(thread core.ThreadView) bool {
 func parked(thread core.ThreadView) bool {
 	return thread.Workspace != nil && optionalString(thread.Workspace.Branch) != nil && thread.Workspace.Parked
 }
-func (janitor *Janitor) landed(ctx context.Context, thread core.ThreadView) (bool, error) {
+func (janitor *Janitor) landed(ctx context.Context, thread core.ThreadView) (bool, bool, error) {
 	if pr, ok := thread.PullRequest.(map[string]any); ok {
-		return pr["state"] != "open", nil
+		return pr["state"] != "open", false, nil
 	}
 	if thread.Workspace == nil {
-		return false, nil
+		return false, false, nil
 	}
 	base, branch := optionalString(thread.Workspace.Base), optionalString(thread.Workspace.Branch)
 	if base == nil || branch == nil || *base == "" || *branch == "" {
-		return false, nil
+		return false, false, nil
 	}
 	branches, err := janitor.manager.BranchesForThread(ctx, thread)
 	if err != nil || branches == nil {
-		return false, err
+		return false, true, err
 	}
 	own := sdk.ThreadBranch{ThreadID: thread.ID, Branch: *branch}
 	if merge, ok := thread.Merged.(map[string]any); ok && branches.Changes != nil {
 		if base, ok := merge["base"].(string); ok {
 			changes, err := branches.Changes(ctx, own, base)
 			if err != nil {
-				return false, err
+				return false, true, err
 			}
 			if changes != nil && changes.Head == merge["head"] {
-				return true, nil
+				return true, true, nil
 			}
 		}
 	}
 	if branches.Merged == nil {
-		return false, nil
+		return false, true, nil
 	}
-	return branches.Merged(ctx, own, *base)
+	ok, err := branches.Merged(ctx, own, *base)
+	return ok, true, err
 }
 func (janitor *Janitor) Check(ctx context.Context, threadID string) error {
+	return janitor.check(ctx, threadID, nil, nil)
+}
+func (janitor *Janitor) check(ctx context.Context, threadID string, prefetchedThread *core.ThreadView, prefetchedProject *core.ProjectView) error {
 	ctx, done, err := janitor.manager.begin(ctx)
 	if err != nil {
 		return err
@@ -263,34 +270,55 @@ func (janitor *Janitor) Check(ctx context.Context, threadID string) error {
 	}
 	defer unlock()
 	repo := janitor.manager.options.Repository
-	thread, err := repo.GetThread(ctx, threadID)
-	if err != nil {
-		return nil
+	var thread core.ThreadView
+	if prefetchedThread != nil {
+		thread = *prefetchedThread
+	} else {
+		thread, err = repo.GetThread(ctx, threadID)
+		if err != nil {
+			return nil
+		}
 	}
-	project, err := repo.GetProject(ctx, thread.ProjectID)
-	if err != nil {
-		return err
+	var project core.ProjectView
+	if prefetchedProject != nil && prefetchedProject.ID == thread.ProjectID {
+		project = *prefetchedProject
+	} else {
+		project, err = repo.GetProject(ctx, thread.ProjectID)
+		if err != nil {
+			return err
+		}
 	}
 	retention := project.Settings.Workspace.Retention
 	if retention == "keep" || (!candidate(thread) && !parked(thread)) {
 		return nil
 	}
-	landed, err := janitor.landed(ctx, thread)
+	landed, checkedRemote, err := janitor.landed(ctx, thread)
 	if err != nil {
 		return err
 	}
-	current, err := repo.GetThread(ctx, threadID)
-	if err != nil {
+	isParked := parked(thread)
+	if isParked {
+		if !landed {
+			return nil
+		}
+	} else if !landed && !(retention == "auto" && janitor.options.Now().UnixMilli()-thread.ActiveAt >= janitor.options.Idle.Milliseconds()) {
 		return nil
 	}
-	project, err = repo.GetProject(ctx, thread.ProjectID)
-	if err != nil {
-		return err
+	current := thread
+	if prefetchedThread != nil || checkedRemote {
+		current, err = repo.GetThread(ctx, threadID)
+		if err != nil {
+			return nil
+		}
+		project, err = repo.GetProject(ctx, thread.ProjectID)
+		if err != nil {
+			return err
+		}
+		if project.Settings.Workspace.Retention != retention {
+			return nil
+		}
 	}
-	if project.Settings.Workspace.Retention != retention {
-		return nil
-	}
-	if parked(thread) {
+	if isParked {
 		if landed && parked(current) {
 			return repo.RecordWorktreeRemoved(ctx, threadID, "merged")
 		}

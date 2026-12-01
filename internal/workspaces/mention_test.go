@@ -3,26 +3,54 @@ package workspaces
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/daidr/Ariadne/internal/sources"
 	"github.com/daidr/Ariadne/sdk"
 )
 
 type mentionView struct {
-	tree  map[string][]sdk.DirectoryEntry
-	calls int
+	mu     sync.Mutex
+	tree   map[string][]sdk.DirectoryEntry
+	calls  int
+	onList func(context.Context, string)
 }
 
 func (view *mentionView) ReadBytes(context.Context, string, int64) ([]byte, error) {
 	return nil, errors.New("not needed")
 }
-func (view *mentionView) List(_ context.Context, path string) ([]sdk.DirectoryEntry, error) {
+func (view *mentionView) List(ctx context.Context, path string) ([]sdk.DirectoryEntry, error) {
+	view.mu.Lock()
 	view.calls++
-	return view.tree[path], nil
+	entries := slices.Clone(view.tree[path])
+	hook := view.onList
+	view.mu.Unlock()
+	if hook != nil {
+		hook(ctx, path)
+	}
+	return entries, nil
+}
+func (view *mentionView) callCount() int {
+	view.mu.Lock()
+	defer view.mu.Unlock()
+	return view.calls
+}
+func (view *mentionView) appendEntry(path string, entry sdk.DirectoryEntry) {
+	view.mu.Lock()
+	view.tree[path] = append(view.tree[path], entry)
+	view.mu.Unlock()
+}
+func (view *mentionView) setOnList(fn func(context.Context, string)) {
+	view.mu.Lock()
+	view.onList = fn
+	view.mu.Unlock()
 }
 
 func TestMentionRanksAndWalk(t *testing.T) {
@@ -101,32 +129,167 @@ func TestMentionCacheRefreshesHotEntriesAndClosesOnDelete(t *testing.T) {
 	if got := read(); len(got) != 1 {
 		t.Fatal(got)
 	}
-	view.tree["."] = append(view.tree["."], sdk.DirectoryEntry{Name: "new.txt", Kind: "file"})
+	view.appendEntry(".", sdk.DirectoryEntry{Name: "new.txt", Kind: "file"})
 	clock.Store(59000)
-	if len(read()) != 1 {
-		t.Fatal("fresh cache not reused")
+	if len(read()) != 1 || view.callCount() != 1 {
+		t.Fatalf("fresh cache not reused: calls=%d", view.callCount())
 	}
+
+	// Past refresh TTL: stale-while-revalidate returns cached entries immediately without
+	// blocking on the slow background walk, and deduplicates concurrent stale requests.
+	refreshStarted := make(chan struct{}, 2)
+	releaseRefresh := make(chan struct{})
+	view.setOnList(func(ctx context.Context, _ string) {
+		refreshStarted <- struct{}{}
+		select {
+		case <-releaseRefresh:
+		case <-ctx.Done():
+		}
+	})
 	clock.Store(61000)
-	if len(read()) != 2 {
-		t.Fatal("constant access prevented refresh")
+	if got := read(); len(got) != 1 || got[0] != "original.txt" {
+		t.Fatalf("expected immediate stale snapshot during SWR refresh, got %v", got)
 	}
+	// A second call while refresh is in-flight also returns immediately and does not start another walk.
+	if got := read(); len(got) != 1 || got[0] != "original.txt" {
+		t.Fatalf("expected second stale call to reuse cached snapshot, got %v", got)
+	}
+	select {
+	case <-refreshStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background mention refresh did not start")
+	}
+	if calls := view.callCount(); calls != 2 {
+		t.Fatalf("expected deduplicated single background refresh, got calls=%d", calls)
+	}
+	view.setOnList(nil)
+	close(releaseRefresh)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if got := read(); len(got) == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("background SWR refresh did not update cached mention files")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// In-flight refresh is cancelled and waited for cleanly on Close, releasing backing slices.
+	inFlightStarted := make(chan struct{}, 1)
+	inFlightCancelled := make(chan struct{}, 1)
+	view.setOnList(func(ctx context.Context, _ string) {
+		select {
+		case inFlightStarted <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		select {
+		case inFlightCancelled <- struct{}{}:
+		default:
+		}
+	})
+	clock.Store(100000)
+	_ = read()
+	select {
+	case <-inFlightStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("second background refresh did not start")
+	}
+
 	if err := manager.InvalidateProject(t.Context(), project.ID); err != nil {
 		t.Fatal(err)
 	}
-	// Resource closure releases its backing slice after invalidation/close.
+	select {
+	case <-inFlightCancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("in-flight mention refresh was not cancelled on invalidation")
+	}
+	// Resource closure releases its backing slices after invalidation/close.
 	config, err := manager.sourceConfig(t.Context(), project.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := config.key + "/2"
-	lease, err := manager.mentions.Acquire(t.Context(), workspaceID(project.ID, ""), key, func(context.Context) (*mentionList, error) { return &mentionList{files: []string{"retained"}}, nil })
+	lease, err := manager.mentions.Acquire(t.Context(), workspaceID(project.ID, ""), config.key, func(context.Context) (*mentionList, error) {
+		files := []string{"retained"}
+		return &mentionList{files: files, entries: buildMentionEntries(files)}, nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	value := lease.Value
 	lease.Release()
 	closeManager(t, manager)
-	if value.files != nil {
-		t.Fatal("closed mention list retains files")
+	value.mu.RLock()
+	retainedFiles, retainedEntries := value.files, value.entries
+	value.mu.RUnlock()
+	if retainedFiles != nil || retainedEntries != nil {
+		t.Fatal("closed mention list retains files or entries")
+	}
+}
+
+func TestSelectMentionEntriesMatchesMentionRank(t *testing.T) {
+	t.Parallel()
+	files := []string{
+		"src/file.ts",
+		"file.txt",
+		"other/file.ts",
+		"a/b/c/file.go",
+		"profile",
+		"中文.txt",
+		"docs/中文指南.md",
+		"İFILE.md",
+		"ΟΣ.md",
+		"😀.md",
+		"a/😀file.ts",
+		"UPPER/SubDir/Target.tsx",
+	}
+	entries := buildMentionEntries(files)
+	queries := []string{"", "file", "FILE", "i", "i̇", "ος", "中文", ".md", "sub", "😀", "not-found"}
+	for _, query := range queries {
+		got := selectMentionEntries(entries, query)
+		// Compute reference order directly from MentionRank + utf16.RuneLen.
+		type ref struct {
+			path         string
+			rank, length int
+		}
+		var want []ref
+		for _, f := range files {
+			r := MentionRank(f, query)
+			if r == nil {
+				continue
+			}
+			n := 0
+			for _, ru := range f {
+				n += utf16.RuneLen(ru)
+			}
+			want = append(want, ref{f, *r, n})
+		}
+		slices.SortStableFunc(want, func(a, b ref) int {
+			if a.rank != b.rank {
+				return a.rank - b.rank
+			}
+			return a.length - b.length
+		})
+		wantPaths := make([]string, 0, min(len(want), MentionFiles))
+		for i := 0; i < len(want) && i < MentionFiles; i++ {
+			wantPaths = append(wantPaths, want[i].path)
+		}
+		if !slices.Equal(got, wantPaths) {
+			t.Fatalf("query %q: got %v, want %v", query, got, wantPaths)
+		}
+	}
+}
+
+func BenchmarkSelectMentionEntries(b *testing.B) {
+	files := make([]string, 10000)
+	for i := range files {
+		files[i] = fmt.Sprintf("packages/module-%02d/src/components/Item%04d.vue", i%20, i)
+	}
+	entries := buildMentionEntries(files)
+	b.ResetTimer()
+	for b.Loop() {
+		_ = selectMentionEntries(entries, "item042")
 	}
 }

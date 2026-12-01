@@ -10,7 +10,7 @@ import (
 // State retains only current transient updates for reconnects. Durable messages
 // and tool results remain in the event log. It does not own its Hub.
 type State struct {
-	mu      sync.Mutex
+	mu      sync.RWMutex
 	hub     *Hub
 	entries map[string]Update
 	order   []string
@@ -54,8 +54,8 @@ func (state *State) Set(update Update, retain bool) error {
 	}
 	key := updateKey(normalized)
 	state.mu.Lock()
-	defer state.mu.Unlock()
 	if state.closed {
+		state.mu.Unlock()
 		return errors.New("transient state is closed")
 	}
 	old, exists := state.entries[key]
@@ -63,6 +63,7 @@ func (state *State) Set(update Update, retain bool) error {
 	if retain {
 		weight += stateEntryWeight(normalized)
 		if !exists && len(state.entries) >= 4096 || weight > 32*1024*1024 {
+			state.mu.Unlock()
 			return errors.New("transient state capacity exceeded")
 		}
 		state.entries[key] = normalized
@@ -83,28 +84,48 @@ func (state *State) Set(update Update, retain bool) error {
 		}
 	}
 	state.bytes = weight
-	state.hub.publishNormalized(normalized, queueSize)
+	hub := state.hub
+	state.mu.Unlock()
+	hub.publishNormalized(normalized, queueSize)
 	return nil
 }
 
 func (state *State) Snapshots(project string) iter.Seq[Update] {
 	return func(yield func(Update) bool) {
-		state.mu.Lock()
-		keys := slices.Clone(state.order)
-		state.mu.Unlock()
-		for _, kind := range []string{"live", "background", "draft", "statusBar", "update"} {
-			for _, key := range keys {
-				state.mu.Lock()
-				update, exists := state.entries[key]
-				if exists && update.Kind == kind && (project == "" || (update.ProjectID != "" && update.ProjectID == project)) {
-					if len(update.Data) > 0 {
-						update.Data = slices.Clone(update.Data)
-					}
-				} else {
-					exists = false
-				}
-				state.mu.Unlock()
-				if exists && !yield(update) {
+		var buckets [5][]Update
+		state.mu.RLock()
+		for _, key := range state.order {
+			update, exists := state.entries[key]
+			if !exists {
+				continue
+			}
+			if project != "" && (update.ProjectID == "" || update.ProjectID != project) {
+				continue
+			}
+			var bucket int
+			switch update.Kind {
+			case "live":
+				bucket = 0
+			case "background":
+				bucket = 1
+			case "draft":
+				bucket = 2
+			case "statusBar":
+				bucket = 3
+			case "update":
+				bucket = 4
+			default:
+				continue
+			}
+			if len(update.Data) > 0 {
+				update.Data = slices.Clone(update.Data)
+			}
+			buckets[bucket] = append(buckets[bucket], update)
+		}
+		state.mu.RUnlock()
+		for i := range buckets {
+			for _, update := range buckets[i] {
+				if !yield(update) {
 					return
 				}
 			}

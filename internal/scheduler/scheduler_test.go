@@ -587,3 +587,169 @@ func TestHandleEventFiltersTypeBeforeUnmarshal(t *testing.T) {
 		t.Fatalf("consume finished = %+v, want [{thr_c true}]", finished)
 	}
 }
+
+func TestSchedulerNonSchedulingEventsSkipFill(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo := testRepository(t)
+	prj := project(t, repo, "Filter")
+	thr, err := repo.CreateThread(ctx, prj.ID, core.NewThread{Title: "T"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sched, err := New(Options{
+		Repository: repo,
+		Run:        func(context.Context, core.ConversationView) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sched.ctx = ctx
+
+	seq, err := repo.Store.LastSeq(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Store.Append(ctx, []eventstore.NewEvent{
+		{Type: "turn.started", ProjectID: prj.ID, Data: json.RawMessage(`{"conversationId":"` + thr.ID + `","turnId":"trn_1","model":"m"}`)},
+		{Type: "turn.step", ProjectID: prj.ID, Data: json.RawMessage(`{"conversationId":"` + thr.ID + `","turnId":"trn_1","text":"hi","finish":"tool_calls","sawSeq":0,"input":{"call":1}}`)},
+		{Type: "tool.finished", ProjectID: prj.ID, Data: json.RawMessage(`{"conversationId":"` + thr.ID + `","turnId":"trn_1","toolCallId":"tc_1","name":"read","content":"ok"}`)},
+		{Type: "todo.updated", ProjectID: prj.ID, Data: json.RawMessage(`{"conversationId":"` + thr.ID + `","items":[]}`)},
+		{Type: "pull_request.synced", ProjectID: prj.ID, Data: json.RawMessage(`{"threadId":"` + thr.ID + `","pullRequest":{"number":1,"state":"open"}}`)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	nextSeq, relevant, more, err := sched.consumeBatch(seq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if relevant || more || nextSeq <= seq {
+		t.Fatalf("non-scheduling batch: nextSeq=%d (after %d) relevant=%v more=%v, want relevant=false more=false", nextSeq, seq, relevant, more)
+	}
+
+	if _, err := repo.Store.Append(ctx, []eventstore.NewEvent{
+		{Type: "turn.requested", ProjectID: prj.ID, Data: json.RawMessage(`{"conversationId":"` + thr.ID + `"}`)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	nextSeq2, relevant2, _, err := sched.consumeBatch(nextSeq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !relevant2 || nextSeq2 <= nextSeq {
+		t.Fatalf("scheduling batch: nextSeq=%d relevant=%v, want relevant=true", nextSeq2, relevant2)
+	}
+}
+
+func TestSchedulerFillBatchesPendingUserCheckAndHonorsReservedSlots(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo := testRepository(t)
+	prj := project(t, repo, "BatchFill")
+
+	holder, err := repo.CreateThread(ctx, prj.ID, core.NewThread{Title: "Holder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	relay1, err := repo.CreateThread(ctx, prj.ID, core.NewThread{Title: "Relay 1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	relay2, err := repo.CreateThread(ctx, prj.ID, core.NewThread{Title: "Relay 2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	userThr, err := repo.CreateThread(ctx, prj.ID, core.NewThread{Title: "User"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqThr, err := repo.CreateThread(ctx, prj.ID, core.NewThread{Title: "Requested"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	post(t, repo, prj.ID, holder.ID, "coordinator")
+	post(t, repo, prj.ID, relay1.ID, "coordinator")
+	post(t, repo, prj.ID, relay2.ID, "coordinator")
+	post(t, repo, prj.ID, userThr.ID, "user")
+	if err := repo.RequestTurn(ctx, reqThr.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		mu         sync.Mutex
+		dispatched []string
+	)
+	holderStarted := make(chan struct{})
+	userStarted := make(chan struct{})
+	release := make(chan struct{})
+	sched, err := New(Options{
+		Repository:    repo,
+		Slots:         intPointer(1),
+		ReservedSlots: intPointer(1),
+		Run: func(runCtx context.Context, conv core.ConversationView) error {
+			if conv.Role != "coordinator" {
+				mu.Lock()
+				dispatched = append(dispatched, conv.ID)
+				mu.Unlock()
+			}
+			switch conv.ID {
+			case holder.ID:
+				close(holderStarted)
+			case userThr.ID:
+				close(userStarted)
+			}
+			select {
+			case <-release:
+			case <-runCtx.Done():
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sched.ctx = ctx
+
+	// Verify resolvePendingUserMessages matches PendingIsUserMessage for every candidate and caches by pending_seq.
+	pending, err := repo.ListPendingConversations(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := sched.resolvePendingUserMessages(ctx, pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, conv := range pending {
+		want, err := repo.PendingIsUserMessage(ctx, conv.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resolved[conv.ID] != want {
+			t.Fatalf("resolvePendingUserMessages[%s] = %v, want %v", conv.ID, resolved[conv.ID], want)
+		}
+	}
+	if len(sched.pendingUser) != len(pending) {
+		t.Fatalf("pendingUser cache len = %d, want %d", len(sched.pendingUser), len(pending))
+	}
+
+	// Fill dispatches holder into the general slot and userThr into the reserved slot, leaving relays & reqThr queued.
+	if err := sched.fill(); err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range []chan struct{}{holderStarted, userStarted} {
+		select {
+		case <-ch:
+		case <-time.After(2 * time.Second):
+			t.Fatal("expected holder and user thread to start")
+		}
+	}
+	mu.Lock()
+	got := append([]string(nil), dispatched...)
+	mu.Unlock()
+	if len(got) != 2 || (got[0] != holder.ID && got[1] != holder.ID) || (got[0] != userThr.ID && got[1] != userThr.ID) {
+		t.Fatalf("dispatched workers = %v, want {%s, %s}", got, holder.ID, userThr.ID)
+	}
+	close(release)
+	sched.turns.Wait()
+}
