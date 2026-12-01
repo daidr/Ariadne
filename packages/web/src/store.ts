@@ -685,14 +685,19 @@ function setConversation(conversationId: string, value: ConversationState) {
   else if (state.threads[conversationId]) state.threads[conversationId] = value
 }
 
-/** Load the page of messages before the first one shown; called when scrolled to the top. */
+const EARLIER_PAGE_SIZE = 80
+
+/** Load the page of messages before the first one shown; called when scrolled near the top. */
 export async function loadEarlier(conversationId: string) {
   const current = conversationState(conversationId)
   const first = current?.messages[0]
   if (!current || !current.more || current.loadingEarlier || !first) return
   current.loadingEarlier = true
   try {
-    const page = await api.getConversation(conversationId, { before: first.id })
+    const page = await api.getConversation(conversationId, {
+      before: first.id,
+      limit: EARLIER_PAGE_SIZE,
+    })
     // Still on screen, starting where it did when this was asked for.
     const now = conversationState(conversationId)
     if (!now || now.messages[0]?.id !== first.id) return

@@ -6,6 +6,8 @@ withDefaults(
   defineProps<{
     items: T[]
     itemKey?: string | ((item: T, index: number) => string | number)
+    estimateSize?: number | ((item: T, index: number) => number)
+    topThreshold?: number
     loadingEarlier: boolean
     bottomInset?: number | string
     bottomFade?: boolean
@@ -42,6 +44,8 @@ defineExpose({
       class="messages"
       :items="items"
       :item-key="itemKey"
+      :estimate-size="estimateSize"
+      :top-threshold="topThreshold"
       :bottom-inset="bottomInset"
       :bottom-fade="bottomFade"
       @at-bottom-change="emit('bottomChange', $event)"

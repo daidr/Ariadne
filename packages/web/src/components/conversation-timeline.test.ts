@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { locale } from '../i18n'
-import { messageTime, messageTimes } from './conversation-timeline'
+import { messageTime, messageTimes, stableMessageTimes } from './conversation-timeline'
 import {
   coordinatorReading,
   leaveCoordinator,
@@ -22,6 +22,42 @@ test('labels the first message, ten minutes of conversation and gaps over five m
     item('same-minute', 15.01),
   ]
   expect([...messageTimes(items)]).toEqual(['first', 'ten', 'after-gap'])
+})
+
+test('preserves existing timestamp markers when earlier history is prepended and avoids crowded seam labels', () => {
+  // Initially loaded page: messages every 3 minutes from 30m to 45m.
+  const initial = [
+    item('m10', 30),
+    item('m11', 33),
+    item('m12', 36),
+    item('m13', 39),
+    item('m14', 42),
+    item('m15', 45),
+  ]
+  const firstPass = stableMessageTimes(initial)
+  expect([...firstPass.times]).toEqual(['m10', 'm14'])
+
+  // Prepending an earlier page whose 10-minute cadence would normally land at 26m / 36m
+  // must keep m10 (30m) and m14 (42m) untouched and avoid a crowded marker at 26m (<5m before 30m).
+  const prepended = [
+    item('m1', 16),
+    item('m2', 19),
+    item('m3', 22),
+    item('m4', 26),
+    item('m5', 28),
+    ...initial,
+  ]
+  const afterPrepend = stableMessageTimes(prepended, firstPass)
+  expect([...afterPrepend.times]).toEqual(['m1', 'm10', 'm14'])
+
+  // Appending new replies afterwards keeps preserved markers and continues normal cadence.
+  const withReply = [...prepended, item('m16', 48), item('m17', 52)]
+  const afterAppend = stableMessageTimes(withReply, afterPrepend)
+  expect([...afterAppend.times]).toEqual(['m1', 'm10', 'm14', 'm17'])
+
+  // Jumping to a disjoint slice resets cleanly.
+  const jumped = [item('x1', 0), item('x2', 11)]
+  expect([...stableMessageTimes(jumped, afterAppend).times]).toEqual(['x1', 'x2'])
 })
 
 test('chooses the shortest timestamp that identifies the local calendar day', () => {
