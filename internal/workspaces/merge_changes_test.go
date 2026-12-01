@@ -3,9 +3,12 @@ package workspaces
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/daidr/Ariadne/internal/core"
 	"github.com/daidr/Ariadne/internal/local"
@@ -318,5 +321,245 @@ func TestSyncBranchChangesSkipsZeroFallbackWhenUncommittedSnapshotFails(t *testi
 	totals, ok := afterRetry.Changes.(map[string]any)
 	if !ok || totals["files"] != float64(1) || totals["added"] != float64(3) || totals["removed"] != float64(0) {
 		t.Fatalf("expected uncommitted snapshot retry to populate totals, got %#v", afterRetry.Changes)
+	}
+}
+
+func TestThreadChangesSinceFastPathAvoidsDuplicateEmbeddedScan(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo, err := core.Open(ctx, core.Options{Path: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { repo.Close() })
+
+	var (
+		embeddedActive atomic.Bool
+		changesCalls   atomic.Int32
+		embeddedCalls  atomic.Int32
+	)
+	const (
+		baseHead = "1111111111111111111111111111111111111111"
+		head     = "2222222222222222222222222222222222222222"
+	)
+	registry := sources.New()
+	if _, err := registry.Register(sdk.ContextProvider{
+		Info: sdk.ContextProviderInfo{Kind: "test", Provides: []string{"workspace"}},
+		Connect: func(context.Context, map[string]any) (sdk.Capabilities, error) {
+			return sdk.Capabilities{
+				Workspace: &sdk.WorkspaceCapability{
+					Branches: &sdk.BranchCapability{
+						Revisions: func(context.Context, sdk.ThreadBranch, string) (sdk.BranchRevisions, error) {
+							return sdk.BranchRevisions{Head: head, BaseHead: baseHead}, nil
+						},
+						Changes: func(context.Context, sdk.ThreadBranch, string) (*sdk.BranchChanges, error) {
+							changesCalls.Add(1)
+							return &sdk.BranchChanges{
+								Branch:   "work",
+								Base:     "main",
+								From:     baseHead,
+								Head:     head,
+								BaseHead: baseHead,
+								Files:    []sdk.ChangedFile{{Path: "main.go", Status: "modified"}},
+							}, nil
+						},
+						EmbeddedChanges: func(context.Context, string, map[string]sdk.RepoBaseline) ([]sdk.RepoChanges, error) {
+							embeddedCalls.Add(1)
+							if !embeddedActive.Load() {
+								return nil, nil
+							}
+							return []sdk.RepoChanges{{
+								RepoPath: "packages/sub",
+								Embedded: true,
+								Changes: &sdk.BranchChanges{
+									Branch:      "main",
+									Base:        "main",
+									From:        baseHead,
+									Head:        baseHead,
+									BaseHead:    baseHead,
+									Uncommitted: []string{"sub.go"},
+								},
+							}}, nil
+						},
+					},
+				},
+			}, nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := New(Options{Repository: repo, Sources: registry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeManager(t, manager) })
+
+	project, err := repo.CreateProject(ctx, new("FastPath"), core.ProjectStart{
+		Source: core.Source{Kind: "test", Settings: map[string]any{}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, err := repo.CreateThread(ctx, project.ID, core.NewThread{Title: "Embedded fast path"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	branch, base := "work", "main"
+	if err := repo.RecordWorkspace(ctx, thread.ID, "workspace", &branch, &base); err != nil {
+		t.Fatal(err)
+	}
+	known := &sdk.BranchRevisions{Head: head, BaseHead: baseHead}
+
+	// Clean embedded repos: takes unchanged fast path without calling Changes.
+	res, err := manager.ThreadChangesSince(ctx, thread.ID, known)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Unchanged || changesCalls.Load() != 0 || embeddedCalls.Load() != 1 {
+		t.Fatalf("clean fast path: res=%+v changesCalls=%d embeddedCalls=%d", res, changesCalls.Load(), embeddedCalls.Load())
+	}
+
+	// Newly dirty embedded repo: immediately detected, and EmbeddedChanges is NOT called twice during fall-through.
+	embeddedActive.Store(true)
+	changesCalls.Store(0)
+	embeddedCalls.Store(0)
+	res, err = manager.ThreadChangesSince(ctx, thread.ID, known)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Unchanged || len(res.Repos) != 2 || changesCalls.Load() != 1 || embeddedCalls.Load() != 1 {
+		t.Fatalf("dirty embedded fall-through: res=%+v changesCalls=%d embeddedCalls=%d, want 1 each", res, changesCalls.Load(), embeddedCalls.Load())
+	}
+}
+
+func TestThreadChangesSinceMultiSourceBoundedConcurrencyAndOrder(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo, err := core.Open(ctx, core.Options{Path: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { repo.Close() })
+
+	const totalSources = 6
+	var (
+		inFlight    atomic.Int32
+		maxInFlight atomic.Int32
+	)
+	started := make(chan struct{}, totalSources)
+	release := make(chan struct{})
+
+	registry := sources.New()
+	if _, err := registry.Register(sdk.ContextProvider{
+		Info: sdk.ContextProviderInfo{Kind: "test", Provides: []string{"workspace"}},
+		Connect: func(_ context.Context, settings map[string]any) (sdk.Capabilities, error) {
+			name, _ := settings["name"].(string)
+			return sdk.Capabilities{
+				Workspace: &sdk.WorkspaceCapability{
+					Branches: &sdk.BranchCapability{
+						Changes: func(callCtx context.Context, _ sdk.ThreadBranch, _ string) (*sdk.BranchChanges, error) {
+							cur := inFlight.Add(1)
+							for {
+								prev := maxInFlight.Load()
+								if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+									break
+								}
+							}
+							defer inFlight.Add(-1)
+							started <- struct{}{}
+							select {
+							case <-release:
+							case <-callCtx.Done():
+								return nil, callCtx.Err()
+							}
+							return &sdk.BranchChanges{
+								Branch:   "work",
+								Base:     "main",
+								From:     "aaaa",
+								Head:     "bbbb",
+								BaseHead: "aaaa",
+								Files:    []sdk.ChangedFile{{Path: name + ".go", Status: "modified"}},
+							}, nil
+						},
+					},
+				},
+			}, nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := New(Options{Repository: repo, Sources: registry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeManager(t, manager) })
+
+	fileSources := make([]core.FileSource, 0, totalSources)
+	for i := range totalSources {
+		id := fmt.Sprintf("src_%d", i)
+		fileSources = append(fileSources, core.FileSource{
+			ID:       id,
+			Name:     id,
+			Kind:     "test",
+			Settings: map[string]any{"name": id},
+		})
+	}
+	set := core.FileSourceSet{
+		PrimaryID: fileSources[0].ID,
+		Sources:   fileSources,
+	}
+	project, err := repo.CreateProject(ctx, new("MultiSource"), core.ProjectStart{FileSources: &set})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, err := repo.CreateThread(ctx, project.ID, core.NewThread{Title: "Concurrent changes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	branch, base := "work", "main"
+	if err := repo.RecordWorkspaceSource(ctx, thread.ID, fileSources[0].ID, "workspace", &branch, &base); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i < totalSources; i++ {
+		if err := repo.RecordSecondaryWorkspace(ctx, thread.ID, fileSources[i].ID, "workspace", &branch, &base); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	type outcome struct {
+		changes ThreadChanges
+		err     error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		ch, err := manager.ThreadChanges(ctx, thread.ID)
+		done <- outcome{ch, err}
+	}()
+
+	// Wait until bounded concurrency fills all maxChangeSourceWorkers slots.
+	for range maxChangeSourceWorkers {
+		select {
+		case <-started:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for concurrent workers (maxInFlight=%d)", maxInFlight.Load())
+		}
+	}
+	close(release)
+
+	res := <-done
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	if got := maxInFlight.Load(); got < 2 || got > maxChangeSourceWorkers {
+		t.Fatalf("maxInFlight = %d, want in [2, %d]", got, maxChangeSourceWorkers)
+	}
+	if len(res.changes.Repos) != totalSources {
+		t.Fatalf("len(Repos) = %d, want %d", len(res.changes.Repos), totalSources)
+	}
+	for i, item := range res.changes.Repos {
+		wantID := fmt.Sprintf("src_%d", i)
+		if item.SourceID != wantID {
+			t.Fatalf("Repos[%d].SourceID = %q, want %q (order not preserved)", i, item.SourceID, wantID)
+		}
 	}
 }

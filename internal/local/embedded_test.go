@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/daidr/Ariadne/sdk"
 )
@@ -800,5 +802,95 @@ func TestSubmoduleGitlinkLiteralPathspecs(t *testing.T) {
 	}
 	if len(repos) != 1 || !repos[0].IsSubmodule() || repos[0].SubmodulePath != bracketPath || !repos[0].ObjectStoreInsideWorktree {
 		t.Fatalf("expected bracket submodule to be discovered as submodule with ObjectStoreInsideWorktree=true, got %+v", repos)
+	}
+}
+
+func TestDiscoverEmbeddedReposCacheHitsAndInvalidates(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	wt := t.TempDir()
+	writeGit(t, wt, "README.md", "hello\n")
+
+	var now atomic.Int64
+	now.Store(time.Unix(1_700_000_000, 0).UnixNano())
+	var scans atomic.Int32
+	cache := newEmbeddedDiscoveryCache(func() time.Time { return time.Unix(0, now.Load()) })
+	cache.onScan = func(string) { scans.Add(1) }
+
+	// Initial empty scan populates the cache; repeated calls within TTL do not rescan.
+	repos, err := cache.discover(ctx, wt, nil)
+	if err != nil || len(repos) != 0 {
+		t.Fatalf("initial discover = %+v, %v", repos, err)
+	}
+	if scans.Load() != 1 {
+		t.Fatalf("scans after initial discover = %d, want 1", scans.Load())
+	}
+	repos, err = cache.discover(ctx, wt, nil)
+	if err != nil || len(repos) != 0 || scans.Load() != 1 {
+		t.Fatalf("cached discover = %+v, err=%v, scans=%d, want 1", repos, err, scans.Load())
+	}
+
+	// Adding a top-level entry invalidates immediately via rootChildHash.
+	writeGit(t, wt, "extra.txt", "changed\n")
+	if _, err := cache.discover(ctx, wt, nil); err != nil {
+		t.Fatal(err)
+	}
+	if scans.Load() != 2 {
+		t.Fatalf("scans after root child change = %d, want 2", scans.Load())
+	}
+
+	// Adding a top-level standalone repo invalidates and discovers it.
+	subDir := filepath.Join(wt, "sub")
+	copyTree(t, ensureBaseGitTemplate(t), subDir)
+	repos, err = cache.discover(ctx, wt, nil)
+	if err != nil || len(repos) != 1 || repos[0].RelPath != "sub" {
+		t.Fatalf("discover after adding sub = %+v, %v", repos, err)
+	}
+	if scans.Load() != 3 {
+		t.Fatalf("scans after adding sub = %d, want 3", scans.Load())
+	}
+
+	// Subsequent call hits cache and returns a cloned slice.
+	repos[0].RelPath = "mutated"
+	repos2, err := cache.discover(ctx, wt, nil)
+	if err != nil || len(repos2) != 1 || repos2[0].RelPath != "sub" || scans.Load() != 3 {
+		t.Fatalf("cached discover after mutation = %+v, err=%v, scans=%d", repos2, err, scans.Load())
+	}
+
+	// Advancing clock past TTL forces a rescan.
+	now.Add(int64(embeddedDiscoveryCacheTTL + time.Millisecond))
+	if repos3, err := cache.discover(ctx, wt, nil); err != nil || len(repos3) != 1 || scans.Load() != 4 {
+		t.Fatalf("discover after TTL expiry = %+v, err=%v, scans=%d, want 4", repos3, err, scans.Load())
+	}
+
+	// Removing the embedded repo's .git invalidates immediately via repoStats.
+	if err := os.RemoveAll(filepath.Join(subDir, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if repos4, err := cache.discover(ctx, wt, nil); err != nil || len(repos4) != 0 || scans.Load() != 5 {
+		t.Fatalf("discover after removing sub/.git = %+v, err=%v, scans=%d, want 5", repos4, err, scans.Load())
+	}
+
+	// Adding .gitmodules invalidates immediately.
+	writeGit(t, wt, ".gitmodules", "[submodule \"x\"]\n\tpath = x\n")
+	if _, err := cache.discover(ctx, wt, nil); err != nil || scans.Load() != 6 {
+		t.Fatalf("discover after adding .gitmodules: err=%v, scans=%d, want 6", err, scans.Load())
+	}
+
+	// A newly created nested repo at depth >= 2 referenced by baselines invalidates immediately.
+	if err := os.MkdirAll(filepath.Join(wt, "packages"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.discover(ctx, wt, nil); err != nil {
+		t.Fatal(err)
+	}
+	beforeBaseline := scans.Load()
+	deepDir := filepath.Join(wt, "packages", "deep")
+	copyTree(t, ensureBaseGitTemplate(t), deepDir)
+	repos5, err := cache.discover(ctx, wt, map[string]sdk.RepoBaseline{
+		"packages/deep": {RepoPath: "packages/deep", BaseHead: "abc"},
+	})
+	if err != nil || len(repos5) != 1 || repos5[0].RelPath != "packages/deep" || scans.Load() != beforeBaseline+1 {
+		t.Fatalf("discover with baseline hint = %+v, err=%v, scans=%d (want %d)", repos5, err, scans.Load(), beforeBaseline+1)
 	}
 }

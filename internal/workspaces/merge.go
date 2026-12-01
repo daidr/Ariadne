@@ -13,6 +13,8 @@ import (
 	"github.com/daidr/Ariadne/sdk"
 )
 
+const maxChangeSourceWorkers = 4
+
 func workError(err error) error {
 	if err == nil {
 		return nil
@@ -141,28 +143,25 @@ func (manager *Manager) ThreadChangesSince(ctx context.Context, threadID string,
 		}
 	}
 
-	var (
-		primaryRoot      *sdk.RepoChanges
-		firstRoot        *sdk.RepoChanges
-		activeRepos      []sdk.RepoChanges
-		sourceBranches   = make(map[string]*sdk.BranchCapability, len(sources))
-		primaryMergeable bool
-	)
-	for _, src := range sources {
+	type sourceChangeResult struct {
+		root           *sdk.RepoChanges
+		rootActive     bool
+		embeddedActive []sdk.RepoChanges
+		primaryErr     error
+	}
+	fetchSource := func(fetchCtx context.Context, src ThreadSource) sourceChangeResult {
+		var res sourceChangeResult
 		if src.Branches == nil {
-			continue
-		}
-		sourceBranches[src.ID] = src.Branches
-		if src.Primary {
-			primaryMergeable = src.Mergeable
+			return res
 		}
 		if src.Branches.Changes != nil && src.Workspace != nil {
 			branch, base := optionalString(src.Workspace.Branch), optionalString(src.Workspace.Base)
 			if branch != nil && base != nil && *branch != "" && *base != "" {
-				changes, err := src.Branches.Changes(ctx, sdk.ThreadBranch{ThreadID: threadID, Branch: *branch}, *base)
+				changes, err := src.Branches.Changes(fetchCtx, sdk.ThreadBranch{ThreadID: threadID, Branch: *branch}, *base)
 				if err != nil {
 					if src.Primary {
-						return ThreadChanges{}, workError(err)
+						res.primaryErr = err
+						return res
 					}
 					changes = nil
 				}
@@ -175,17 +174,8 @@ func (manager *Manager) ThreadChangesSince(ctx context.Context, threadID string,
 						Mergeable:  src.Mergeable,
 						Changes:    changes,
 					}
-					if src.Primary {
-						entryCopy := entry
-						primaryRoot = &entryCopy
-					}
-					if firstRoot == nil {
-						entryCopy := entry
-						firstRoot = &entryCopy
-					}
-					if hasRepoActivity(changes) {
-						activeRepos = append(activeRepos, entry)
-					}
+					res.root = &entry
+					res.rootActive = hasRepoActivity(changes)
 				}
 			}
 		}
@@ -197,13 +187,14 @@ func (manager *Manager) ThreadChangesSince(ctx context.Context, threadID string,
 			if src.Primary && hasPrefetchedPrimaryEmbedded {
 				embedded = prefetchedPrimaryEmbedded
 			} else {
-				embedded, err = src.Branches.EmbeddedChanges(ctx, threadID, bySource[src.ID])
+				embedded, err = src.Branches.EmbeddedChanges(fetchCtx, threadID, bySource[src.ID])
 			}
 			if err != nil {
 				if src.Primary {
-					return ThreadChanges{}, workError(err)
+					res.primaryErr = err
+					return res
 				}
-				continue
+				return res
 			}
 			for _, item := range embedded {
 				if !hasRepoActivity(item.Changes) {
@@ -213,8 +204,83 @@ func (manager *Manager) ThreadChangesSince(ctx context.Context, threadID string,
 				item.SourceName = src.Name
 				item.Embedded = true
 				item.Mergeable = false
-				activeRepos = append(activeRepos, item)
+				res.embeddedActive = append(res.embeddedActive, item)
 			}
+		}
+		return res
+	}
+
+	results := make([]sourceChangeResult, len(sources))
+	if len(sources) == 1 {
+		results[0] = fetchSource(ctx, sources[0])
+	} else {
+		workCtx, cancelWork := context.WithCancel(ctx)
+		defer cancelWork()
+		workers := min(maxChangeSourceWorkers, len(sources))
+		var wg sync.WaitGroup
+		for worker := range workers {
+			wg.Add(1)
+			go func(start int) {
+				defer wg.Done()
+				for i := start; i < len(sources); i += workers {
+					if workCtx.Err() != nil {
+						return
+					}
+					res := fetchSource(workCtx, sources[i])
+					results[i] = res
+					if res.primaryErr != nil {
+						cancelWork()
+						return
+					}
+				}
+			}(worker)
+		}
+		wg.Wait()
+	}
+
+	for i, src := range sources {
+		if src.Branches == nil {
+			continue
+		}
+		if results[i].primaryErr != nil {
+			return ThreadChanges{}, workError(results[i].primaryErr)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return ThreadChanges{}, workError(err)
+	}
+	var (
+		primaryRoot      *sdk.RepoChanges
+		firstRoot        *sdk.RepoChanges
+		activeRepos      []sdk.RepoChanges
+		sourceBranches   = make(map[string]*sdk.BranchCapability, len(sources))
+		primaryMergeable bool
+	)
+	for i, src := range sources {
+		if src.Branches == nil {
+			continue
+		}
+		res := results[i]
+		sourceBranches[src.ID] = src.Branches
+		if src.Primary {
+			primaryMergeable = src.Mergeable
+		}
+		if res.root != nil {
+			entry := *res.root
+			if src.Primary {
+				entryCopy := entry
+				primaryRoot = &entryCopy
+			}
+			if firstRoot == nil {
+				entryCopy := entry
+				firstRoot = &entryCopy
+			}
+			if res.rootActive {
+				activeRepos = append(activeRepos, entry)
+			}
+		}
+		if len(res.embeddedActive) > 0 {
+			activeRepos = append(activeRepos, res.embeddedActive...)
 		}
 	}
 

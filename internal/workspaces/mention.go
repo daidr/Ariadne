@@ -2,24 +2,100 @@ package workspaces
 
 import (
 	"context"
-	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/daidr/Ariadne/internal/textutil"
 	"github.com/daidr/Ariadne/sdk"
 )
 
-const MentionFiles = 30
-const maxMentionFiles = 20000
-const maxMentionBytes = 2 << 20
+const (
+	MentionFiles               = 30
+	maxMentionFiles            = 20000
+	maxMentionBytes            = 2 << 20
+	mentionCacheIdleTTL        = 5 * time.Minute
+	mentionRefreshTTL          = 30 * time.Second
+	mentionRefreshRetryBackoff = 5 * time.Second
+	mentionRefreshTimeout      = 20 * time.Second
+)
 
 var skippedMentionDirs = map[string]bool{"node_modules": true, ".git": true, "dist": true, "build": true, "target": true, ".venv": true, "__pycache__": true}
 
-type mentionList struct{ files []string }
+type mentionEntry struct {
+	path      string
+	lower     string
+	nameStart int
+	slashes   int
+	utf16Len  int
+}
 
-func (list *mentionList) Close() error { list.files = nil; return nil }
+type mentionList struct {
+	mu            sync.RWMutex
+	files         []string
+	entries       []mentionEntry
+	refreshAfter  time.Time
+	refreshing    bool
+	closed        bool
+	cancelRefresh context.CancelFunc
+}
+
+func (list *mentionList) Close() error {
+	list.mu.Lock()
+	list.closed = true
+	cancel := list.cancelRefresh
+	list.cancelRefresh = nil
+	list.files = nil
+	list.entries = nil
+	list.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	return nil
+}
+
+func (list *mentionList) snapshot(now time.Time) ([]mentionEntry, bool) {
+	list.mu.RLock()
+	entries := list.entries
+	if entries == nil && len(list.files) > 0 {
+		files := list.files
+		list.mu.RUnlock()
+		return buildMentionEntries(files), false
+	}
+	stale := !list.closed && !list.refreshing && !list.refreshAfter.IsZero() && !now.Before(list.refreshAfter)
+	list.mu.RUnlock()
+	return entries, stale
+}
+
+func utf16Length(s string) int {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			length := i
+			for _, r := range s[i:] {
+				length += utf16.RuneLen(r)
+			}
+			return length
+		}
+	}
+	return len(s)
+}
+
+func buildMentionEntries(files []string) []mentionEntry {
+	entries := make([]mentionEntry, len(files))
+	for i, file := range files {
+		lower := textutil.Lower(file)
+		entries[i] = mentionEntry{
+			path:      file,
+			lower:     lower,
+			nameStart: strings.LastIndexByte(lower, '/') + 1,
+			slashes:   strings.Count(file, "/"),
+			utf16Len:  utf16Length(file),
+		}
+	}
+	return entries
+}
 
 func MentionRank(path, query string) *int {
 	rank := mentionRank(path, textutil.Lower(query))
@@ -45,23 +121,35 @@ func mentionRank(path, q string) int {
 	}
 	return -1
 }
-func selectMentions(files []string, query string) []string {
+func mentionEntryRank(entry mentionEntry, q string) int {
+	if q == "" {
+		return entry.slashes + 1
+	}
+	name := entry.lower[entry.nameStart:]
+	if strings.HasPrefix(name, q) {
+		return 0
+	}
+	if strings.Contains(name, q) {
+		return 1
+	}
+	if strings.Contains(entry.lower, q) {
+		return 2
+	}
+	return -1
+}
+func selectMentionEntries(entries []mentionEntry, query string) []string {
 	type candidate struct {
 		path         string
 		rank, length int
 	}
-	best := []candidate{}
+	best := make([]candidate, 0, min(len(entries), MentionFiles))
 	query = textutil.Lower(query)
-	for _, file := range files {
-		rank := mentionRank(file, query)
+	for _, entry := range entries {
+		rank := mentionEntryRank(entry, query)
 		if rank < 0 {
 			continue
 		}
-		length := 0
-		for _, r := range file {
-			length += utf16.RuneLen(r)
-		}
-		item := candidate{file, rank, length}
+		item := candidate{entry.path, rank, entry.utf16Len}
 		at := len(best)
 		for at > 0 && (item.rank < best[at-1].rank || item.rank == best[at-1].rank && item.length < best[at-1].length) {
 			at--
@@ -80,6 +168,9 @@ func selectMentions(files []string, query string) []string {
 		out = append(out, item.path)
 	}
 	return out
+}
+func selectMentions(files []string, query string) []string {
+	return selectMentionEntries(buildMentionEntries(files), query)
 }
 
 // WalkMentionFiles bounds files, directories and retained path bytes, including
@@ -178,6 +269,49 @@ func (manager *Manager) mentionFilesOf(ctx context.Context, project, threadID st
 	}
 	return WalkMentionFiles(ctx, view)
 }
+func (manager *Manager) triggerMentionRefresh(list *mentionList, project, threadID string) {
+	refreshCtx, done, err := manager.begin(manager.life)
+	if err != nil {
+		return
+	}
+	nowFn := manager.options.Now
+	now := nowFn()
+	list.mu.Lock()
+	if list.closed || list.refreshing || list.refreshAfter.IsZero() || now.Before(list.refreshAfter) {
+		list.mu.Unlock()
+		done()
+		return
+	}
+	refreshCtx, cancel := context.WithTimeout(refreshCtx, mentionRefreshTimeout)
+	list.refreshing = true
+	list.cancelRefresh = cancel
+	list.mu.Unlock()
+
+	go func() {
+		defer done()
+		defer cancel()
+		files, err := manager.mentionFilesOf(refreshCtx, project, threadID)
+		var entries []mentionEntry
+		if err == nil {
+			entries = buildMentionEntries(files)
+		}
+		finishedAt := nowFn()
+		list.mu.Lock()
+		list.refreshing = false
+		list.cancelRefresh = nil
+		if !list.closed {
+			if err == nil {
+				list.files = files
+				list.entries = entries
+				list.refreshAfter = finishedAt.Add(mentionRefreshTTL)
+			} else {
+				list.refreshAfter = finishedAt.Add(mentionRefreshRetryBackoff)
+			}
+		}
+		list.mu.Unlock()
+	}()
+}
+
 func (manager *Manager) MentionFiles(ctx context.Context, project, threadID, query string) ([]string, error) {
 	ctx, done, err := manager.begin(ctx)
 	if err != nil {
@@ -203,19 +337,24 @@ func (manager *Manager) MentionFiles(ctx context.Context, project, threadID, que
 		}
 		key += "/" + value
 	}
-	// The generation changes even under constant access. Idle expiry alone would
-	// otherwise keep a hot list forever and hide newly created files.
-	key += "/" + strconv.FormatInt(manager.options.Now().UnixMilli()/30000, 10)
 	lease, err := manager.mentions.Acquire(ctx, workspaceID(project, threadID), key, func(ctx context.Context) (*mentionList, error) {
 		files, err := manager.mentionFilesOf(ctx, project, threadID)
 		if err != nil {
 			return nil, err
 		}
-		return &mentionList{files: files}, nil
+		return &mentionList{
+			files:        files,
+			entries:      buildMentionEntries(files),
+			refreshAfter: manager.options.Now().Add(mentionRefreshTTL),
+		}, nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	defer lease.Release()
-	return selectMentions(lease.Value.files, query), nil
+	entries, stale := lease.Value.snapshot(manager.options.Now())
+	if stale {
+		manager.triggerMentionRefresh(lease.Value, project, threadID)
+	}
+	lease.Release()
+	return selectMentionEntries(entries, query), nil
 }

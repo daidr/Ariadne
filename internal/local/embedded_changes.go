@@ -655,7 +655,7 @@ func (factory *Workspaces) EmbeddedChanges(ctx context.Context, threadID string,
 	} else if err != nil {
 		return nil, err
 	}
-	repos, err := DiscoverEmbeddedRepos(ctx, dir)
+	repos, err := discoverEmbeddedReposCached(ctx, dir, baselines)
 	if err != nil || len(repos) == 0 {
 		return nil, err
 	}

@@ -4,14 +4,18 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"hash/fnv"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/daidr/Ariadne/internal/fsutil"
+	"github.com/daidr/Ariadne/sdk"
 )
 
 type EmbeddedRepoKind string
@@ -23,10 +27,200 @@ const (
 )
 
 const (
-	maxEmbeddedGitDepth = 8
-	maxGitFileBytes     = 8 << 10
-	maxGitmodulesBytes  = 1 << 20
+	maxEmbeddedGitDepth              = 8
+	maxGitFileBytes                  = 8 << 10
+	maxGitmodulesBytes               = 1 << 20
+	embeddedDiscoveryCacheTTL        = 5 * time.Second
+	embeddedDiscoveryCacheMaxEntries = 512
 )
+
+type statFingerprint struct {
+	exists  bool
+	mode    os.FileMode
+	size    int64
+	modTime int64
+}
+
+type embeddedRepoFingerprint struct {
+	gitPath string
+	stat    statFingerprint
+}
+
+type embeddedDiscoveryEntry struct {
+	repos         []EmbeddedRepo
+	rootStat      statFingerprint
+	rootChildHash uint64
+	gitmodules    statFingerprint
+	repoStats     []embeddedRepoFingerprint
+	scannedAt     time.Time
+}
+
+type embeddedDiscoveryCache struct {
+	mu      sync.Mutex
+	entries map[string]embeddedDiscoveryEntry
+	now     func() time.Time
+	onScan  func(root string)
+}
+
+func newEmbeddedDiscoveryCache(now func() time.Time) *embeddedDiscoveryCache {
+	if now == nil {
+		now = time.Now
+	}
+	return &embeddedDiscoveryCache{
+		entries: make(map[string]embeddedDiscoveryEntry),
+		now:     now,
+	}
+}
+
+var defaultEmbeddedCache = newEmbeddedDiscoveryCache(time.Now)
+
+func (c *embeddedDiscoveryCache) currentTime() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+func (c *embeddedDiscoveryCache) get(root string) (embeddedDiscoveryEntry, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.entries[root]
+	if !ok {
+		return embeddedDiscoveryEntry{}, false
+	}
+	now := c.currentTime()
+	if now.Sub(entry.scannedAt) >= embeddedDiscoveryCacheTTL {
+		delete(c.entries, root)
+		return embeddedDiscoveryEntry{}, false
+	}
+	return entry, true
+}
+
+func (c *embeddedDiscoveryCache) set(root string, entry embeddedDiscoveryEntry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[string]embeddedDiscoveryEntry)
+	}
+	now := entry.scannedAt
+	if len(c.entries) >= embeddedDiscoveryCacheMaxEntries {
+		if _, exists := c.entries[root]; !exists {
+			oldestKey := ""
+			var oldestTime time.Time
+			for k, v := range c.entries {
+				if now.Sub(v.scannedAt) >= embeddedDiscoveryCacheTTL {
+					delete(c.entries, k)
+					continue
+				}
+				if oldestKey == "" || v.scannedAt.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = v.scannedAt
+				}
+			}
+			if len(c.entries) >= embeddedDiscoveryCacheMaxEntries && oldestKey != "" {
+				delete(c.entries, oldestKey)
+			}
+		}
+	}
+	c.entries[root] = entry
+}
+
+func (c *embeddedDiscoveryCache) delete(root string) {
+	c.mu.Lock()
+	delete(c.entries, root)
+	c.mu.Unlock()
+}
+
+func statFingerprintOf(path string) statFingerprint {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return statFingerprint{}
+	}
+	return statFingerprint{
+		exists:  true,
+		mode:    info.Mode(),
+		size:    info.Size(),
+		modTime: info.ModTime().UnixNano(),
+	}
+}
+
+func hashDirEntries(entries []os.DirEntry) uint64 {
+	h := fnv.New64a()
+	var buf [2]byte
+	for _, entry := range entries {
+		name := entry.Name()
+		_, _ = h.Write([]byte(name))
+		buf[0] = 0
+		if entry.IsDir() {
+			buf[1] = 1
+		} else {
+			buf[1] = 0
+		}
+		_, _ = h.Write(buf[:])
+	}
+	return h.Sum64()
+}
+
+func embeddedEntryValid(root string, entry embeddedDiscoveryEntry, baselines map[string]sdk.RepoBaseline) bool {
+	rootStat := statFingerprintOf(root)
+	if !rootStat.exists || !rootStat.mode.IsDir() || rootStat != entry.rootStat {
+		return false
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || hashDirEntries(entries) != entry.rootChildHash {
+		return false
+	}
+	if statFingerprintOf(filepath.Join(root, ".gitmodules")) != entry.gitmodules {
+		return false
+	}
+	for _, rs := range entry.repoStats {
+		if statFingerprintOf(rs.gitPath) != rs.stat {
+			return false
+		}
+	}
+	if len(baselines) > 0 {
+		known := make(map[string]struct{}, len(entry.repos))
+		for _, repo := range entry.repos {
+			known[repo.RelPath] = struct{}{}
+		}
+		for repoPath := range baselines {
+			if repoPath == "" {
+				continue
+			}
+			if _, ok := known[repoPath]; ok {
+				continue
+			}
+			if statFingerprintOf(filepath.Join(root, filepath.FromSlash(repoPath), ".git")).exists {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (c *embeddedDiscoveryCache) discover(ctx context.Context, worktreeDir string, baselines map[string]sdk.RepoBaseline) ([]EmbeddedRepo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	root, err := canonicalOrClean(worktreeDir)
+	if err != nil {
+		return nil, err
+	}
+	if entry, ok := c.get(root); ok {
+		if embeddedEntryValid(root, entry, baselines) {
+			return slices.Clone(entry.repos), nil
+		}
+		c.delete(root)
+	}
+	if c.onScan != nil {
+		c.onScan(root)
+	}
+	return discoverEmbeddedReposInto(ctx, worktreeDir, c)
+}
+
+func discoverEmbeddedReposCached(ctx context.Context, worktreeDir string, baselines map[string]sdk.RepoBaseline) ([]EmbeddedRepo, error) {
+	return defaultEmbeddedCache.discover(ctx, worktreeDir, baselines)
+}
 
 // Directories that never hold user source repositories and can be huge in real workspaces.
 var skipEmbeddedScanDirs = map[string]bool{
@@ -86,6 +280,10 @@ type EmbeddedRepoStatus struct {
 // own top-level .git). Symlinks are never followed and dependency/cache
 // directories are pruned.
 func DiscoverEmbeddedRepos(ctx context.Context, worktreeDir string) ([]EmbeddedRepo, error) {
+	return discoverEmbeddedReposInto(ctx, worktreeDir, defaultEmbeddedCache)
+}
+
+func discoverEmbeddedReposInto(ctx context.Context, worktreeDir string, cache *embeddedDiscoveryCache) ([]EmbeddedRepo, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -96,13 +294,26 @@ func DiscoverEmbeddedRepos(ctx context.Context, worktreeDir string) ([]EmbeddedR
 	info, err := os.Lstat(root)
 	if err != nil {
 		if os.IsNotExist(err) {
+			if cache != nil {
+				cache.delete(root)
+			}
 			return nil, nil
 		}
 		return nil, err
 	}
 	if !info.IsDir() {
+		if cache != nil {
+			cache.delete(root)
+		}
 		return nil, nil
 	}
+	rootStat := statFingerprint{
+		exists:  true,
+		mode:    info.Mode(),
+		size:    info.Size(),
+		modTime: info.ModTime().UnixNano(),
+	}
+	var rootChildHash uint64
 
 	ephemeralRoots := []string{root}
 	if outerGitDir := linkedWorktreeGitDir(root); outerGitDir != "" {
@@ -126,6 +337,9 @@ func DiscoverEmbeddedRepos(ctx context.Context, worktreeDir string) ([]EmbeddedR
 				return nil
 			}
 			return err
+		}
+		if depth == 0 {
+			rootChildHash = hashDirEntries(entries)
 		}
 		nextParentRepoDir := parentRepoDir
 		if depth > 0 {
@@ -218,6 +432,24 @@ func DiscoverEmbeddedRepos(ctx context.Context, worktreeDir string) ([]EmbeddedR
 	slices.SortFunc(repos, func(a, b EmbeddedRepo) int {
 		return cmp.Compare(a.RelPath, b.RelPath)
 	})
+	if cache != nil {
+		repoStats := make([]embeddedRepoFingerprint, len(repos))
+		for i, repo := range repos {
+			gitPath := filepath.Join(repo.Path, ".git")
+			repoStats[i] = embeddedRepoFingerprint{
+				gitPath: gitPath,
+				stat:    statFingerprintOf(gitPath),
+			}
+		}
+		cache.set(root, embeddedDiscoveryEntry{
+			repos:         slices.Clone(repos),
+			rootStat:      rootStat,
+			rootChildHash: rootChildHash,
+			gitmodules:    statFingerprintOf(filepath.Join(root, ".gitmodules")),
+			repoStats:     repoStats,
+			scannedAt:     cache.currentTime(),
+		})
+	}
 	return repos, nil
 }
 

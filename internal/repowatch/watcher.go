@@ -131,9 +131,12 @@ func (watcher Watcher) refresh(ctx context.Context, item core.OpenPullRequest) e
 		(info.State != "open" && info.State != "merged" && info.State != "closed") {
 		return errors.New("repository returned unexpected pull request data")
 	}
-	checks, err := repo.Checks(ctx, info.HeadSHA)
-	if err != nil {
-		return err
+	var checks []sdk.CheckInfo
+	if info.State == "open" {
+		checks, err = repo.Checks(ctx, info.HeadSHA)
+		if err != nil {
+			return err
+		}
 	}
 	next := map[string]any{
 		"number": info.Number, "url": info.URL, "title": info.Title,

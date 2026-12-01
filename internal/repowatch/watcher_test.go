@@ -524,3 +524,104 @@ func TestPollingMultiplePagesConcurrently(t *testing.T) {
 		t.Fatalf("max in-flight = %d, want <= 4", got)
 	}
 }
+
+func TestPollingSkipsChecksForMergedAndClosedPullRequests(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repository, err := core.Open(ctx, core.Options{Path: filepath.Join(t.TempDir(), "ariadne.sqlite")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repository.Close()
+	project, err := repository.CreateProject(ctx, new("SkipChecks"), core.ProjectStart{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newPRThread := func(title string, number int, head string) core.ThreadView {
+		t.Helper()
+		thread, err := repository.CreateThread(ctx, project.ID, core.NewThread{Title: title})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := repository.SyncPullRequest(ctx, thread.ID, map[string]any{
+			"number": number, "state": "open", "headSha": head, "checks": workspaces.SummarizeChecks(nil),
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+		return thread
+	}
+	mergedThread := newPRThread("Merged PR", 101, "sha-merged")
+	closedThread := newPRThread("Closed PR", 102, "sha-closed")
+	openThread := newPRThread("Open PR", 103, "sha-open")
+
+	var (
+		checksCalls   atomic.Int32
+		checkedOpenSH atomic.Value
+	)
+	watch := Watcher{
+		Repository: repository,
+		OnError:    func(err error) { t.Error(err) },
+		Repo: func(context.Context, string) (*sdk.RepoCapability, error) {
+			return &sdk.RepoCapability{
+				PullRequest: func(_ context.Context, number int) (sdk.PullRequestInfo, error) {
+					switch number {
+					case 101:
+						return sdk.PullRequestInfo{Number: 101, State: "merged", HeadSHA: "sha-merged"}, nil
+					case 102:
+						return sdk.PullRequestInfo{Number: 102, State: "closed", HeadSHA: "sha-closed"}, nil
+					default:
+						return sdk.PullRequestInfo{Number: 103, State: "open", HeadSHA: "sha-open"}, nil
+					}
+				},
+				Checks: func(_ context.Context, headSHA string) ([]sdk.CheckInfo, error) {
+					checksCalls.Add(1)
+					checkedOpenSH.Store(headSHA)
+					return []sdk.CheckInfo{{Name: "ci", Status: "completed", Conclusion: new("success")}}, nil
+				},
+			}, nil
+		},
+	}
+
+	if err := watch.Poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := checksCalls.Load(); got != 1 {
+		t.Fatalf("Checks called %d times, want 1 (only for open PR)", got)
+	}
+	if sha, _ := checkedOpenSH.Load().(string); sha != "sha-open" {
+		t.Fatalf("Checks called for %q, want sha-open", sha)
+	}
+	for _, tc := range []struct {
+		id    string
+		state string
+	}{
+		{mergedThread.ID, "merged"},
+		{closedThread.ID, "closed"},
+		{openThread.ID, "open"},
+	} {
+		cur, err := repository.GetThread(ctx, tc.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prMap, ok := cur.PullRequest.(map[string]any)
+		if !ok || prMap["state"] != tc.state {
+			t.Fatalf("thread %s PR state = %#v, want %q", tc.id, cur.PullRequest, tc.state)
+		}
+	}
+	events, err := repository.Store.Read(ctx, eventstore.ReadOptions{ProjectID: project.ID, Limit: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedCount, failedCount := 0, 0
+	for _, ev := range events {
+		switch ev.Type {
+		case "pull_request.closed":
+			closedCount++
+		case "checks.failed":
+			failedCount++
+		}
+	}
+	if closedCount != 2 || failedCount != 0 {
+		t.Fatalf("pull_request.closed=%d checks.failed=%d, want 2 and 0", closedCount, failedCount)
+	}
+}
