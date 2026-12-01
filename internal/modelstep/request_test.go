@@ -218,3 +218,141 @@ func TestProgressAbortedOnSilenceAndCancellation(t *testing.T) {
 		t.Fatalf("expected Aborted=true and Done=false on cancellation, got done=%v aborted=%v events=%+v", sawDone, sawAborted, cancelEvents)
 	}
 }
+
+func TestTimingRequestStartOutputStartFinishedAtAndStepOutput(t *testing.T) {
+	t.Run("request-start, output-start, finishedAt and StepOutput propagate accurately", func(t *testing.T) {
+		var nowMs int64 = 1000
+		now := func() time.Time { return time.UnixMilli(nowMs) }
+		provider := sdk.ModelProvider{Stream: func(_ context.Context, _ map[string]any, _ sdk.Request) iter.Seq[sdk.Part] {
+			return func(yield func(sdk.Part) bool) {
+				// Simulate 500ms cold startup before actual prompt delivery.
+				nowMs = 1500
+				if !yield(sdk.Part{Type: "request-start", StartedAt: 1500}) {
+					return
+				}
+				// Stale pre-start output-start must be ignored.
+				if !yield(sdk.Part{Type: "output-start", StartedAt: 1400}) {
+					return
+				}
+				// Thinking starts 300ms after delivery.
+				nowMs = 1800
+				if !yield(sdk.Part{Type: "output-start", StartedAt: 1800}) {
+					return
+				}
+				// Late request-start after first output must not shift StartedAt.
+				nowMs = 1900
+				if !yield(sdk.Part{Type: "request-start", StartedAt: 1900}) {
+					return
+				}
+				nowMs = 2300
+				if !yield(sdk.Part{Type: "text", Text: "final answer"}) {
+					return
+				}
+				// Simulate 100ms quiet/post-output wait; finish carries FinishedAt=2300.
+				nowMs = 2400
+				if !yield(sdk.Part{Type: "usage", Input: new(int64(500)), Output: new(int64(280)), StepOutput: new(int64(80))}) {
+					return
+				}
+				yield(sdk.Part{Type: "finish", Reason: "stop", FinishedAt: 2300})
+			}
+		}}
+		var doneProgress *Progress
+		res, err := Request(t.Context(), provider, nil, sdk.Request{}, Options{
+			Retries: new(0),
+			Now:     now,
+			OnProgress: func(p Progress) {
+				if p.Done {
+					cp := p
+					doneProgress = &cp
+				}
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Timing.StartedAt != 1500 {
+			t.Fatalf("StartedAt = %d, want 1500", res.Timing.StartedAt)
+		}
+		if res.Timing.FirstOutputAt == nil || *res.Timing.FirstOutputAt != 1800 {
+			t.Fatalf("FirstOutputAt = %v, want 1800", res.Timing.FirstOutputAt)
+		}
+		if res.Timing.FinishedAt == nil || *res.Timing.FinishedAt != 2300 {
+			t.Fatalf("FinishedAt = %v, want 2300", res.Timing.FinishedAt)
+		}
+		if res.Usage == nil || res.Usage.Output != 280 || res.Usage.StepOutput == nil || *res.Usage.StepOutput != 80 {
+			t.Fatalf("Usage = %+v, want Output=280 StepOutput=80", res.Usage)
+		}
+		if doneProgress == nil || doneProgress.Now != 2300 || doneProgress.StartedAt != 1500 || doneProgress.FirstOutputAt == nil || *doneProgress.FirstOutputAt != 1800 {
+			t.Fatalf("doneProgress = %+v", doneProgress)
+		}
+	})
+
+	t.Run("unstreamed tool-call without StartedAt does not fabricate FirstOutputAt", func(t *testing.T) {
+		var nowMs int64 = 1000
+		provider := sdk.ModelProvider{Stream: func(_ context.Context, _ map[string]any, _ sdk.Request) iter.Seq[sdk.Part] {
+			return func(yield func(sdk.Part) bool) {
+				nowMs = 1900
+				if !yield(sdk.Part{Type: "tool-call", ID: "c1", Name: "lookup", Arguments: `{"q":"a"}`}) {
+					return
+				}
+				yield(sdk.Part{Type: "finish", Reason: "tool-calls", FinishedAt: 1900})
+			}
+		}}
+		res, err := Request(t.Context(), provider, nil, sdk.Request{}, Options{
+			Retries: new(0),
+			Now:     func() time.Time { return time.UnixMilli(nowMs) },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Timing.FirstOutputAt != nil {
+			t.Fatalf("expected nil FirstOutputAt for unstreamed tool-call, got %d", *res.Timing.FirstOutputAt)
+		}
+	})
+
+	t.Run("streamed tool-input and tool-call with StartedAt record TTFT at first delta", func(t *testing.T) {
+		var nowMs int64 = 1000
+		provider := sdk.ModelProvider{Stream: func(_ context.Context, _ map[string]any, _ sdk.Request) iter.Seq[sdk.Part] {
+			return func(yield func(sdk.Part) bool) {
+				idx := 0
+				nowMs = 1350
+				if !yield(sdk.Part{Type: "tool-input", Call: &idx, Name: "lookup", Arguments: `{"q":`, StartedAt: 1300}) {
+					return
+				}
+				nowMs = 1900
+				if !yield(sdk.Part{Type: "tool-call", ID: "c1", Name: "lookup", Arguments: `{"q":"a"}`, StartedAt: 1300}) {
+					return
+				}
+				yield(sdk.Part{Type: "finish", Reason: "tool-calls"})
+			}
+		}}
+		res, err := Request(t.Context(), provider, nil, sdk.Request{}, Options{
+			Retries: new(0),
+			Now:     func() time.Time { return time.UnixMilli(nowMs) },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Timing.FirstOutputAt == nil || *res.Timing.FirstOutputAt != 1300 {
+			t.Fatalf("FirstOutputAt = %v, want 1300", res.Timing.FirstOutputAt)
+		}
+	})
+}
+
+func TestSummariseClearsOnProgress(t *testing.T) {
+	provider := scripted([]sdk.Part{
+		{Type: "text", Text: "compacted summary"},
+		{Type: "usage", Input: new(int64(100)), Output: new(int64(20))},
+		{Type: "finish", Reason: "stop"},
+	})
+	called := 0
+	sum, err := Summarise(t.Context(), provider, nil, sdk.Request{Conversation: "conv-1"}, Options{
+		OnProgress: func(Progress) { called++ },
+	})
+	if err != nil || !sum.OK {
+		t.Fatalf("Summarise failed: err=%v sum=%+v", err, sum)
+	}
+	if called != 0 {
+		t.Fatalf("Summarise invoked OnProgress %d times, want 0", called)
+	}
+}

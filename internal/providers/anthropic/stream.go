@@ -55,6 +55,7 @@ func nonzero(value int64) *int64 {
 
 type toolBuffer struct {
 	id, name  string
+	startedAt int64
 	arguments strings.Builder
 }
 type thoughtBuffer struct {
@@ -128,7 +129,7 @@ func (provider Provider) readStream(ctx context.Context, response *http.Response
 				if _, ok := order[index]; !ok {
 					order[index] = len(order)
 				}
-				blocks[index] = &toolBuffer{id: id, name: event.Block.Name}
+				blocks[index] = &toolBuffer{id: id, name: event.Block.Name, startedAt: provider.now().UnixMilli()}
 			}
 		case "content_block_delta":
 			index := -1
@@ -152,7 +153,7 @@ func (provider Provider) readStream(ctx context.Context, response *http.Response
 				if call := blocks[index]; event.Index != nil && call != nil {
 					call.arguments.WriteString(event.Delta.JSON)
 					position := order[index]
-					return emit(sdk.Part{Type: "tool-input", Call: &position, Name: call.name, Arguments: call.arguments.String()})
+					return emit(sdk.Part{Type: "tool-input", Call: &position, Name: call.name, Arguments: call.arguments.String(), StartedAt: call.startedAt})
 				}
 			}
 		case "content_block_stop":
@@ -170,7 +171,7 @@ func (provider Provider) readStream(ctx context.Context, response *http.Response
 				if arguments == "" {
 					arguments = "{}"
 				}
-				return emit(sdk.Part{Type: "tool-call", ID: call.id, Name: call.name, Arguments: arguments})
+				return emit(sdk.Part{Type: "tool-call", ID: call.id, Name: call.name, Arguments: arguments, StartedAt: call.startedAt})
 			}
 		case "message_delta":
 			if event.Delta.Stop != nil {

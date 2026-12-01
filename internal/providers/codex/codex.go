@@ -232,7 +232,7 @@ func Kind() agentruntime.Kind {
 		if command, ok := ctx.Settings["command"].(string); ok {
 			settings.Command = command
 		}
-		return &codexDriver{ctx: ctx, settings: settings, streamed: map[string]bool{}, supportsUpdates: true}, nil
+		return &codexDriver{ctx: ctx, settings: settings, streamed: map[string]bool{}, reasoningStart: map[string]int64{}, supportsUpdates: true}, nil
 	}}
 }
 
@@ -258,7 +258,19 @@ type codexDriver struct {
 	supportsUpdates, started, closing   bool
 	total                               tokenBreakdown
 	streamed                            map[string]bool
+	reasoningStart                      map[string]int64
+	activeToolCalls                     int
+	awaitingPrevStepUsage               bool
+	stepSawModelOutput                  bool
+	stepSawUsage                        bool
 	epoch                               uint64
+}
+
+func (d *codexDriver) now() time.Time {
+	if d.ctx.Now != nil {
+		return d.ctx.Now()
+	}
+	return time.Now()
 }
 
 func dataURL(image sdk.Image) string { return "data:" + image.MIME + ";base64," + image.Data }
@@ -275,6 +287,23 @@ func (d *codexDriver) request(ctx context.Context, method string, raw json.RawMe
 		if params.Arguments == nil {
 			params.Arguments = map[string]any{}
 		}
+		d.mu.Lock()
+		d.activeToolCalls++
+		d.mu.Unlock()
+		defer func() {
+			d.mu.Lock()
+			if d.activeToolCalls > 0 {
+				d.activeToolCalls--
+			}
+			if d.activeToolCalls == 0 {
+				if !d.stepSawUsage {
+					d.awaitingPrevStepUsage = true
+				}
+				d.stepSawModelOutput = false
+				d.stepSawUsage = false
+			}
+			d.mu.Unlock()
+		}()
 		output := d.ctx.Tools.Call(ctx, params.Tool, params.Arguments)
 		items := []any{map[string]any{"type": "inputText", "text": output.Content}}
 		for _, image := range output.Images {
@@ -308,6 +337,60 @@ func (d *codexDriver) notification(method string, raw json.RawMessage) {
 	}
 	emit := d.ctx.Emit
 	switch method {
+	case "item/started":
+		var params struct {
+			Item struct {
+				Type string `json:"type"`
+				ID   string `json:"id"`
+			} `json:"item"`
+		}
+		if json.Unmarshal(raw, &params) != nil {
+			return
+		}
+		if params.Item.Type == "reasoning" {
+			startedAt := d.now().UnixMilli()
+			d.stepSawModelOutput = true
+			if params.Item.ID != "" {
+				if d.reasoningStart == nil {
+					d.reasoningStart = map[string]int64{}
+				}
+				if len(d.reasoningStart) < 1024 {
+					d.reasoningStart[params.Item.ID] = startedAt
+				}
+			}
+			emit(agentruntime.Event{Type: "output-start", StartedAt: startedAt})
+		} else {
+			emit(agentruntime.Event{Type: "alive"})
+		}
+	case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
+		var params struct {
+			ItemID string `json:"itemId"`
+			Delta  string `json:"delta"`
+		}
+		if json.Unmarshal(raw, &params) != nil {
+			return
+		}
+		if params.Delta != "" {
+			d.stepSawModelOutput = true
+			var startedAt int64
+			if params.ItemID != "" && d.reasoningStart != nil {
+				startedAt = d.reasoningStart[params.ItemID]
+			}
+			if startedAt == 0 {
+				startedAt = d.now().UnixMilli()
+				if params.ItemID != "" {
+					if d.reasoningStart == nil {
+						d.reasoningStart = map[string]int64{}
+					}
+					if len(d.reasoningStart) < 1024 {
+						d.reasoningStart[params.ItemID] = startedAt
+					}
+				}
+			}
+			emit(agentruntime.Event{Type: "output-start", StartedAt: startedAt})
+		} else {
+			emit(agentruntime.Event{Type: "alive"})
+		}
 	case "item/agentMessage/delta":
 		var params struct {
 			Delta  string `json:"delta"`
@@ -317,6 +400,7 @@ func (d *codexDriver) notification(method string, raw json.RawMessage) {
 			return
 		}
 		if params.Delta != "" {
+			d.stepSawModelOutput = true
 			if params.ItemID != "" {
 				if len(d.streamed) >= 1024 && !d.streamed[params.ItemID] {
 					emit(agentruntime.Event{Type: "failed", Detail: "Codex streamed items exceeded their limit"})
@@ -333,6 +417,7 @@ func (d *codexDriver) notification(method string, raw json.RawMessage) {
 			Item struct {
 				Type, ID, Text   string
 				Summary, Content []string
+				StartedAtMs      int64 `json:"startedAtMs"`
 			} `json:"item"`
 		}
 		if json.Unmarshal(raw, &params) != nil {
@@ -344,13 +429,29 @@ func (d *codexDriver) notification(method string, raw json.RawMessage) {
 				delete(d.streamed, item.ID)
 				emit(agentruntime.Event{Type: "alive"})
 			} else {
-				emit(agentruntime.Event{Type: "text", Text: item.Text})
+				d.stepSawModelOutput = true
+				var startedAt int64
+				if d.ctx.Now == nil && item.StartedAtMs > 0 && item.StartedAtMs <= d.now().UnixMilli() {
+					startedAt = item.StartedAtMs
+				}
+				emit(agentruntime.Event{Type: "text", Text: item.Text, StartedAt: startedAt})
 			}
 		} else if item.Type == "reasoning" {
+			d.stepSawModelOutput = true
+			var startedAt int64
+			if item.ID != "" && d.reasoningStart != nil {
+				startedAt = d.reasoningStart[item.ID]
+				delete(d.reasoningStart, item.ID)
+			}
+			if startedAt == 0 && d.ctx.Now == nil && item.StartedAtMs > 0 && item.StartedAtMs <= d.now().UnixMilli() {
+				startedAt = item.StartedAtMs
+			}
 			text := textutil.Trim(strings.Join(append(item.Summary, item.Content...), "\n"))
 			if text != "" {
-				emit(agentruntime.Event{Type: "reasoning", Text: text})
+				emit(agentruntime.Event{Type: "reasoning", Text: text, StartedAt: startedAt})
 			}
+		} else if item.Type == "userMessage" && !d.stepSawModelOutput {
+			emit(agentruntime.Event{Type: "request-start", StartedAt: d.now().UnixMilli()})
 		} else {
 			emit(agentruntime.Event{Type: "alive"})
 		}
@@ -368,12 +469,23 @@ func (d *codexDriver) notification(method string, raw json.RawMessage) {
 		usage := agentruntime.Usage{Input: *tokenGrowth(now.Input, d.total.Input), Output: *tokenGrowth(now.Output, d.total.Output), Cached: tokenGrowth(now.Cached, d.total.Cached), CacheWrite: tokenGrowth(now.CacheWrite, d.total.CacheWrite), Reasoning: tokenGrowth(now.Reasoning, d.total.Reasoning), ContextInput: params.TokenUsage.Last.Input}
 		d.total = now
 		if d.started && (usage.Input != 0 || usage.Output != 0 || tokenValue(usage.ContextInput) > 0) {
+			if d.awaitingPrevStepUsage && !d.stepSawModelOutput {
+				usage.StepOutput = new(int64(0))
+				d.awaitingPrevStepUsage = false
+			} else {
+				d.stepSawUsage = true
+				d.awaitingPrevStepUsage = false
+			}
 			emit(agentruntime.Event{Type: "usage", Usage: usage})
 		}
 	case "turn/completed":
 		d.activeTurn = ""
 		d.epoch++
 		clear(d.streamed)
+		clear(d.reasoningStart)
+		d.awaitingPrevStepUsage = false
+		d.stepSawModelOutput = false
+		d.stepSawUsage = false
 		var params struct {
 			Turn struct {
 				Status string `json:"status"`
@@ -599,6 +711,10 @@ func (d *codexDriver) Prompt(ctx context.Context, input agentruntime.Input, effo
 		active = &effort
 	}
 	d.currentEffort = active
+	d.awaitingPrevStepUsage = false
+	d.stepSawModelOutput = false
+	d.stepSawUsage = false
+	clear(d.reasoningStart)
 	epoch := d.epoch
 	threadID := d.threadID
 	d.mu.Unlock()

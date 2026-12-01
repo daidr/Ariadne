@@ -19,6 +19,7 @@ type Cost struct {
 type TokenUsage struct {
 	Input        int64  `json:"input"`
 	Output       int64  `json:"output"`
+	StepOutput   *int64 `json:"stepOutput,omitempty"`
 	ContextInput *int64 `json:"contextInput,omitempty"`
 	Cached       *int64 `json:"cached,omitempty"`
 	CacheWrite   *int64 `json:"cacheWrite,omitempty"`
@@ -28,6 +29,7 @@ type TokenUsage struct {
 type CallTiming struct {
 	StartedAt     int64  `json:"startedAt"`
 	FirstOutputAt *int64 `json:"firstOutputAt"`
+	FinishedAt    *int64 `json:"finishedAt,omitempty"`
 }
 type StepInput struct {
 	System string `json:"system"`

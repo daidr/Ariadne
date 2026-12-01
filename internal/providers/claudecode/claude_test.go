@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/daidr/Ariadne/internal/agentruntime"
 	"github.com/daidr/Ariadne/sdk"
@@ -238,6 +239,143 @@ func TestFindProvidersRespectsClaudeConfigDir(t *testing.T) {
 		})
 		if len(found) != 1 || found[0].ID != ProviderKind {
 			t.Fatalf("expected claude-code to be discovered via CLAUDE_CODE_OAUTH_TOKEN, got %+v", found)
+		}
+	})
+}
+
+func TestClaudeTimingAndStepOutputBoundaries(t *testing.T) {
+	t.Run("system init, thinking/tool output-start, and message_delta reconcile StepOutput", func(t *testing.T) {
+		var nowMs int64 = 1000
+		var events []agentruntime.Event
+		d := &claudeDriver{
+			ctx: agentruntime.DriverContext{
+				Now:  func() time.Time { return time.UnixMilli(nowMs) },
+				Emit: func(event agentruntime.Event) { events = append(events, event) },
+			},
+			seen:     map[string]claudeTokens{},
+			streamed: map[string]bool{},
+		}
+		// system.init before model output emits request-start.
+		nowMs = 1500
+		if err := d.onLine([]byte(`{"type":"system","subtype":"init"}`)); err != nil {
+			t.Fatal(err)
+		}
+		// message_start placeholder output_tokens=1 -> Output=1 for billing, StepOutput=0 deferred.
+		nowMs = 1750
+		if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1","usage":{"input_tokens":500,"output_tokens":1}}}}`)); err != nil {
+			t.Fatal(err)
+		}
+		// thinking starts at 1800ms.
+		nowMs = 1800
+		if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"thinking"}}}`)); err != nil {
+			t.Fatal(err)
+		}
+		nowMs = 2000
+		if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"plan"}}}`)); err != nil {
+			t.Fatal(err)
+		}
+		nowMs = 2100
+		if err := d.onLine([]byte(`{"type":"assistant","message":{"id":"m1","content":[{"type":"thinking","thinking":"plan"}]}}`)); err != nil {
+			t.Fatal(err)
+		}
+		// message_delta reconciles full step output to 90 (billing delta 89, StepOutput=90).
+		nowMs = 2400
+		if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":90}}}`)); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"message_stop"}}`)); err != nil {
+			t.Fatal(err)
+		}
+
+		var reqStart, outStart, reasoningStart int64
+		var totalOut, totalStepOut int64
+		for _, ev := range events {
+			switch ev.Type {
+			case "request-start":
+				reqStart = ev.StartedAt
+			case "output-start":
+				if outStart == 0 {
+					outStart = ev.StartedAt
+				}
+			case "reasoning":
+				reasoningStart = ev.StartedAt
+			case "usage":
+				totalOut += ev.Usage.Output
+				if ev.Usage.StepOutput != nil {
+					totalStepOut += *ev.Usage.StepOutput
+				} else {
+					totalStepOut += ev.Usage.Output
+				}
+			}
+		}
+		if reqStart != 1500 || outStart != 1800 || reasoningStart != 1800 {
+			t.Fatalf("timing events mismatch: reqStart=%d outStart=%d reasoningStart=%d", reqStart, outStart, reasoningStart)
+		}
+		if totalOut != 90 || totalStepOut != 90 {
+			t.Fatalf("usage mismatch: totalOut=%d totalStepOut=%d (want 90/90)", totalOut, totalStepOut)
+		}
+	})
+
+	t.Run("parallel tool split and multi-step result keep billing Output but set StepOutput=0", func(t *testing.T) {
+		var events []agentruntime.Event
+		d := &claudeDriver{
+			ctx:      agentruntime.DriverContext{Emit: func(event agentruntime.Event) { events = append(events, event) }},
+			seen:     map[string]claudeTokens{},
+			streamed: map[string]bool{},
+		}
+		// Step 1 starts m1 (placeholder output_tokens=1 -> StepOutput=0).
+		if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1","usage":{"input_tokens":500,"output_tokens":1}}}}`)); err != nil {
+			t.Fatal(err)
+		}
+		// Simulate tools.Call splitting m1 before message_stop.
+		d.mu.Lock()
+		d.msgSplit = true
+		d.msgDeferredOut = 0
+		d.thinkingStart = 0
+		d.mu.Unlock()
+		// Subsequent message_delta for split m1 must keep billing Output=79 but StepOutput=0.
+		if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":80}}}`)); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"message_stop"}}`)); err != nil {
+			t.Fatal(err)
+		}
+		// Step 2 (m2) starts and finishes; result carries extra cumulative diff -> StepOutput=0 because turnSteps > 1.
+		if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"message_start","message":{"id":"m2","usage":{"input_tokens":700,"output_tokens":1}}}}`)); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.onLine([]byte(`{"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":50}}}`)); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.onLine([]byte(`{"type":"result","subtype":"success","usage":{"input_tokens":1200,"output_tokens":145}}`)); err != nil {
+			t.Fatal(err)
+		}
+
+		var usages []agentruntime.Usage
+		for _, ev := range events {
+			if ev.Type == "usage" {
+				usages = append(usages, ev.Usage)
+			}
+		}
+		if len(usages) != 5 {
+			t.Fatalf("expected 5 usage events, got %+v", usages)
+		}
+		// usages[0]: m1 message_start (Output=1, StepOutput=0)
+		// usages[1]: m1 split message_delta (Output=79, StepOutput=0)
+		// usages[2]: m2 message_start (Output=1, StepOutput=0)
+		// usages[3]: m2 message_delta (Output=49, StepOutput=50)
+		// usages[4]: multi-step result diff (Output=15, StepOutput=0)
+		if usages[0].Output != 1 || usages[0].StepOutput == nil || *usages[0].StepOutput != 0 {
+			t.Fatalf("usages[0] = %+v", usages[0])
+		}
+		if usages[1].Output != 79 || usages[1].StepOutput == nil || *usages[1].StepOutput != 0 {
+			t.Fatalf("usages[1] = %+v", usages[1])
+		}
+		if usages[3].Output != 49 || usages[3].StepOutput == nil || *usages[3].StepOutput != 50 {
+			t.Fatalf("usages[3] = %+v", usages[3])
+		}
+		if usages[4].Output != 15 || usages[4].StepOutput == nil || *usages[4].StepOutput != 0 {
+			t.Fatalf("usages[4] = %+v", usages[4])
 		}
 	})
 }

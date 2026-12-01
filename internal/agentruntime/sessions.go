@@ -477,6 +477,7 @@ func (m *Sessions) open(ctx context.Context, s *session, settings map[string]any
 		Directory:  s.dir,
 		Persistent: m.checkpoints != nil && s.key != "",
 		Tools:      AgentTools{Specs: request.Tools, Call: s.call},
+		Now:        m.options.Now,
 		Emit: func(event Event) {
 			if !s.queue.push(event) && event.Type == "usage" && s.key != "" {
 				s.recordOrphanedUsage(event.Usage)
@@ -745,6 +746,12 @@ func (m *Sessions) Stream(ctx context.Context, settings map[string]any, request 
 			err = configurable.Configure(ctx, request.Effort)
 		}
 		if err == nil {
+			if !fresh {
+				s.queue.markPreDeliveryEvents()
+			}
+			if !yield(sdk.Part{Type: "request-start", StartedAt: m.options.Now().UnixMilli()}) {
+				return
+			}
 			err = deliver(ctx)
 		}
 		if err != nil {
@@ -759,9 +766,13 @@ func (m *Sessions) Stream(ctx context.Context, settings map[string]any, request 
 
 func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request, yield func(sdk.Part) bool) bool {
 	calls := []sdk.ToolCall{}
+	callStartedAt := []int64{}
 	var text strings.Builder
 	usage := sdk.Part{Type: "usage", Input: new(int64), Output: new(int64)}
 	counted := false
+	var stepOutput int64
+	hasStepOutputOverride := false
+	var lastOutputAt int64
 	add := func(dst **int64, value *int64) {
 		if value != nil {
 			if *dst == nil {
@@ -785,6 +796,10 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 					usage.ContextInput = new(int64(0))
 				}
 			}
+			// Pending usage is billing settled from a previously closed session,
+			// not tokens generated during this step. Keep StepOutput scoped to
+			// this step's own output so TPS does not count prior-session totals.
+			hasStepOutputOverride = true
 			counted = true
 			*usage.Input += pending.Input
 			*usage.Output += pending.Output
@@ -800,6 +815,9 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 		}
 		if !counted {
 			return true
+		}
+		if hasStepOutputOverride {
+			usage.StepOutput = new(stepOutput)
 		}
 		if usage.Cached != nil && *usage.Cached == 0 {
 			usage.Cached = nil
@@ -834,8 +852,8 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 			return false
 		}
 		if timeout {
-			for _, call := range calls {
-				if !yield(sdk.Part{Type: "tool-call", ID: call.ID, Name: call.Name, Arguments: call.Arguments}) {
+			for i, call := range calls {
+				if !yield(sdk.Part{Type: "tool-call", ID: call.ID, Name: call.Name, Arguments: call.Arguments, StartedAt: callStartedAt[i]}) {
 					return false
 				}
 			}
@@ -847,15 +865,34 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 				s.awaiting[i] = call.ID
 			}
 			s.fps = append(s.fps, m.kind.Fingerprint(sdk.Message{Role: "assistant", Content: text.String(), ToolCalls: calls}))
-			return yield(sdk.Part{Type: "finish", Reason: "tool-calls"}) && s.key != ""
+			return yield(sdk.Part{Type: "finish", Reason: "tool-calls", FinishedAt: lastOutputAt}) && s.key != ""
 		}
 		switch event.Type {
+		case "request-start":
+			ts := event.StartedAt
+			if ts == 0 {
+				ts = m.options.Now().UnixMilli()
+			}
+			if !yield(sdk.Part{Type: "request-start", StartedAt: ts}) {
+				return false
+			}
+		case "output-start":
+			ts := event.StartedAt
+			if ts == 0 {
+				ts = m.options.Now().UnixMilli()
+			}
+			lastOutputAt = m.options.Now().UnixMilli()
+			if !yield(sdk.Part{Type: "output-start", StartedAt: ts, Reason: event.StopReason}) {
+				return false
+			}
 		case "call":
 			if len(calls) >= 128 {
 				yield(failure(errors.New("agent tool calls exceeded their limit"), false, false))
 				return false
 			}
 			calls = append(calls, sdk.ToolCall{ID: event.ID, Name: event.Name, Arguments: event.Arguments})
+			callStartedAt = append(callStartedAt, event.StartedAt)
+			lastOutputAt = m.options.Now().UnixMilli()
 			if !yield(sdk.Part{Type: "alive"}) {
 				return false
 			}
@@ -865,12 +902,22 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 				return false
 			}
 			text.WriteString(event.Text)
-			if event.Text != "" && !yield(sdk.Part{Type: "text", Text: event.Text}) {
-				return false
+			if event.Text != "" {
+				lastOutputAt = m.options.Now().UnixMilli()
+				if !yield(sdk.Part{Type: "text", Text: event.Text, StartedAt: event.StartedAt}) {
+					return false
+				}
 			}
 		case "reasoning":
-			if event.Text != "" && !yield(sdk.Part{Type: "reasoning", Text: event.Text, StartedAt: m.options.Now().UnixMilli()}) {
-				return false
+			if event.Text != "" {
+				ts := event.StartedAt
+				if ts == 0 {
+					ts = m.options.Now().UnixMilli()
+				}
+				lastOutputAt = m.options.Now().UnixMilli()
+				if !yield(sdk.Part{Type: "reasoning", Text: event.Text, StartedAt: ts}) {
+					return false
+				}
 			}
 		case "alive":
 			if !yield(sdk.Part{Type: "alive"}) {
@@ -881,6 +928,12 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 			u := event.Usage
 			*usage.Input += u.Input
 			*usage.Output += u.Output
+			if u.StepOutput != nil {
+				stepOutput += *u.StepOutput
+				hasStepOutputOverride = true
+			} else {
+				stepOutput += u.Output
+			}
 			if u.ContextInput != nil {
 				value := *u.ContextInput
 				usage.ContextInput = &value
@@ -900,6 +953,7 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 			yield(part)
 			return false
 		case "done":
+			doneAt := m.options.Now().UnixMilli()
 			for _, call := range calls {
 				s.resolve(call.ID, endedOutput("The turn ended before the call ran."))
 			}
@@ -925,7 +979,7 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 			if reason == "" {
 				reason = "stop"
 			}
-			return yield(sdk.Part{Type: "finish", Reason: reason}) && s.key != ""
+			return yield(sdk.Part{Type: "finish", Reason: reason, FinishedAt: doneAt}) && s.key != ""
 		default:
 			yield(failure(fmt.Errorf("unknown agent event %q", event.Type), false, false))
 			return false

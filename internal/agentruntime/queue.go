@@ -80,6 +80,18 @@ func (q *eventQueue) tryNext(ctx context.Context) (Event, bool, error) {
 	}
 	return event, false, nil
 }
+func (q *eventQueue) markPreDeliveryEvents() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for i := range q.items {
+		switch q.items[i].Type {
+		case "usage":
+			q.items[i].Usage.StepOutput = new(int64(0))
+		case "output-start":
+			q.items[i] = Event{Type: "alive"}
+		}
+	}
+}
 func (q *eventQueue) next(ctx context.Context, wait time.Duration) (Event, bool, error) {
 	var timeout <-chan time.Time
 	if wait > 0 {

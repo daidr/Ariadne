@@ -7,8 +7,22 @@ import "encoding/json"
 func (part Part) MarshalJSON() ([]byte, error) {
 	value := map[string]any{"type": part.Type}
 	switch part.Type {
+	case "request-start":
+		if part.StartedAt != 0 {
+			value["startedAt"] = part.StartedAt
+		}
+	case "output-start":
+		if part.StartedAt != 0 {
+			value["startedAt"] = part.StartedAt
+		}
+		if part.Reason != "" {
+			value["reason"] = part.Reason
+		}
 	case "text":
 		value["text"] = part.Text
+		if part.StartedAt != 0 {
+			value["startedAt"] = part.StartedAt
+		}
 	case "reasoning":
 		value["text"] = part.Text
 		if part.StartedAt != 0 {
@@ -24,12 +38,21 @@ func (part Part) MarshalJSON() ([]byte, error) {
 		value["call"] = part.Call
 		value["name"] = part.Name
 		value["arguments"] = part.Arguments
+		if part.StartedAt != 0 {
+			value["startedAt"] = part.StartedAt
+		}
 	case "tool-call":
 		value["id"] = part.ID
 		value["name"] = part.Name
 		value["arguments"] = part.Arguments
+		if part.StartedAt != 0 {
+			value["startedAt"] = part.StartedAt
+		}
 	case "usage":
 		value["input"], value["output"] = part.Input, part.Output
+		if part.StepOutput != nil {
+			value["stepOutput"] = part.StepOutput
+		}
 		if part.ContextInput != nil {
 			value["contextInput"] = part.ContextInput
 		}
@@ -58,6 +81,9 @@ func (part Part) MarshalJSON() ([]byte, error) {
 		}
 		if part.Busy {
 			value["busy"] = true
+		}
+		if part.FinishedAt != 0 {
+			value["finishedAt"] = part.FinishedAt
 		}
 	}
 	return json.Marshal(value)

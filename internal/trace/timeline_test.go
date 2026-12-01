@@ -58,3 +58,39 @@ func TestTimelineShrinksPagesWithoutDroppingTurns(t *testing.T) {
 		t.Fatal("single-turn budget ignored")
 	}
 }
+
+func TestTimelineUsesRecordedTimingFinishedAt(t *testing.T) {
+	repo, err := core.Open(t.Context(), core.Options{Path: filepath.Join(t.TempDir(), "trace.sqlite")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	name := "project"
+	project, err := repo.CreateProject(t.Context(), &name, core.ProjectStart{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	startData, _ := json.Marshal(object{"conversationId": project.CoordinatorID, "turnId": "t1", "model": "fixture"})
+	stepData, _ := json.Marshal(object{
+		"conversationId": project.CoordinatorID,
+		"turnId":         "t1",
+		"text":           "done",
+		"finish":         "stop",
+		"sawSeq":         int64(1),
+		"timing":         object{"startedAt": int64(1000), "firstOutputAt": int64(1300), "finishedAt": int64(2100)},
+	})
+	if _, err := repo.Store.Append(t.Context(), []eventstore.NewEvent{
+		{Type: "turn.started", ProjectID: project.ID, Data: startData},
+		{Type: "turn.step", ProjectID: project.ID, Data: stepData},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tl, err := Build(t.Context(), repo, project.CoordinatorID, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := tl.Turns[0]["items"].([]object)
+	if got := int64(number(items[0]["finishedAt"])); got != 2100 {
+		t.Fatalf("timeline request finishedAt = %d, want recorded timing.finishedAt 2100", got)
+	}
+}

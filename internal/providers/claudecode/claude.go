@@ -195,14 +195,27 @@ type claudeDriver struct {
 	removeTools        func()
 	mu                 sync.Mutex
 	sawOutput, closing bool
+	sawModelOutput     bool
+	inMessage          bool
+	msgSplit           bool
 	seen               map[string]claudeTokens
 	turn               claudeTokens
+	turnSteps          int
 	streamed           map[string]bool
 	writing            string
+	thinkingStart      int64
+	msgDeferredOut     int64
 	cost               float64
 }
 
-func (d *claudeDriver) count(now, before claudeTokens, contextInput *int64) {
+func (d *claudeDriver) now() time.Time {
+	if d.ctx.Now != nil {
+		return d.ctx.Now()
+	}
+	return time.Now()
+}
+
+func (d *claudeDriver) count(now, before claudeTokens, contextInput, stepOutput *int64) claudeTokens {
 	var grew claudeTokens
 	any := false
 	for i := range grew {
@@ -211,42 +224,48 @@ func (d *claudeDriver) count(now, before claudeTokens, contextInput *int64) {
 		any = any || grew[i] != 0
 	}
 	if any {
-		d.ctx.Emit(agentruntime.Event{Type: "usage", Usage: agentruntime.Usage{Input: grew[0], Output: grew[1], ContextInput: contextInput, Cached: new(grew[2]), CacheWrite: new(grew[3]), Reasoning: new(grew[4])}})
+		d.ctx.Emit(agentruntime.Event{Type: "usage", Usage: agentruntime.Usage{Input: grew[0], Output: grew[1], StepOutput: stepOutput, ContextInput: contextInput, Cached: new(grew[2]), CacheWrite: new(grew[3]), Reasoning: new(grew[4])}})
 	}
+	return grew
 }
-func (d *claudeDriver) recordMessageUsage(id string, raw claudeAPIUsage) error {
+func (d *claudeDriver) recordMessageUsage(id string, raw claudeAPIUsage, nonStep bool) (claudeTokens, error) {
 	if id == "" {
-		return nil
+		return claudeTokens{}, nil
 	}
 	if len(d.seen) >= 1024 {
 		if _, ok := d.seen[id]; !ok {
-			return errors.New("Claude usage messages exceeded their limit")
+			return claudeTokens{}, errors.New("Claude usage messages exceeded their limit")
 		}
 	}
-	now := claudeUsage(raw)
+	rawTokens := claudeUsage(raw)
 	var contextInput *int64
-	if now[0] > 0 {
-		value := now[0]
+	if rawTokens[0] > 0 {
+		value := rawTokens[0]
 		contextInput = &value
 	}
-	d.count(now, d.seen[id], contextInput)
+	prev := d.seen[id]
+	now := rawTokens
+	for i := range now {
+		if prev[i] > now[i] {
+			now[i] = prev[i]
+		}
+	}
+	var stepOutput *int64
+	if nonStep {
+		stepOutput = new(int64(0))
+	} else if grewOut := max(int64(0), now[1]-prev[1]); grewOut > 0 && d.msgDeferredOut > 0 {
+		total := grewOut + d.msgDeferredOut
+		stepOutput = &total
+		d.msgDeferredOut = 0
+	}
+	grew := d.count(now, prev, contextInput, stepOutput)
 	d.seen[id] = now
-	return nil
+	return grew, nil
 }
 func (d *claudeDriver) onLine(data []byte) error {
 	var line struct {
-		Type  string `json:"type"`
-		Event *struct {
-			Type    string `json:"type"`
-			Message struct {
-				ID    string          `json:"id"`
-				Usage *claudeAPIUsage `json:"usage"`
-			} `json:"message"`
-			Block struct {
-				Type string `json:"type"`
-			} `json:"content_block"`
-			Delta struct{ Type, Text string } `json:"delta"`
-		} `json:"event"`
+		Type    string          `json:"type"`
+		Event   json.RawMessage `json:"event"`
 		Subtype string          `json:"subtype"`
 		IsError bool            `json:"is_error"`
 		Result  string          `json:"result"`
@@ -262,6 +281,28 @@ func (d *claudeDriver) onLine(data []byte) error {
 	if err := json.Unmarshal(data, &line); err != nil {
 		return fmt.Errorf("invalid Claude stream: %w", err)
 	}
+	var streamEvent *struct {
+		Type    string `json:"type"`
+		Message struct {
+			ID    string          `json:"id"`
+			Usage *claudeAPIUsage `json:"usage"`
+		} `json:"message"`
+		Block struct {
+			Type string `json:"type"`
+		} `json:"content_block"`
+		Delta struct {
+			Type        string `json:"type"`
+			Text        string `json:"text"`
+			Thinking    string `json:"thinking"`
+			PartialJSON string `json:"partial_json"`
+		} `json:"delta"`
+		Usage *claudeAPIUsage `json:"usage"`
+	}
+	if line.Type == "stream_event" && len(line.Event) > 0 && string(line.Event) != "null" {
+		if err := json.Unmarshal(line.Event, &streamEvent); err != nil {
+			return fmt.Errorf("invalid Claude stream: %w", err)
+		}
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closing {
@@ -269,18 +310,51 @@ func (d *claudeDriver) onLine(data []byte) error {
 	}
 	d.sawOutput = true
 	emit := d.ctx.Emit
-	if line.Type == "stream_event" && line.Event != nil {
-		event := line.Event
+	if line.Type == "system" && line.Subtype == "init" {
+		if !d.sawModelOutput {
+			emit(agentruntime.Event{Type: "request-start", StartedAt: d.now().UnixMilli()})
+			return nil
+		}
+		emit(agentruntime.Event{Type: "alive"})
+		return nil
+	}
+	if line.Type == "stream_event" && streamEvent != nil {
+		event := streamEvent
 		switch {
 		case event.Type == "message_start":
 			d.writing = event.Message.ID
+			d.inMessage = true
+			d.msgSplit = false
+			d.thinkingStart = 0
+			d.msgDeferredOut = 0
+			d.turnSteps++
 			if event.Message.Usage != nil {
-				if err := d.recordMessageUsage(event.Message.ID, *event.Message.Usage); err != nil {
+				// Anthropic message_start carries a placeholder output_tokens (typically 1)
+				// before generation finishes. Keep Output for billing, but defer StepOutput
+				// until assistant/message_delta/result reports real output tokens so a split
+				// tool step does not treat the placeholder as exact step output.
+				grew, err := d.recordMessageUsage(event.Message.ID, *event.Message.Usage, true)
+				if err != nil {
 					return err
 				}
+				d.msgDeferredOut = grew[1]
 			}
+		case event.Type == "content_block_start" && (event.Block.Type == "thinking" || event.Block.Type == "redacted_thinking"):
+			if d.msgSplit {
+				emit(agentruntime.Event{Type: "alive"})
+				break
+			}
+			now := d.now().UnixMilli()
+			d.thinkingStart = now
+			d.sawModelOutput = true
+			emit(agentruntime.Event{Type: "output-start", StartedAt: now})
 		case event.Type == "content_block_start" && event.Block.Type == "tool_use":
-			emit(agentruntime.Event{Type: "alive"})
+			if d.msgSplit {
+				emit(agentruntime.Event{Type: "alive"})
+				break
+			}
+			d.sawModelOutput = true
+			emit(agentruntime.Event{Type: "output-start", StartedAt: d.now().UnixMilli(), StopReason: "tool"})
 		case event.Type == "content_block_delta" && event.Delta.Type == "text_delta":
 			if event.Delta.Text != "" {
 				if d.writing != "" {
@@ -289,8 +363,40 @@ func (d *claudeDriver) onLine(data []byte) error {
 					}
 					d.streamed[d.writing] = true
 				}
+				d.sawModelOutput = true
 				emit(agentruntime.Event{Type: "text", Text: event.Delta.Text})
 			}
+		case event.Type == "content_block_delta" && event.Delta.Type == "thinking_delta":
+			if d.msgSplit {
+				emit(agentruntime.Event{Type: "alive"})
+				break
+			}
+			if event.Delta.Thinking != "" {
+				if d.thinkingStart == 0 {
+					d.thinkingStart = d.now().UnixMilli()
+				}
+				d.sawModelOutput = true
+				emit(agentruntime.Event{Type: "output-start", StartedAt: d.thinkingStart})
+			} else {
+				emit(agentruntime.Event{Type: "alive"})
+			}
+		case event.Type == "content_block_delta" && event.Delta.Type == "input_json_delta":
+			if d.msgSplit {
+				emit(agentruntime.Event{Type: "alive"})
+				break
+			}
+			d.sawModelOutput = true
+			emit(agentruntime.Event{Type: "output-start", StartedAt: d.now().UnixMilli(), StopReason: "tool"})
+		case event.Type == "message_delta":
+			if event.Usage != nil && d.writing != "" {
+				if _, err := d.recordMessageUsage(d.writing, *event.Usage, d.msgSplit); err != nil {
+					return err
+				}
+			}
+			emit(agentruntime.Event{Type: "alive"})
+		case event.Type == "message_stop":
+			d.inMessage = false
+			emit(agentruntime.Event{Type: "alive"})
 		default:
 			emit(agentruntime.Event{Type: "alive"})
 		}
@@ -303,14 +409,18 @@ func (d *claudeDriver) onLine(data []byte) error {
 		for _, block := range content {
 			if block.Type == "text" && block.Text != "" {
 				if whole {
+					d.sawModelOutput = true
 					emit(agentruntime.Event{Type: "text", Text: block.Text})
 				}
 			} else if block.Type == "thinking" && block.Thinking != "" {
-				emit(agentruntime.Event{Type: "reasoning", Text: block.Thinking})
+				startedAt := d.thinkingStart
+				d.thinkingStart = 0
+				d.sawModelOutput = true
+				emit(agentruntime.Event{Type: "reasoning", Text: block.Thinking, StartedAt: startedAt})
 			}
 		}
 		if line.Message.Usage != nil {
-			if err := d.recordMessageUsage(line.Message.ID, *line.Message.Usage); err != nil {
+			if _, err := d.recordMessageUsage(line.Message.ID, *line.Message.Usage, d.msgSplit); err != nil {
 				return err
 			}
 		}
@@ -319,12 +429,26 @@ func (d *claudeDriver) onLine(data []byte) error {
 	}
 	if line.Type == "result" {
 		if line.Usage != nil {
-			d.count(claudeUsage(*line.Usage), d.turn, nil)
+			now := claudeUsage(*line.Usage)
+			var stepOutput *int64
+			if d.turnSteps > 1 || d.msgSplit {
+				stepOutput = new(int64(0))
+			} else if grewOut := max(int64(0), now[1]-d.turn[1]); grewOut > 0 && d.msgDeferredOut > 0 {
+				total := grewOut + d.msgDeferredOut
+				stepOutput = &total
+			}
+			d.count(now, d.turn, nil, stepOutput)
 		}
 		d.turn = claudeTokens{}
+		d.turnSteps = 0
 		clear(d.seen)
 		clear(d.streamed)
 		d.writing = ""
+		d.inMessage = false
+		d.msgSplit = false
+		d.thinkingStart = 0
+		d.msgDeferredOut = 0
+		d.sawModelOutput = false
 		if line.Cost != nil {
 			cost := *line.Cost
 			if cost >= d.cost {
@@ -368,7 +492,21 @@ func (d *claudeDriver) Start(ctx context.Context) error {
 		if d.bridge == nil {
 			return errors.New("Claude tools require an agent tool bridge")
 		}
-		registration, err := d.bridge.Add(d.ctx.Tools)
+		tools := d.ctx.Tools
+		if call := tools.Call; call != nil {
+			tools.Call = func(callCtx context.Context, name string, args any) agentruntime.ToolOutput {
+				out := call(callCtx, name, args)
+				d.mu.Lock()
+				if d.inMessage {
+					d.msgSplit = true
+					d.thinkingStart = 0
+					d.msgDeferredOut = 0
+				}
+				d.mu.Unlock()
+				return out
+			}
+		}
+		registration, err := d.bridge.Add(tools)
 		if err != nil {
 			return err
 		}

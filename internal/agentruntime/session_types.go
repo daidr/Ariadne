@@ -3,6 +3,7 @@ package agentruntime
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/daidr/Ariadne/sdk"
 )
@@ -14,6 +15,7 @@ type ToolOutput struct {
 }
 type Usage struct {
 	Input, Output                               int64
+	StepOutput                                  *int64
 	ContextInput, Cached, CacheWrite, Reasoning *int64
 	CostUSD                                     *float64
 }
@@ -21,6 +23,7 @@ type Event struct {
 	Type, Text, ID, Name, Arguments, Detail string
 	Usage                                   Usage
 	StopReason                              string
+	StartedAt                               int64
 	Retryable, Busy                         bool
 	AgentError                              *sdk.AgentError
 }
@@ -37,6 +40,7 @@ type DriverContext struct {
 	Directory  string
 	Persistent bool
 	Resume     json.RawMessage
+	Now        func() time.Time
 	Emit       func(Event)
 }
 

@@ -188,7 +188,12 @@ func Build(ctx context.Context, repo *core.Repository, conversation string, opti
 				toolCalls = append(toolCalls, entry)
 			}
 			ordinal++
-			request := requestBase(event.Seq, ordinal, call, obj(data["timing"]), event.At, data["usage"])
+			timing := obj(data["timing"])
+			finishedAt := any(event.At)
+			if number(timing["finishedAt"]) > 0 {
+				finishedAt = timing["finishedAt"]
+			}
+			request := requestBase(event.Seq, ordinal, call, timing, finishedAt, data["usage"])
 			request["purpose"], request["finish"], request["text"], request["reasoning"], request["toolCalls"] = "step", data["finish"], data["text"], reasoning(data["reasoning"], true), toolCalls
 			appendItem(request)
 		case "research.step":
@@ -249,7 +254,12 @@ func Build(ctx context.Context, repo *core.Repository, conversation string, opti
 				return output, err
 			}
 			ordinal++
-			request := requestBase(event.Seq, ordinal, call, obj(data["timing"]), event.At, data["usage"])
+			timing := obj(data["timing"])
+			finishedAt := any(event.At)
+			if number(timing["finishedAt"]) > 0 {
+				finishedAt = timing["finishedAt"]
+			}
+			request := requestBase(event.Seq, ordinal, call, timing, finishedAt, data["usage"])
 			request["purpose"], request["finish"], request["text"], request["reasoning"], request["toolCalls"] = "summary", "stop", data["summary"], reasoning(data["reasoning"], false), []object{}
 			appendItem(request)
 		case "conversation.results_cleared":

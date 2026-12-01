@@ -509,3 +509,84 @@ func TestCodexTokenUsageEmitsContextInputWithoutTotalGrowth(t *testing.T) {
 		t.Fatalf("expected contextInput-only usage event, got %+v", events)
 	}
 }
+
+func TestCodexTimingAndLateUsageIsolation(t *testing.T) {
+	t.Parallel()
+	var nowMs int64 = 1000
+	var events []agentruntime.Event
+	d := &codexDriver{
+		ctx: agentruntime.DriverContext{
+			Now:  func() time.Time { return time.UnixMilli(nowMs) },
+			Emit: func(event agentruntime.Event) { events = append(events, event) },
+			Tools: agentruntime.AgentTools{
+				Call: func(context.Context, string, any) agentruntime.ToolOutput {
+					return agentruntime.ToolOutput{Content: "ok"}
+				},
+			},
+		},
+		started:        true,
+		streamed:       map[string]bool{},
+		reasoningStart: map[string]int64{},
+	}
+
+	// 1. userMessage completed before any model output emits request-start.
+	nowMs = 1200
+	d.notification("item/completed", json.RawMessage(`{"item":{"type":"userMessage","id":"u1"}}`))
+	if len(events) != 1 || events[0].Type != "request-start" || events[0].StartedAt != 1200 {
+		t.Fatalf("expected request-start at 1200, got %+v", events)
+	}
+
+	// 2. reasoning item/started emits output-start and records StartedAt for item/completed.
+	nowMs = 1500
+	d.notification("item/started", json.RawMessage(`{"item":{"type":"reasoning","id":"r1"}}`))
+	nowMs = 1750
+	d.notification("item/reasoning/summaryTextDelta", json.RawMessage(`{"itemId":"r1","delta":"thinking"}`))
+	nowMs = 1900
+	d.notification("item/completed", json.RawMessage(`{"item":{"type":"reasoning","id":"r1","summary":["thinking"]}}`))
+	if events[1].Type != "output-start" || events[1].StartedAt != 1500 {
+		t.Fatalf("expected output-start at 1500, got %+v", events[1])
+	}
+	if events[2].Type != "output-start" || events[2].StartedAt != 1500 {
+		t.Fatalf("expected delta to preserve reasoningStart 1500, got %+v", events[2])
+	}
+	if events[3].Type != "reasoning" || events[3].StartedAt != 1500 || events[3].Text != "thinking" {
+		t.Fatalf("expected reasoning at 1500, got %+v", events[3])
+	}
+
+	// 3. Tool call returns before step 1's tokenUsage notification arrives:
+	// awaitingPrevStepUsage becomes true; late usage arriving before step 2 model output
+	// keeps Output=200 for billing while setting StepOutput=0 so step 2 TPS is not inflated.
+	if _, err := d.request(t.Context(), "item/tool/call", json.RawMessage(`{"tool":"lookup","arguments":{"q":"x"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	events = nil
+	d.notification("thread/tokenUsage/updated", json.RawMessage(`{"tokenUsage":{"total":{"inputTokens":1000,"outputTokens":200},"last":{"inputTokens":1000}}}`))
+	if len(events) != 1 || events[0].Type != "usage" {
+		t.Fatalf("expected late usage event, got %+v", events)
+	}
+	if events[0].Usage.Output != 200 || events[0].Usage.StepOutput == nil || *events[0].Usage.StepOutput != 0 {
+		t.Fatalf("late usage must keep Output=200 and mark StepOutput=0, got %+v", events[0].Usage)
+	}
+
+	// 4. Step 2 produces visible output, then its own usage arrives without StepOutput=0.
+	events = nil
+	nowMs = 2400
+	d.notification("item/agentMessage/delta", json.RawMessage(`{"itemId":"m2","delta":"hello"}`))
+	d.notification("thread/tokenUsage/updated", json.RawMessage(`{"tokenUsage":{"total":{"inputTokens":2200,"outputTokens":280},"last":{"inputTokens":1200}}}`))
+	if len(events) != 2 || events[1].Type != "usage" {
+		t.Fatalf("expected step 2 usage event, got %+v", events)
+	}
+	if events[1].Usage.Output != 80 || events[1].Usage.StepOutput != nil {
+		t.Fatalf("step 2 own usage must have Output=80 and StepOutput=nil, got %+v", events[1].Usage)
+	}
+
+	// 5. If step 2 already saw usage before another tool call, step 3's usage is NOT marked StepOutput=0.
+	if _, err := d.request(t.Context(), "item/tool/call", json.RawMessage(`{"tool":"lookup","arguments":{"q":"y"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	events = nil
+	d.notification("thread/tokenUsage/updated", json.RawMessage(`{"tokenUsage":{"total":{"inputTokens":3500,"outputTokens":340},"last":{"inputTokens":1300}}}`))
+	if len(events) != 1 || events[0].Type != "usage" || events[0].Usage.Output != 60 || events[0].Usage.StepOutput != nil {
+		t.Fatalf("expected normal usage after step with prior usage, got %+v", events)
+	}
+}

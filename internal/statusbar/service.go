@@ -375,21 +375,96 @@ func (service *Service) applyStepEventMetrics(conversationID string, data map[st
 	applyStepEventMetricsLocked(service.ensureMetricsLocked(conversationID), data, finishedAt)
 }
 
+func stepOutputFromUsage(usage *core.TokenUsage) (tokens int64, exact bool) {
+	if usage == nil {
+		return 0, false
+	}
+	if usage.StepOutput != nil {
+		if *usage.StepOutput > 0 {
+			return *usage.StepOutput, true
+		}
+		return 0, false
+	}
+	if usage.Output > 0 {
+		return usage.Output, true
+	}
+	return 0, false
+}
+
+func stepOutputFromEventData(data map[string]any) (tokens int64, exact bool) {
+	usage, _ := data["usage"].(map[string]any)
+	if usage == nil {
+		return 0, false
+	}
+	if stepOut, hasStepOut := asInt64(usage["stepOutput"]); hasStepOut {
+		if stepOut > 0 {
+			return stepOut, true
+		}
+		return 0, false
+	}
+	if out, _ := asInt64(usage["output"]); out > 0 {
+		return out, true
+	}
+	return 0, false
+}
+
+func estimateStepOutputFromEventData(data map[string]any) int64 {
+	var total float64
+	if text, _ := data["text"].(string); text != "" {
+		total += modelstep.EstimateTextTokens(text)
+	}
+	if list, _ := data["reasoning"].([]any); len(list) > 0 {
+		for _, item := range list {
+			block, _ := item.(map[string]any)
+			if block == nil {
+				continue
+			}
+			if redacted, _ := block["redacted"].(bool); redacted {
+				continue
+			}
+			if text, _ := block["text"].(string); text != "" {
+				total += modelstep.EstimateTextTokens(text)
+			}
+		}
+	}
+	if calls, _ := data["toolCalls"].([]any); len(calls) > 0 {
+		for _, item := range calls {
+			call, _ := item.(map[string]any)
+			if call == nil {
+				continue
+			}
+			if name, _ := call["name"].(string); name != "" {
+				total += modelstep.EstimateTextTokens(name)
+			}
+			if args, _ := call["arguments"].(string); args != "" {
+				total += modelstep.EstimateTextTokens(args)
+			}
+		}
+	}
+	if total < 1 {
+		return 0
+	}
+	return int64(math.Round(total))
+}
+
 func applyStepEventMetricsLocked(m *conversationMetrics, data map[string]any, finishedAt int64) {
 	timing, _ := data["timing"].(map[string]any)
 	startedAt, _ := asInt64(timing["startedAt"])
 	firstOutputAt, hasFirst := asInt64(timing["firstOutputAt"])
-	usage, _ := data["usage"].(map[string]any)
-	outputTokens, _ := asInt64(usage["output"])
+	if recordedFinishedAt, ok := asInt64(timing["finishedAt"]); ok && recordedFinishedAt > 0 {
+		finishedAt = recordedFinishedAt
+	}
+	outputTokens, exact := stepOutputFromEventData(data)
+	if !exact && hasFirst && firstOutputAt > 0 {
+		outputTokens = estimateStepOutputFromEventData(data)
+	}
 
 	m.hydrated = true
+	updatedMetrics := false
 	if startedAt > 0 && hasFirst && firstOutputAt >= startedAt {
 		ttft := firstOutputAt - startedAt
 		m.lastTTFTMs = &ttft
-	}
-	if startedAt > 0 && finishedAt >= startedAt {
-		dur := finishedAt - startedAt
-		m.lastStepDurationMs = &dur
+		updatedMetrics = true
 	}
 	if outputTokens > 0 {
 		m.lastStepOutputTokens = outputTokens
@@ -397,11 +472,16 @@ func applyStepEventMetricsLocked(m *conversationMetrics, data map[string]any, fi
 		if hasFirst && firstOutputAt > 0 {
 			genStart = firstOutputAt
 		}
-		if genStart > 0 && finishedAt > genStart {
+		if genStart > 0 && finishedAt >= genStart {
 			genMs := max(int64(50), finishedAt-genStart)
 			tps := float64(outputTokens) * 1000.0 / float64(genMs)
 			m.lastTPS = &tps
+			updatedMetrics = true
 		}
+	}
+	if updatedMetrics && startedAt > 0 && finishedAt >= startedAt {
+		dur := finishedAt - startedAt
+		m.lastStepDurationMs = &dur
 	}
 }
 
@@ -432,34 +512,36 @@ func (service *Service) ReportStepProgress(projectID, conversationID string, pro
 		m := service.ensureMetricsLocked(conversationID)
 		m.streaming = false
 		m.hydrated = true
+		updatedMetrics := false
 		if progress.StartedAt > 0 && progress.FirstOutputAt != nil && *progress.FirstOutputAt >= progress.StartedAt {
 			ttft := *progress.FirstOutputAt - progress.StartedAt
 			m.lastTTFTMs = &ttft
+			updatedMetrics = true
 		}
-		if progress.StartedAt > 0 && nowMs >= progress.StartedAt {
-			dur := nowMs - progress.StartedAt
-			m.lastStepDurationMs = &dur
-		}
-		var outTokens int64
-		if progress.Usage != nil && progress.Usage.Output > 0 {
-			outTokens = progress.Usage.Output
-		} else if progress.TotalEstTokens >= 1 {
+		outTokens, exact := stepOutputFromUsage(progress.Usage)
+		hasFirst := progress.FirstOutputAt != nil && *progress.FirstOutputAt > 0
+		if !exact && hasFirst && progress.TotalEstTokens >= 1 {
 			outTokens = int64(math.Round(progress.TotalEstTokens))
 		}
 		if outTokens > 0 {
 			m.lastStepOutputTokens = outTokens
 			genStart := progress.StartedAt
-			if progress.FirstOutputAt != nil && *progress.FirstOutputAt > 0 {
+			if hasFirst {
 				genStart = *progress.FirstOutputAt
 			}
-			if genStart > 0 {
+			if genStart > 0 && nowMs >= genStart {
 				genMs := max(int64(50), nowMs-genStart)
 				tps := float64(outTokens) * 1000.0 / float64(genMs)
 				m.lastTPS = &tps
 				m.turnSteps++
 				m.turnOutputTokens += outTokens
 				m.turnOutputDurationMs += genMs
+				updatedMetrics = true
 			}
+		}
+		if updatedMetrics && progress.StartedAt > 0 && nowMs >= progress.StartedAt {
+			dur := nowMs - progress.StartedAt
+			m.lastStepDurationMs = &dur
 		}
 		service.mu.Unlock()
 		service.scheduleRender(projectID, conversationID, "step.finished", defaultThrottleInterval)
@@ -972,17 +1054,29 @@ func (service *Service) metricsSnapshot(ctx context.Context, conv core.Conversat
 }
 
 func (service *Service) hydrateLastStepMetrics(ctx context.Context, projectID, conversationID string) {
-	var rawData string
-	var at int64
-	err := service.options.Repository.Store.DB().QueryRowContext(
+	rows, err := service.options.Repository.Store.DB().QueryContext(
 		ctx,
-		`SELECT data, at FROM events WHERE project_id = ? AND type = 'turn.step' AND json_extract(data, '$.conversationId') = ? ORDER BY seq DESC LIMIT 1`,
+		`SELECT data, at FROM events WHERE project_id = ? AND type = 'turn.step' AND json_extract(data, '$.conversationId') = ? ORDER BY seq DESC LIMIT 10`,
 		projectID, conversationID,
-	).Scan(&rawData, &at)
-
-	var data map[string]any
-	if err == nil && rawData != "" {
-		_ = json.Unmarshal([]byte(rawData), &data)
+	)
+	type stepRow struct {
+		data map[string]any
+		at   int64
+	}
+	var steps []stepRow
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var rawData string
+			var at int64
+			if scanErr := rows.Scan(&rawData, &at); scanErr != nil {
+				continue
+			}
+			var data map[string]any
+			if rawData != "" && json.Unmarshal([]byte(rawData), &data) == nil && len(data) > 0 {
+				steps = append(steps, stepRow{data: data, at: at})
+			}
+		}
 	}
 
 	service.mu.Lock()
@@ -991,8 +1085,10 @@ func (service *Service) hydrateLastStepMetrics(ctx context.Context, projectID, c
 	if m.hydrated {
 		return
 	}
-	if len(data) > 0 {
-		applyStepEventMetricsLocked(m, data, at)
+	if len(steps) > 0 {
+		for i := len(steps) - 1; i >= 0; i-- {
+			applyStepEventMetricsLocked(m, steps[i].data, steps[i].at)
+		}
 	} else {
 		m.hydrated = true
 	}
