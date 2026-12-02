@@ -518,6 +518,11 @@ CREATE INDEX events_research_steps ON events (project_id, json_extract(data, '$.
 
 CREATE INDEX files_hash ON files (project_id, sha256);
 
+CREATE INDEX files_sha256 ON files (sha256);
+
+CREATE INDEX files_inline_data ON files (id)
+  WHERE length(data) > 0;
+
 CREATE INDEX memories_project ON memories (project_id, created_at);
 
 CREATE INDEX messages_conversation ON messages (conversation_id, id);

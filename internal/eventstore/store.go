@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -46,6 +47,7 @@ type Projection interface {
 
 type Options struct {
 	Path        string
+	BlobsDir    string
 	Projections []Projection
 	Now         func() time.Time
 	Check       func(context.Context, *sql.Tx, NewEvent) error
@@ -58,10 +60,14 @@ const (
 
 type Store struct {
 	db             *sql.DB
+	path           string
+	blobsDir       string
 	isMemory       bool
 	writeMu        sync.Mutex
 	backupMu       sync.Mutex
+	backupScanMu   sync.RWMutex
 	backupWG       sync.WaitGroup
+	activeBackups  atomic.Int32
 	closeCtx       context.Context
 	closeCancel    context.CancelFunc
 	watchMu        sync.Mutex
@@ -111,6 +117,7 @@ func Open(ctx context.Context, options Options) (*Store, error) {
 	}
 	var uri url.URL
 	uri.Scheme = "file"
+	var dbPath string
 	if options.Path == ":memory:" {
 		uri.Opaque = "ariadne-" + uuid.NewString()
 	} else {
@@ -118,11 +125,22 @@ func Open(ctx context.Context, options Options) (*Store, error) {
 		if err != nil {
 			return nil, err
 		}
+		dbPath = absolute
 		uri.Path = filepath.ToSlash(absolute)
 		// A Windows drive letter needs the leading slash in a file URI.
 		if !strings.HasPrefix(uri.Path, "/") {
 			uri.Path = "/" + uri.Path
 		}
+	}
+	var blobsDir string
+	if options.BlobsDir != "" {
+		absolute, err := filepath.Abs(options.BlobsDir)
+		if err != nil {
+			return nil, err
+		}
+		blobsDir = absolute
+	} else if dbPath != "" {
+		blobsDir = filepath.Join(filepath.Dir(dbPath), "blobs")
 	}
 	query := url.Values{}
 	if options.Path == ":memory:" {
@@ -150,6 +168,8 @@ func Open(ctx context.Context, options Options) (*Store, error) {
 	closeCtx, closeCancel := context.WithCancel(context.Background())
 	store := &Store{
 		db:          db,
+		path:        dbPath,
+		blobsDir:    blobsDir,
 		isMemory:    options.Path == ":memory:",
 		closeCtx:    closeCtx,
 		closeCancel: closeCancel,
@@ -188,6 +208,42 @@ func Open(ctx context.Context, options Options) (*Store, error) {
 // DB is for projection reads. Domain writes must use Within so the log and
 // materialized state commit together.
 func (store *Store) DB() *sql.DB { return store.db }
+
+// Path returns the absolute SQLite file path, or "" for in-memory stores.
+func (store *Store) Path() string {
+	if store == nil {
+		return ""
+	}
+	return store.path
+}
+
+// BlobsDir returns the external attachment blob directory for this store, or ""
+// when attachments remain inline (in-memory stores without an explicit BlobsDir).
+func (store *Store) BlobsDir() string {
+	if store == nil {
+		return ""
+	}
+	return store.blobsDir
+}
+
+// HasActiveBackup reports whether a database backup snapshot is currently in flight.
+func (store *Store) HasActiveBackup() bool {
+	return store != nil && store.activeBackups.Load() > 0
+}
+
+// TryHoldBackupScan acquires a non-blocking shared lock that prevents a new
+// database backup from creating or writing a backup file while callers inspect
+// the backups directory for blob reference checks. It returns (nil, false) when
+// a backup is currently in flight.
+func (store *Store) TryHoldBackupScan() (func(), bool) {
+	if store == nil {
+		return func() {}, true
+	}
+	if !store.backupScanMu.TryRLock() {
+		return nil, false
+	}
+	return store.backupScanMu.RUnlock, true
+}
 
 type txEventOp struct {
 	purgeProject string
@@ -497,14 +553,20 @@ func (store *Store) Backup(ctx context.Context, path string) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	store.backupScanMu.Lock()
+	defer store.backupScanMu.Unlock()
 	store.watchMu.Lock()
 	if store.closed {
 		store.watchMu.Unlock()
 		return ErrClosed
 	}
 	store.backupWG.Add(1)
+	store.activeBackups.Add(1)
 	store.watchMu.Unlock()
-	defer store.backupWG.Done()
+	defer func() {
+		store.activeBackups.Add(-1)
+		store.backupWG.Done()
+	}()
 
 	backupCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -542,6 +604,32 @@ func (store *Store) Backup(ctx context.Context, path string) (err error) {
 	if err != nil && store.closeCtx.Err() != nil && ctx.Err() == nil {
 		return ErrClosed
 	}
+	return err
+}
+
+// Compact reclaims unused SQLite freelist pages and truncates the WAL file.
+// It serializes with backups and writes (lock order: backupMu -> writeMu).
+func (store *Store) Compact(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	store.backupMu.Lock()
+	defer store.backupMu.Unlock()
+	store.writeMu.Lock()
+	defer store.writeMu.Unlock()
+	store.watchMu.Lock()
+	closed := store.closed
+	store.watchMu.Unlock()
+	if closed {
+		return ErrClosed
+	}
+	if store.isMemory {
+		return nil
+	}
+	if _, err := store.db.ExecContext(ctx, "VACUUM"); err != nil {
+		return err
+	}
+	_, err := store.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
 	return err
 }
 

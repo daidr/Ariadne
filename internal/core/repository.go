@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/daidr/Ariadne/internal/domainerr"
 	"github.com/daidr/Ariadne/internal/eventstore"
+	"github.com/daidr/Ariadne/internal/files"
 	"github.com/daidr/Ariadne/internal/schema"
 )
 
@@ -319,8 +321,9 @@ func dropProjectionTables(ctx context.Context, tx *sql.Tx) error {
 }
 
 type Options struct {
-	Path string
-	Now  func() time.Time
+	Path     string
+	BlobsDir string
+	Now      func() time.Time
 }
 
 // Repository owns persistence and read models. The HTTP server and agent runtime
@@ -338,7 +341,7 @@ type Repository struct {
 }
 
 func Open(ctx context.Context, options Options) (*Repository, error) {
-	store, err := eventstore.Open(ctx, eventstore.Options{Path: options.Path, Now: options.Now, Projections: []eventstore.Projection{DomainProjection{Now: options.Now}}, Check: func(ctx context.Context, tx *sql.Tx, e eventstore.NewEvent) error {
+	store, err := eventstore.Open(ctx, eventstore.Options{Path: options.Path, BlobsDir: options.BlobsDir, Now: options.Now, Projections: []eventstore.Projection{DomainProjection{Now: options.Now}}, Check: func(ctx context.Context, tx *sql.Tx, e eventstore.NewEvent) error {
 		if e.Type == "project.created" {
 			return nil
 		}
@@ -355,7 +358,7 @@ func Open(ctx context.Context, options Options) (*Repository, error) {
 	indexer := newSearchIndexer(store)
 	return &Repository{
 		Store:         store,
-		Reader:        Reader{DB: store.DB(), Now: options.Now, flushSearch: indexer.Flush},
+		Reader:        Reader{DB: store.DB(), Now: options.Now, blobsDir: store.BlobsDir(), flushSearch: indexer.Flush},
 		searchIndexer: indexer,
 		issueWrites:   make(map[string]activeIssueWrite),
 	}, nil
@@ -380,8 +383,17 @@ func (repo *Repository) Rebuild(ctx context.Context) error {
 	}
 	return repo.FlushSearch(ctx)
 }
+func (repo *Repository) backupsDir() string {
+	if dbPath := repo.Store.Path(); dbPath != "" {
+		return filepath.Join(filepath.Dir(dbPath), "backups")
+	}
+	return ""
+}
+
 func (repo *Repository) DeleteProject(ctx context.Context, projectID string) error {
-	return repo.Store.Within(ctx, func(tx *eventstore.Transaction) error {
+	var claimedBlobs []string
+	blobsDir := repo.Store.BlobsDir()
+	err := repo.Store.Within(ctx, func(tx *eventstore.Transaction) error {
 		var known int
 		if err := tx.SQL().QueryRowContext(ctx, "SELECT 1 FROM projects WHERE id = ?", projectID).Scan(&known); err == sql.ErrNoRows {
 			return domainerr.NotFound(projectID)
@@ -395,16 +407,71 @@ func (repo *Repository) DeleteProject(ctx context.Context, projectID string) err
 		if running > 0 {
 			return domainerr.New("error.projectBusy", nil)
 		}
-		_, err := tx.Purge(projectID, eventstore.NewEvent{Type: "project.deleted", ProjectID: projectID, Data: json.RawMessage(`{}`)}, nil)
-		if err == nil {
-			tx.AfterCommit(func() {
-				for id, write := range repo.issueWrites {
-					if write.ProjectID == projectID {
-						delete(repo.issueWrites, id)
-					}
+		var candidateDigests []string
+		if blobsDir != "" {
+			rows, err := tx.SQL().QueryContext(ctx, "SELECT DISTINCT sha256 FROM files WHERE project_id = ?", projectID)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var digest string
+				if err := rows.Scan(&digest); err != nil {
+					_ = rows.Close()
+					return err
 				}
-			})
+				if files.IsValidSHA256(digest) {
+					candidateDigests = append(candidateDigests, digest)
+				}
+			}
+			if err := rows.Err(); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			if err := rows.Close(); err != nil {
+				return err
+			}
 		}
-		return err
+		_, err := tx.Purge(projectID, eventstore.NewEvent{Type: "project.deleted", ProjectID: projectID, Data: json.RawMessage(`{}`)}, nil)
+		if err != nil {
+			return err
+		}
+		var unreferenced []string
+		if blobsDir != "" && len(candidateDigests) > 0 {
+			for _, digest := range candidateDigests {
+				var stillUsed int
+				queryErr := tx.SQL().QueryRowContext(ctx, "SELECT 1 FROM files WHERE sha256 = ? LIMIT 1", digest).Scan(&stillUsed)
+				if queryErr == sql.ErrNoRows {
+					unreferenced = append(unreferenced, digest)
+				} else if queryErr != nil {
+					return queryErr
+				}
+			}
+		}
+		tx.AfterCommit(func() {
+			for id, write := range repo.issueWrites {
+				if write.ProjectID == projectID {
+					delete(repo.issueWrites, id)
+				}
+			}
+			if blobsDir != "" && len(unreferenced) > 0 && !repo.Store.HasActiveBackup() {
+				claimedBlobs = files.ClaimUnpinnedForDeletion(blobsDir, unreferenced)
+			}
+		})
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+	if len(claimedBlobs) > 0 {
+		releaseScan, ok := repo.Store.TryHoldBackupScan()
+		if !ok {
+			files.ReleaseDeletionClaims(blobsDir, claimedBlobs)
+		} else {
+			defer releaseScan()
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			_ = files.DeleteClaimedBlobs(cleanupCtx, blobsDir, repo.backupsDir(), claimedBlobs)
+		}
+	}
+	return nil
 }
