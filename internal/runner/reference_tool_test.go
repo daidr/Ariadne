@@ -80,7 +80,7 @@ func TestOutsideWorkspaceReadsSuggestRequestingOnlyNeededAccess(t *testing.T) {
 		call("find", "find_files", args{"path": outside, "pattern": "*.txt"}),
 		call("missing", "read_file", args{"path": "missing.txt"}),
 	}
-	if _, err := agent.execute(ctx, agent.tools(ctx, project), results); err != nil {
+	if err := agent.execute(ctx, agent.tools(ctx, project), results); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := repo.ListTranscript(ctx, thread.ID, core.TranscriptOptions{})

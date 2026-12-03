@@ -533,7 +533,6 @@ export interface Limits {
   commandOutput: number
   compactShare: number
   modelRetries: number
-  loopRepeats: number
 }
 
 export interface SearchCapabilities {
@@ -1588,7 +1587,6 @@ export const api = {
                   commandOutput: input.limits.commandOutput,
                   compactShare: input.limits.compactShare,
                   modelRetries: input.limits.modelRetries,
-                  loopRepeats: input.limits.loopRepeats,
                 },
               }
             : {}),

@@ -284,61 +284,6 @@ func TestParallelReadOnlyExecutionAndModelOrder(t *testing.T) {
 	}
 }
 
-func TestParallelBatchDigestDeterministicRegardlessOfCompletionOrder(t *testing.T) {
-	t.Parallel()
-	runWithOrder := func(firstFinishesFirst bool) batchDigest {
-		repo, store, project := openTestEnv(t)
-		ctx := t.Context()
-		conv := core.ConversationView{ID: project.CoordinatorID, ProjectID: project.ID, Role: "coordinator"}
-		if _, err := repo.PostMessage(ctx, project.ID, core.MessageInput{
-			ConversationID: conv.ID, Author: "user", Content: "check digest",
-		}); err != nil {
-			t.Fatal(err)
-		}
-		turnID, err := repo.StartScheduledTurn(ctx, conv.ID, "mock")
-		if err != nil {
-			t.Fatal(err)
-		}
-		gate := make(chan struct{})
-		t1 := readOnlySpec("ro_one", "one", args{}, nil, func(ctx context.Context, _ args) (string, error) {
-			if !firstFinishesFirst {
-				<-gate
-			} else {
-				close(gate)
-			}
-			return "one", nil
-		})
-		t2 := readOnlySpec("ro_two", "two", args{}, nil, func(ctx context.Context, _ args) (string, error) {
-			if firstFinishesFirst {
-				<-gate
-			} else {
-				close(gate)
-			}
-			return "two", nil
-		})
-		active := &turn{
-			Runner:       &Runner{Repository: repo, Settings: store},
-			id:           turnID,
-			conversation: conv,
-		}
-		calls := []sdk.ToolCall{
-			{ID: "c1", Name: "ro_one", Arguments: `{}`},
-			{ID: "c2", Name: "ro_two", Arguments: `{}`},
-		}
-		digest, err := active.execute(ctx, []tool{t1, t2}, calls)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return digest
-	}
-
-	d1 := runWithOrder(true)
-	d2 := runWithOrder(false)
-	if d1.hash != d2.hash {
-		t.Fatalf("batchDigest hash depended on completion order: %x != %x", d1.hash, d2.hash)
-	}
-}
-
 func TestParallelCoordinatorLooksQuotaAndHintDeterministic(t *testing.T) {
 	t.Parallel()
 	repo, store, project := openTestEnv(t)
@@ -540,7 +485,7 @@ func TestParallelReadOnlyGroupCancellation(t *testing.T) {
 	}
 	arg1, _ := json.Marshal(args{"id": "1"})
 	arg2, _ := json.Marshal(args{"id": "2"})
-	_, err = active.execute(ctx, []tool{blocker}, []sdk.ToolCall{
+	err = active.execute(ctx, []tool{blocker}, []sdk.ToolCall{
 		{ID: "b1", Name: "block_read", Arguments: string(arg1)},
 		{ID: "b2", Name: "block_read", Arguments: string(arg2)},
 	})

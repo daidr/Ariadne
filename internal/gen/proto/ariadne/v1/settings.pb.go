@@ -1022,7 +1022,6 @@ type WorkLimits struct {
 	CommandOutput     int32                  `protobuf:"varint,3,opt,name=command_output,json=commandOutput,proto3" json:"command_output,omitempty"`
 	CompactShare      float64                `protobuf:"fixed64,4,opt,name=compact_share,json=compactShare,proto3" json:"compact_share,omitempty"`
 	ModelRetries      int32                  `protobuf:"varint,5,opt,name=model_retries,json=modelRetries,proto3" json:"model_retries,omitempty"`
-	LoopRepeats       int32                  `protobuf:"varint,6,opt,name=loop_repeats,json=loopRepeats,proto3" json:"loop_repeats,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -1092,13 +1091,6 @@ func (x *WorkLimits) GetModelRetries() int32 {
 	return 0
 }
 
-func (x *WorkLimits) GetLoopRepeats() int32 {
-	if x != nil {
-		return x.LoopRepeats
-	}
-	return 0
-}
-
 type WorkLimitsInput struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	CommandTimeout    *int32                 `protobuf:"varint,1,opt,name=command_timeout,json=commandTimeout,proto3,oneof" json:"command_timeout,omitempty"`
@@ -1106,7 +1098,6 @@ type WorkLimitsInput struct {
 	CommandOutput     *int32                 `protobuf:"varint,3,opt,name=command_output,json=commandOutput,proto3,oneof" json:"command_output,omitempty"`
 	CompactShare      *float64               `protobuf:"fixed64,4,opt,name=compact_share,json=compactShare,proto3,oneof" json:"compact_share,omitempty"`
 	ModelRetries      *int32                 `protobuf:"varint,5,opt,name=model_retries,json=modelRetries,proto3,oneof" json:"model_retries,omitempty"`
-	LoopRepeats       *int32                 `protobuf:"varint,6,opt,name=loop_repeats,json=loopRepeats,proto3,oneof" json:"loop_repeats,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -1172,13 +1163,6 @@ func (x *WorkLimitsInput) GetCompactShare() float64 {
 func (x *WorkLimitsInput) GetModelRetries() int32 {
 	if x != nil && x.ModelRetries != nil {
 		return *x.ModelRetries
-	}
-	return 0
-}
-
-func (x *WorkLimitsInput) GetLoopRepeats() int32 {
-	if x != nil && x.LoopRepeats != nil {
-		return *x.LoopRepeats
 	}
 	return 0
 }
@@ -6590,28 +6574,25 @@ const file_ariadne_v1_settings_proto_rawDesc = "" +
 	"\apattern\x18\x01 \x01(\tR\apattern\x12\x16\n" +
 	"\x06action\x18\x02 \x01(\tR\x06action\"@\n" +
 	"\x0fCommandRuleList\x12-\n" +
-	"\x05items\x18\x01 \x03(\v2\x17.ariadne.v1.CommandRuleR\x05items\"\xf9\x01\n" +
+	"\x05items\x18\x01 \x03(\v2\x17.ariadne.v1.CommandRuleR\x05items\"\xea\x01\n" +
 	"\n" +
 	"WorkLimits\x12'\n" +
 	"\x0fcommand_timeout\x18\x01 \x01(\x05R\x0ecommandTimeout\x12.\n" +
 	"\x13command_timeout_max\x18\x02 \x01(\x05R\x11commandTimeoutMax\x12%\n" +
 	"\x0ecommand_output\x18\x03 \x01(\x05R\rcommandOutput\x12#\n" +
 	"\rcompact_share\x18\x04 \x01(\x01R\fcompactShare\x12#\n" +
-	"\rmodel_retries\x18\x05 \x01(\x05R\fmodelRetries\x12!\n" +
-	"\floop_repeats\x18\x06 \x01(\x05R\vloopRepeats\"\x90\x03\n" +
+	"\rmodel_retries\x18\x05 \x01(\x05R\fmodelRetriesJ\x04\b\x06\x10\aR\floop_repeats\"\xeb\x02\n" +
 	"\x0fWorkLimitsInput\x12,\n" +
 	"\x0fcommand_timeout\x18\x01 \x01(\x05H\x00R\x0ecommandTimeout\x88\x01\x01\x123\n" +
 	"\x13command_timeout_max\x18\x02 \x01(\x05H\x01R\x11commandTimeoutMax\x88\x01\x01\x12*\n" +
 	"\x0ecommand_output\x18\x03 \x01(\x05H\x02R\rcommandOutput\x88\x01\x01\x12(\n" +
 	"\rcompact_share\x18\x04 \x01(\x01H\x03R\fcompactShare\x88\x01\x01\x12(\n" +
-	"\rmodel_retries\x18\x05 \x01(\x05H\x04R\fmodelRetries\x88\x01\x01\x12&\n" +
-	"\floop_repeats\x18\x06 \x01(\x05H\x05R\vloopRepeats\x88\x01\x01B\x12\n" +
+	"\rmodel_retries\x18\x05 \x01(\x05H\x04R\fmodelRetries\x88\x01\x01B\x12\n" +
 	"\x10_command_timeoutB\x16\n" +
 	"\x14_command_timeout_maxB\x11\n" +
 	"\x0f_command_outputB\x10\n" +
 	"\x0e_compact_shareB\x10\n" +
-	"\x0e_model_retriesB\x0f\n" +
-	"\r_loop_repeats\"\xc5\x01\n" +
+	"\x0e_model_retriesJ\x04\b\x06\x10\aR\floop_repeats\"\xc5\x01\n" +
 	"\fWorkSettings\x12\"\n" +
 	"\finstructions\x18\x01 \x01(\tR\finstructions\x12-\n" +
 	"\x05rules\x18\x02 \x03(\v2\x17.ariadne.v1.CommandRuleR\x05rules\x12.\n" +

@@ -4,7 +4,6 @@ package runner
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -465,9 +464,6 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 	}()
 	config := turn.Settings.TurnSettings(conversation.ProjectID)
 	limits, _ := config["limits"].(map[string]any)
-	repeats := max(2, int(asNumber(limits["loopRepeats"])))
-	const maxCycle = 3
-	var recent [][32]byte
 	cuts, lastInput, lastInputEstimate := 0, 0, 0
 	hintedUnsent, compactionFailed, compactedBeforeStep := false, false, false
 	remindedFeedback := false
@@ -677,8 +673,7 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 				countTodoStep = false
 			}
 		}
-		batch, err := turn.executeStep(ctx, tools, answer.ToolCalls, countTodoStep)
-		if err != nil {
+		if err := turn.executeStep(ctx, tools, answer.ToolCalls, countTodoStep); err != nil {
 			return err
 		}
 		if turn.quiet && !answer.Cut && !slices.ContainsFunc(answer.ToolCalls, func(call sdk.ToolCall) bool {
@@ -686,20 +681,6 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 		}) {
 			turn.changes.record(ctx, turn.id)
 			return turn.Repository.FinishTurn(ctx, conversation.ID, turn.id, "completed", nil)
-		}
-		switch batch.effect {
-		case repeatProgress:
-			recent = nil
-		case repeatWait:
-		default:
-			recent = append(recent, batch.hash)
-			recent = recent[max(0, len(recent)-repeats*maxCycle):]
-			for width := 1; width <= min(maxCycle, len(recent)/repeats); width++ {
-				cycle := recent[len(recent)-width*repeats:]
-				if slices.Equal(cycle[width:], cycle[:len(cycle)-width]) {
-					return domainerr.New("error.repeating", map[string]any{"count": repeats})
-				}
-			}
 		}
 		// Safe-point handoff for stateless HTTP models: every step and tool result
 		// is durably committed in SQLite, so suspending here lets the restarted
@@ -796,17 +777,11 @@ func compactThreshold(model *settings.ResolvedModel, limits map[string]any) int 
 	return max(1, transcript.CompactAt(tokens, asNumber(limits["compactShare"])))
 }
 
-type batchDigest struct {
-	hash   [32]byte
-	effect repeatEffect
-}
-
 type callOutcome struct {
 	started     int64
 	finished    int64
 	content     string
 	attachments []any
-	effect      repeatEffect
 	err         error
 	isError     bool
 	refused     bool
@@ -849,7 +824,6 @@ func (turn *turn) runToolCall(ctx context.Context, call sdk.ToolCall, byName map
 	var input map[string]any
 	var content string
 	var attachments []any
-	var effect repeatEffect
 	var err error
 	if len(call.Arguments) > 2<<20 || json.Unmarshal([]byte(call.Arguments), &input) != nil || input == nil {
 		err = errors.New("tool arguments must be a JSON object within 2 MiB")
@@ -862,8 +836,6 @@ func (turn *turn) runToolCall(ctx context.Context, call sdk.ToolCall, byName map
 			content, err = entry.withCallID(ctx, call.ID, input)
 		} else if entry.call != nil {
 			content, attachments, err = entry.call(ctx, input)
-		} else if entry.poll != nil {
-			content, effect, err = entry.poll(ctx, input)
 		} else {
 			content, err = entry.run(ctx, input)
 		}
@@ -873,16 +845,15 @@ func (turn *turn) runToolCall(ctx context.Context, call sdk.ToolCall, byName map
 		finished:    time.Now().UnixMilli(),
 		content:     content,
 		attachments: attachments,
-		effect:      effect,
 		err:         err,
 	}
 }
 
-func (turn *turn) execute(ctx context.Context, tools []tool, calls []sdk.ToolCall) (batchDigest, error) {
+func (turn *turn) execute(ctx context.Context, tools []tool, calls []sdk.ToolCall) error {
 	return turn.executeStep(ctx, tools, calls, true)
 }
 
-func (turn *turn) executeStep(ctx context.Context, tools []tool, calls []sdk.ToolCall, countTodoStep bool) (batchDigest, error) {
+func (turn *turn) executeStep(ctx context.Context, tools []tool, calls []sdk.ToolCall, countTodoStep bool) error {
 	byName := map[string]tool{}
 	for _, entry := range tools {
 		byName[entry.spec.Name] = entry
@@ -902,13 +873,10 @@ func (turn *turn) executeStep(ctx context.Context, tools []tool, calls []sdk.Too
 	wroteTodo := false
 	madeCompactionProgress := false
 
-	hash := sha256.New()
-	progressed := false
-	allWaited := len(calls) > 0
 	defer turn.clearPreviews()
 	for _, group := range callGroups(calls, byName) {
 		if err := ctx.Err(); err != nil {
-			return batchDigest{}, err
+			return err
 		}
 		outcomes := make([]callOutcome, len(group))
 		if len(group) == 1 {
@@ -936,20 +904,12 @@ func (turn *turn) executeStep(ctx context.Context, tools []tool, calls []sdk.Too
 			wg.Wait()
 		}
 		if err := ctx.Err(); err != nil {
-			return batchDigest{}, err
+			return err
 		}
 		for slot, index := range group {
 			call := calls[index]
 			outcome := outcomes[slot]
-			if outcome.refused {
-				allWaited = false
-			} else {
-				if outcome.effect == repeatProgress {
-					progressed = true
-				}
-				if outcome.effect != repeatWait {
-					allWaited = false
-				}
+			if !outcome.refused {
 				if outcome.err != nil && turn.draft != nil && *turn.draftCall == index {
 					turn.clearDraft()
 				}
@@ -973,8 +933,6 @@ func (turn *turn) executeStep(ctx context.Context, tools []tool, calls []sdk.Too
 				}
 				outcome.content = strings.Clone(textutil.HeadUnits(outcome.content, maxToolResultChars))
 			}
-			encoded, _ := json.Marshal([]any{call.Name, call.Arguments, outcome.content, outcome.isError, outcome.attachments})
-			_, _ = hash.Write(encoded)
 			if turn.conversation.Role == "coordinator" && lookDecisions[index].hint {
 				outcome.content = appendHint(outcome.content, coordinatorLookHintText)
 			}
@@ -998,7 +956,7 @@ func (turn *turn) executeStep(ctx context.Context, tools []tool, calls []sdk.Too
 				if todoWatched && countTodoStep {
 					hint, hintErr := turn.todoHint(ctx, &turn.todo)
 					if hintErr != nil {
-						return batchDigest{}, hintErr
+						return hintErr
 					}
 					outcome.content = appendHint(outcome.content, hint)
 				}
@@ -1007,18 +965,11 @@ func (turn *turn) executeStep(ctx context.Context, tools []tool, calls []sdk.Too
 				ToolCallID: call.ID, Name: call.Name, Content: outcome.content, IsError: outcome.isError, Files: outcome.attachments,
 				Timing: map[string]int64{"startedAt": outcome.started, "finishedAt": outcome.finished},
 			}); err != nil {
-				return batchDigest{}, err
+				return err
 			}
 		}
 	}
-	var result batchDigest
-	copy(result.hash[:], hash.Sum(nil))
-	if progressed {
-		result.effect = repeatProgress
-	} else if allWaited {
-		result.effect = repeatWait
-	}
-	return result, nil
+	return nil
 }
 
 func hasToolNamed(tools []tool, name string) bool {

@@ -160,9 +160,6 @@ func (h *settingsServiceHandler) SaveWorkSettings(
 		if req.Msg.Limits.ModelRetries != nil {
 			limits["modelRetries"] = float64(req.Msg.Limits.GetModelRetries())
 		}
-		if req.Msg.Limits.LoopRepeats != nil {
-			limits["loopRepeats"] = float64(req.Msg.Limits.GetLoopRepeats())
-		}
 		body["limits"] = limits
 	}
 	value, err := h.api.options.Settings.UpdateWork(body)
@@ -804,7 +801,6 @@ func toProtoWorkLimits(raw map[string]any) *ariadnev1.WorkLimits {
 		CommandOutput:     asInt32(raw["commandOutput"]),
 		CompactShare:      compactShare,
 		ModelRetries:      asInt32(raw["modelRetries"]),
-		LoopRepeats:       asInt32(raw["loopRepeats"]),
 	}
 }
 

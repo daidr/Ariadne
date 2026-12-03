@@ -28,9 +28,9 @@ type Rule struct {
 
 var ShortcutActions = []string{"search", "focus", "previousThread", "nextThread", "stop", "sheet"}
 var defaultKeys = Object{"search": "mod+k", "focus": "/", "previousThread": "mod+up", "nextThread": "mod+down", "stop": "escape", "sheet": "?"}
-var defaultLimits = Object{"commandTimeout": float64(120), "commandTimeoutMax": float64(600), "commandOutput": float64(30000), "compactShare": .75, "modelRetries": float64(4), "loopRepeats": float64(4)}
-var limitRanges = map[string][2]float64{"commandTimeout": {5, 3600}, "commandTimeoutMax": {5, 7200}, "commandOutput": {2000, 200000}, "compactShare": {.3, .9}, "modelRetries": {0, 10}, "loopRepeats": {2, 20}}
-var limitKeys = []string{"commandTimeout", "commandTimeoutMax", "commandOutput", "compactShare", "modelRetries", "loopRepeats"}
+var defaultLimits = Object{"commandTimeout": float64(120), "commandTimeoutMax": float64(600), "commandOutput": float64(30000), "compactShare": .75, "modelRetries": float64(4)}
+var limitRanges = map[string][2]float64{"commandTimeout": {5, 3600}, "commandTimeoutMax": {5, 7200}, "commandOutput": {2000, 200000}, "compactShare": {.3, .9}, "modelRetries": {0, 10}}
+var limitKeys = []string{"commandTimeout", "commandTimeoutMax", "commandOutput", "compactShare", "modelRetries"}
 var roles = []string{"thread", "coordinator", "triage", "research"}
 var efforts = []string{"low", "medium", "high", "xhigh", "max"}
 
