@@ -746,7 +746,11 @@ func (board *whiteboard) layOutRanks(movable []string, nodes map[string]args, fi
 				blockFrom := !fromOuter && hasBlockingSibling(rFrom, from, lane, false)
 				blockTo := !toOuter && hasBlockingSibling(rTo, to, lane, true)
 				if blockFrom || blockTo {
-					pts = addRankStubs(pts, blockFrom, offsets[rFrom]-stubMargin, fromCenter, blockTo, offsets[rTo]+thicknesses[rTo]+stubMargin, toCenter)
+					if !fromOuter && !toOuter {
+						pts = wrapWithRankStubs(pts, offsets[rFrom]-stubMargin, fromCenter, offsets[rTo]+thicknesses[rTo]+stubMargin, toCenter)
+					} else {
+						pts = addRankStubs(pts, blockFrom, offsets[rFrom]-stubMargin, fromCenter, blockTo, offsets[rTo]+thicknesses[rTo]+stubMargin, toCenter)
+					}
 				}
 				routes[id] = boardEdgeRoute{
 					fromPort: fromPort,

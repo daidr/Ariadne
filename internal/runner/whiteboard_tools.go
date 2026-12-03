@@ -822,23 +822,38 @@ func boardPorts(from, to args, direction string) (string, string) {
 }
 
 func inferBoardDirection(edges []args) string {
-	right, down := 0, 0
+	oppRight, oppDown := 0, 0
+	fallbackRight, fallbackDown := 0, 0
 	for _, edge := range edges {
-		side := text(objectField(edge, "source"), "port")
+		src := text(objectField(edge, "source"), "port")
+		dst := strings.TrimSuffix(text(objectField(edge, "target"), "port"), "-in")
+		switch {
+		case (src == "right" && dst == "left") || (src == "left" && dst == "right"):
+			oppRight++
+		case (src == "bottom" && dst == "top") || (src == "top" && dst == "bottom"):
+			oppDown++
+		}
+		side := src
 		if side == "" {
-			side = strings.TrimSuffix(text(objectField(edge, "target"), "port"), "-in")
+			side = dst
 		}
 		switch side {
 		case "right", "left":
-			right++
+			fallbackRight++
 		case "bottom", "top":
-			down++
+			fallbackDown++
 		}
 	}
-	if right > down {
+	if oppRight > 0 || oppDown > 0 {
+		if oppRight > oppDown {
+			return "right"
+		}
+		return "down"
+	}
+	if fallbackRight > fallbackDown {
 		return "right"
 	}
-	if down > 0 {
+	if fallbackDown > 0 {
 		return "down"
 	}
 	return ""

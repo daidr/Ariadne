@@ -723,3 +723,159 @@ func TestBoardLayoutBackEdgesUseOuterSidePortsAndFallbackWhenBlocked(t *testing.
 		t.Fatalf("blocked middle-node back-edge expected zero problems, got %v", probs)
 	}
 }
+
+func TestInferBoardDirectionPreservesAxisWithOuterBackEdges(t *testing.T) {
+	t.Parallel()
+	// Horizontal 2-node bidirectional board: 1 forward right->left-in + 1 outer vertical back-edge.
+	// Omitting direction on a later relayout or edit must keep it horizontal.
+	horiz := whiteboard{Version: 1, Nodes: []args{}, Edges: []args{}}
+	if err := horiz.change(
+		[]args{{"id": "a", "text": "草稿"}, {"id": "b", "text": "评审"}},
+		[]args{
+			{"id": "e1", "from": "a", "to": "b", "label": "提交"},
+			{"id": "e2", "from": "b", "to": "a", "label": "退回"},
+		},
+		nil, nil, "right", false, nil, nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if got := inferBoardDirection(horiz.Edges); got != "right" {
+		t.Fatalf("horizontal bidirectional inferBoardDirection = %q, want right", got)
+	}
+	// Incremental edit omitting direction (relayout=false) must keep horizontal flow.
+	if err := horiz.change(
+		[]args{{"id": "c", "text": "完成"}},
+		[]args{{"id": "e3", "from": "b", "to": "c", "label": "通过"}},
+		nil, nil, "", false, nil, nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+	hNodes := boardItems(horiz.Nodes)
+	if !(asNumber(hNodes["a"]["x"]) < asNumber(hNodes["b"]["x"]) && asNumber(hNodes["b"]["x"]) < asNumber(hNodes["c"]["x"])) {
+		t.Fatalf("horizontal board drifted on incremental edit without direction: a=%v b=%v c=%v", hNodes["a"], hNodes["b"], hNodes["c"])
+	}
+	// Full relayout omitting direction (relayout=true) must also keep horizontal flow.
+	if err := horiz.change(nil, nil, nil, nil, "", true, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	hNodes = boardItems(horiz.Nodes)
+	if !(asNumber(hNodes["a"]["x"]) < asNumber(hNodes["b"]["x"]) && asNumber(hNodes["b"]["x"]) < asNumber(hNodes["c"]["x"])) {
+		t.Fatalf("horizontal board rotated after relayout without direction: a=%v b=%v c=%v", hNodes["a"], hNodes["b"], hNodes["c"])
+	}
+	if e1 := boardItems(horiz.Edges)["e1"]; text(objectField(e1, "source"), "port") != "right" || text(objectField(e1, "target"), "port") != "left-in" {
+		t.Fatalf("horizontal forward edge ports drifted after relayout: %+v", e1)
+	}
+
+	// Vertical 3-node board with 3 outer horizontal back-edges (2 vertical forward vs 3 horizontal back).
+	// Omitting direction on a later relayout must keep it vertical.
+	vert := whiteboard{Version: 1, Nodes: []args{}, Edges: []args{}}
+	if err := vert.change(
+		[]args{
+			{"id": "a", "text": "步骤一"},
+			{"id": "b", "text": "步骤二"},
+			{"id": "c", "text": "步骤三"},
+		},
+		[]args{
+			{"id": "f1", "from": "a", "to": "b"},
+			{"id": "f2", "from": "b", "to": "c"},
+			{"id": "r1", "from": "b", "to": "a", "label": "返工一"},
+			{"id": "r2", "from": "c", "to": "b", "label": "返工二"},
+			{"id": "r3", "from": "c", "to": "a", "label": "重置"},
+		},
+		nil, nil, "down", false, nil, nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if got := inferBoardDirection(vert.Edges); got != "down" {
+		t.Fatalf("vertical multi-back-edge inferBoardDirection = %q, want down", got)
+	}
+	if err := vert.change(nil, nil, nil, nil, "", true, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	vNodes := boardItems(vert.Nodes)
+	if !(asNumber(vNodes["a"]["y"]) < asNumber(vNodes["b"]["y"]) && asNumber(vNodes["b"]["y"]) < asNumber(vNodes["c"]["y"])) {
+		t.Fatalf("vertical board rotated after relayout without direction: a=%v b=%v c=%v", vNodes["a"], vNodes["b"], vNodes["c"])
+	}
+	if f1 := boardItems(vert.Edges)["f1"]; text(objectField(f1, "source"), "port") != "bottom" || text(objectField(f1, "target"), "port") != "top-in" {
+		t.Fatalf("vertical forward edge ports drifted after relayout: %+v", f1)
+	}
+
+	// Single-ended port fallback when no opposite port pairs exist.
+	if got := inferBoardDirection([]args{{"source": args{"port": "right"}}}); got != "right" {
+		t.Fatalf("single-ended right fallback = %q, want right", got)
+	}
+	if got := inferBoardDirection([]args{{"target": args{"port": "top-in"}}}); got != "down" {
+		t.Fatalf("single-ended top-in fallback = %q, want down", got)
+	}
+}
+
+func TestBoardLayoutSingleSidedBlockedBidirectionalBackEdgeKeepsSymmetricStubs(t *testing.T) {
+	t.Parallel()
+	// Horizontal 2-rank graph where only one side of a middle-node bidirectional back-edge
+	// has a wider sibling (b1) protruding toward the gap: rev must still wrap both ends so
+	// the outer-lane waypoint stays centered at pts[1] and the label stays clear of b1.
+	horiz := whiteboard{Version: 1, Nodes: []args{}, Edges: []args{}}
+	if err := horiz.change(
+		[]args{
+			{"id": "t0", "text": "上入口", "width": 160.0, "height": 60.0},
+			{"id": "m0", "text": "中入口", "width": 160.0, "height": 60.0},
+			{"id": "b0", "text": "下入口", "width": 160.0, "height": 60.0},
+			{"id": "t1", "text": "上处理", "width": 160.0, "height": 60.0},
+			{"id": "m1", "text": "中处理", "width": 160.0, "height": 60.0},
+			{"id": "b1", "text": "更宽的下侧兄弟节点", "width": 260.0, "height": 60.0},
+		},
+		[]args{
+			{"id": "eTop", "from": "t0", "to": "t1"},
+			{"id": "eMid", "from": "m0", "to": "m1", "label": "派发"},
+			{"id": "eBot", "from": "b0", "to": "b1"},
+			{"id": "rev", "from": "m1", "to": "m0", "label": "回退重新处理"},
+		},
+		nil, nil, "right", false, nil, nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+	rev := boardItems(horiz.Edges)["rev"]
+	if srcPort, dstPort := text(objectField(rev, "source"), "port"), text(objectField(rev, "target"), "port"); srcPort != "left" || dstPort != "right-in" {
+		t.Fatalf("middle-node horizontal rev ports = %s -> %s, want left -> right-in", srcPort, dstPort)
+	}
+	pts, _ := rev["points"].([]args)
+	if len(pts) != 3 {
+		t.Fatalf("single-sided blocked horizontal rev expected 3 symmetric waypoints, got %d: %+v", len(pts), pts)
+	}
+	if probs := horiz.problems(); len(probs) > 0 {
+		t.Fatalf("single-sided blocked horizontal rev expected zero problems, got %v", probs)
+	}
+
+	// Vertical mirror: a taller right sibling in rank 1 blocks only the source side of rev.
+	vert := whiteboard{Version: 1, Nodes: []args{}, Edges: []args{}}
+	if err := vert.change(
+		[]args{
+			{"id": "l0", "text": "左入口", "width": 140.0, "height": 60.0},
+			{"id": "m0", "text": "中入口", "width": 140.0, "height": 60.0},
+			{"id": "r0", "text": "右入口", "width": 140.0, "height": 60.0},
+			{"id": "l1", "text": "左处理", "width": 140.0, "height": 60.0},
+			{"id": "m1", "text": "中处理", "width": 140.0, "height": 60.0},
+			{"id": "r1", "text": "更高的右侧兄弟节点", "width": 140.0, "height": 150.0},
+		},
+		[]args{
+			{"id": "eLeft", "from": "l0", "to": "l1"},
+			{"id": "eMid", "from": "m0", "to": "m1", "label": "派发"},
+			{"id": "eRight", "from": "r0", "to": "r1"},
+			{"id": "rev", "from": "m1", "to": "m0", "label": "回退重新处理"},
+		},
+		nil, nil, "down", false, nil, nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+	vRev := boardItems(vert.Edges)["rev"]
+	if srcPort, dstPort := text(objectField(vRev, "source"), "port"), text(objectField(vRev, "target"), "port"); srcPort != "top" || dstPort != "bottom-in" {
+		t.Fatalf("middle-node vertical rev ports = %s -> %s, want top -> bottom-in", srcPort, dstPort)
+	}
+	vPts, _ := vRev["points"].([]args)
+	if len(vPts) != 3 {
+		t.Fatalf("single-sided blocked vertical rev expected 3 symmetric waypoints, got %d: %+v", len(vPts), vPts)
+	}
+	if probs := vert.problems(); len(probs) > 0 {
+		t.Fatalf("single-sided blocked vertical rev expected zero problems, got %v", probs)
+	}
+}
