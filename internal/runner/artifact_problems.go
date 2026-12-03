@@ -109,64 +109,292 @@ func boardBezierSegment(a, b boardPoint, outSide, intoSide string, minHandle flo
 	return pts
 }
 
+const boardEdgeStub = 20.0
+
+func boardSideVertical(side string) bool {
+	return side == "top" || side == "bottom"
+}
+
+func boardOppositeSide(side string) string {
+	switch side {
+	case "left":
+		return "right"
+	case "right":
+		return "left"
+	case "top":
+		return "bottom"
+	default:
+		return "top"
+	}
+}
+
+func boardAxisSides(a, b boardPoint, vertical bool) (out, into string) {
+	if vertical {
+		if b.y >= a.y {
+			return "bottom", "top"
+		}
+		return "top", "bottom"
+	}
+	if b.x >= a.x {
+		return "right", "left"
+	}
+	return "left", "right"
+}
+
+func boardStepVertical(a, b boardPoint, fallback bool) bool {
+	dx, dy := math.Abs(b.x-a.x), math.Abs(b.y-a.y)
+	if dx < 0.5 && dy < 0.5 {
+		return fallback
+	}
+	return dy >= dx
+}
+
+func boardCleanWaypoints(points []boardPoint) []boardPoint {
+	out := make([]boardPoint, 0, len(points))
+	for _, p := range points {
+		if len(out) > 0 {
+			last := out[len(out)-1]
+			if math.Abs(last.x-p.x) < 0.5 && math.Abs(last.y-p.y) < 0.5 {
+				continue
+			}
+		}
+		out = append(out, p)
+	}
+	if len(out) == 0 && len(points) > 0 {
+		return points[:1]
+	}
+	return out
+}
+
+func boardSign(v float64) int {
+	if v > 0 {
+		return 1
+	}
+	if v < 0 {
+		return -1
+	}
+	return 0
+}
+
+// boardWaypointsMiddle mirrors @dou-ui/flow's middle(points): the midpoint of
+// the longest axis-aligned straight run when there is one, otherwise the middle
+// waypoint or the midpoint between the two middle ones.
+func boardWaypointsMiddle(points []boardPoint) boardPoint {
+	bestLen := 0.0
+	var bestMid boardPoint
+	hasBest := false
+	for i := 0; i < len(points)-1; {
+		start, next := points[i], points[i+1]
+		dx, dy := math.Abs(next.x-start.x), math.Abs(next.y-start.y)
+		if (dx < 0.5 && dy < 0.5) || (dx >= 0.5 && dy >= 0.5) {
+			i++
+			continue
+		}
+		vert := dx < 0.5
+		sign := boardSign(next.x - start.x)
+		if vert {
+			sign = boardSign(next.y - start.y)
+		}
+		end := i + 1
+		for end < len(points)-1 {
+			a, b := points[end], points[end+1]
+			aligned := math.Abs(b.y-a.y) < 0.5
+			step := b.x - a.x
+			if vert {
+				aligned = math.Abs(b.x-a.x) < 0.5
+				step = b.y - a.y
+			}
+			if !aligned || (math.Abs(step) >= 0.5 && boardSign(step) != sign) {
+				break
+			}
+			end++
+		}
+		finish := points[end]
+		length := math.Hypot(finish.x-start.x, finish.y-start.y)
+		if length > bestLen {
+			bestLen = length
+			bestMid = boardPoint{(start.x + finish.x) / 2, (start.y + finish.y) / 2}
+			hasBest = true
+		}
+		i = end
+	}
+	if hasBest {
+		return bestMid
+	}
+	a, b := points[(len(points)-1)/2], points[len(points)/2]
+	return boardPoint{(a.x + b.x) / 2, (a.y + b.y) / 2}
+}
+
+type boardThroughSegment struct {
+	from, to  boardPoint
+	out, into string
+	straight  bool
+}
+
+// boardThroughSegments mirrors @dou-ui/flow's throughSegments().
+func boardThroughSegments(first, last boardPoint, srcSide, dstSide string, raw []boardPoint) []boardThroughSegment {
+	points := boardCleanWaypoints(raw)
+	fallback := boardSideVertical(srcSide)
+	if len(points) == 1 {
+		v := boardStepVertical(first, last, fallback)
+		passOut, passInto := boardAxisSides(first, last, v)
+		return []boardThroughSegment{
+			{from: first, to: points[0], out: srcSide, into: passInto},
+			{from: points[0], to: last, out: passOut, into: dstSide},
+		}
+	}
+	all := make([]boardPoint, 0, len(points)+2)
+	all = append(all, first)
+	all = append(all, points...)
+	all = append(all, last)
+	segs := make([]boardThroughSegment, 0, len(all)-1)
+	for i := 1; i < len(all); i++ {
+		from, to := all[i-1], all[i]
+		v := boardStepVertical(from, to, fallback)
+		out, into := boardAxisSides(from, to, v)
+		middleSeg := i > 1 && i < len(all)-1
+		straight := middleSeg && ((v && math.Abs(from.x-to.x) < 0.5) || (!v && math.Abs(from.y-to.y) < 0.5))
+		segs = append(segs, boardThroughSegment{from: from, to: to, out: out, into: into, straight: straight})
+	}
+	for i := 1; i < len(segs)-1; i++ {
+		if segs[i].straight {
+			continue
+		}
+		if i > 1 && segs[i-1].straight {
+			segs[i].out = boardOppositeSide(segs[i-1].into)
+		}
+		if i < len(segs)-2 && segs[i+1].straight {
+			segs[i].into = boardOppositeSide(segs[i+1].out)
+		}
+	}
+	segs[0].out = srcSide
+	segs[0].into = boardOppositeSide(segs[1].out)
+	lastIdx := len(segs) - 1
+	segs[lastIdx].out = boardOppositeSide(segs[lastIdx-1].into)
+	segs[lastIdx].into = dstSide
+	return segs
+}
+
 func boardEdgeSample(first, last boardPoint, fromPort, toPort, route string, points []boardPoint) ([]boardPoint, boardPoint) {
 	srcSide, dstSide := boardPortSide(fromPort), boardPortSide(toPort)
-	vertical := srcSide == "top" || srcSide == "bottom"
 	if len(points) > 0 {
-		all := make([]boardPoint, 0, len(points)+2)
-		all = append(all, first)
-		all = append(all, points...)
-		all = append(all, last)
-		a, b := points[(len(points)-1)/2], points[len(points)/2]
-		labelAt := boardPoint{(a.x + b.x) / 2, (a.y + b.y) / 2}
+		labelAt := boardWaypointsMiddle(points)
 		switch route {
 		case "curve":
-			run := make([]boardPoint, 0, len(all)*6)
+			segs := boardThroughSegments(first, last, srcSide, dstSide, points)
+			run := make([]boardPoint, 0, len(segs)*6+1)
 			run = append(run, first)
-			for i := 1; i < len(all); i++ {
-				p0, p1 := all[i-1], all[i]
-				if ((vertical && math.Abs(p0.x-p1.x) < 0.5) || (!vertical && math.Abs(p0.y-p1.y) < 0.5)) && i > 1 && i < len(all)-1 {
-					run = append(run, p1)
+			for _, seg := range segs {
+				if seg.straight {
+					run = append(run, seg.to)
 					continue
 				}
-				var outSide, intoSide string
-				if vertical {
-					if p1.y >= p0.y {
-						outSide, intoSide = "bottom", "top"
-					} else {
-						outSide, intoSide = "top", "bottom"
-					}
-				} else {
-					if p1.x >= p0.x {
-						outSide, intoSide = "right", "left"
-					} else {
-						outSide, intoSide = "left", "right"
-					}
+				minHandle := 0.0
+				if seg.out == seg.into {
+					minHandle = boardEdgeStub * 2
 				}
-				if i == 1 {
-					outSide = srcSide
-				}
-				if i == len(all)-1 {
-					intoSide = dstSide
-				}
-				run = append(run, boardBezierSegment(p0, p1, outSide, intoSide, 0, 6)...)
+				run = append(run, boardBezierSegment(seg.from, seg.to, seg.out, seg.into, minHandle, 6)...)
 			}
 			return run, labelAt
 		case "elbow":
-			run := make([]boardPoint, 0, len(all)*3)
-			run = append(run, first)
-			for i := 1; i < len(all); i++ {
-				p0, p1 := all[i-1], all[i]
-				if vertical {
-					midY := (p0.y + p1.y) / 2
-					run = append(run, boardPoint{p0.x, midY}, boardPoint{p1.x, midY}, p1)
-				} else {
-					midX := (p0.x + p1.x) / 2
-					run = append(run, boardPoint{midX, p0.y}, boardPoint{midX, p1.y}, p1)
+			segs := boardThroughSegments(first, last, srcSide, dstSide, points)
+			out := make([]boardPoint, 0, len(segs)*4+1)
+			out = append(out, first)
+			for i, seg := range segs {
+				if seg.straight {
+					out = append(out, seg.to)
+					continue
 				}
+				a, b := seg.from, seg.to
+				aVert, bVert := boardSideVertical(seg.out), boardSideVertical(seg.into)
+				if aVert == bVert {
+					if seg.out == seg.into {
+						if aVert {
+							y := min(a.y, b.y) - boardEdgeStub
+							if seg.out == "bottom" {
+								y = max(a.y, b.y) + boardEdgeStub
+							}
+							out = append(out, boardPoint{a.x, y}, boardPoint{b.x, y}, b)
+						} else {
+							x := min(a.x, b.x) - boardEdgeStub
+							if seg.out == "right" {
+								x = max(a.x, b.x) + boardEdgeStub
+							}
+							out = append(out, boardPoint{x, a.y}, boardPoint{x, b.y}, b)
+						}
+					} else if aVert {
+						y := (a.y + b.y) / 2
+						out = append(out, boardPoint{a.x, y}, boardPoint{b.x, y}, b)
+					} else {
+						x := (a.x + b.x) / 2
+						out = append(out, boardPoint{x, a.y}, boardPoint{x, b.y}, b)
+					}
+					continue
+				}
+				corner := boardPoint{b.x, a.y}
+				if aVert {
+					corner = boardPoint{a.x, b.y}
+				}
+				da, db := boardPortOutward(seg.out), boardPortOutward(seg.into)
+				forwardA := (corner.x-a.x)*da.x + (corner.y-a.y)*da.y
+				forwardB := (corner.x-b.x)*db.x + (corner.y-b.y)*db.y
+				atStart, atEnd := i == 0, i == len(segs)-1
+				needA := forwardA < -0.5
+				if atStart {
+					needA = forwardA < 0.5
+				}
+				needB := forwardB < -0.5
+				if atEnd {
+					needB = forwardB < 0.5
+				}
+				if !needA && !needB {
+					out = append(out, corner, b)
+					continue
+				}
+				stubA, stubB := atStart && needA, atEnd && needB
+				a1, b1 := a, b
+				if stubA {
+					a1 = boardPoint{a.x + da.x*boardEdgeStub, a.y + da.y*boardEdgeStub}
+					out = append(out, a1)
+				}
+				if stubB {
+					b1 = boardPoint{b.x + db.x*boardEdgeStub, b.y + db.y*boardEdgeStub}
+				}
+				switch {
+				case needA && !needB:
+					if aVert {
+						mx := (a1.x + b.x) / 2
+						out = append(out, boardPoint{mx, a1.y}, boardPoint{mx, b.y})
+					} else {
+						my := (a1.y + b.y) / 2
+						out = append(out, boardPoint{a1.x, my}, boardPoint{b.x, my})
+					}
+				case !needA && needB:
+					if aVert {
+						my := (a.y + b1.y) / 2
+						out = append(out, boardPoint{a.x, my}, boardPoint{b1.x, my})
+					} else {
+						mx := (a.x + b1.x) / 2
+						out = append(out, boardPoint{mx, a.y}, boardPoint{mx, b1.y})
+					}
+				default:
+					if aVert {
+						out = append(out, boardPoint{b1.x, a1.y})
+					} else {
+						out = append(out, boardPoint{a1.x, b1.y})
+					}
+				}
+				if stubB {
+					out = append(out, b1)
+				}
+				out = append(out, b)
 			}
-			return run, labelAt
+			return out, labelAt
 		default:
+			all := make([]boardPoint, 0, len(points)+2)
+			all = append(all, first)
+			all = append(all, points...)
+			all = append(all, last)
 			return all, labelAt
 		}
 	}
@@ -192,15 +420,72 @@ func boardEdgeSample(first, last boardPoint, fromPort, toPort, route string, poi
 		}
 		return run, labelAt
 	case "elbow":
-		da, db := boardPortOutward(srcSide), boardPortOutward(dstSide)
-		if da.y != 0 && da.y == -db.y && (last.y-first.y)*da.y > 0 {
-			midY := (first.y + last.y) / 2
-			return []boardPoint{first, {first.x, midY}, {last.x, midY}, last}, boardPoint{(first.x + last.x) / 2, midY}
+		turned := boardSideVertical(srcSide) && boardSideVertical(dstSide)
+		flipPt := func(p boardPoint) boardPoint { return boardPoint{p.y, p.x} }
+		flipSide := func(side string) string {
+			switch side {
+			case "left":
+				return "top"
+			case "right":
+				return "bottom"
+			case "top":
+				return "left"
+			default:
+				return "right"
+			}
 		}
-		if da.x != 0 && da.x == -db.x && (last.x-first.x)*da.x > 0 {
-			midX := (first.x + last.x) / 2
-			return []boardPoint{first, {midX, first.y}, {midX, last.y}, last}, boardPoint{midX, (first.y + last.y) / 2}
+		s, t := first, last
+		sSide, tSide := srcSide, dstSide
+		if turned {
+			s, t = flipPt(first), flipPt(last)
+			sSide, tSide = flipSide(srcSide), flipSide(dstSide)
 		}
+		back := func(p boardPoint) boardPoint {
+			if turned {
+				return flipPt(p)
+			}
+			return p
+		}
+		ds, dt := boardPortOutward(sSide), boardPortOutward(tSide)
+		s1 := boardPoint{s.x + ds.x*boardEdgeStub, s.y + ds.y*boardEdgeStub}
+		t1 := boardPoint{t.x + dt.x*boardEdgeStub, t.y + dt.y*boardEdgeStub}
+		var pts []boardPoint
+		var label boardPoint
+		switch {
+		case ds.x != 0 && dt.x != 0 && ds.x == -dt.x && (t.x-s.x)*ds.x > 0:
+			mid := (s.x + t.x) / 2
+			pts = []boardPoint{s, {mid, s.y}, {mid, t.y}, t}
+			label = boardPoint{mid, (s.y + t.y) / 2}
+		case ds.x != 0 && dt.x != 0:
+			gap := math.Abs(s.y - t.y)
+			my := max(s.y, t.y) + boardEdgeStub*2
+			if gap >= boardEdgeStub*2 {
+				my = (s.y + t.y) / 2
+			}
+			x1, x2 := s1.x, t1.x
+			if ds.x == dt.x {
+				if ds.x > 0 {
+					x1 = max(s1.x, t1.x)
+				} else {
+					x1 = min(s1.x, t1.x)
+				}
+				x2 = x1
+			}
+			pts = []boardPoint{s, {x1, s.y}, {x1, my}, {x2, my}, {x2, t.y}, t}
+			label = boardPoint{(x1 + x2) / 2, my}
+		default:
+			corner := boardPoint{s1.x, t1.y}
+			if ds.x != 0 {
+				corner = boardPoint{t1.x, s1.y}
+			}
+			pts = []boardPoint{s, s1, corner, t1, t}
+			label = corner
+		}
+		out := make([]boardPoint, len(pts))
+		for i, p := range pts {
+			out[i] = back(p)
+		}
+		return out, back(label)
 	}
 	return []boardPoint{first, last}, boardPoint{(first.x + last.x) / 2, (first.y + last.y) / 2}
 }
