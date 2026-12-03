@@ -651,7 +651,8 @@ func (board *whiteboard) change(items, connectors []args, removeItems, removeEdg
 		if err := applyBoardItem(node, item, resolvedImages, resolvedPrototypes); err != nil {
 			return fmt.Errorf("item %q: %w", id, err)
 		}
-		if isNew || !hadPos || bounds(node) != beforeBox {
+		afterBox := bounds(node)
+		if isNew || !hadPos || afterBox.x != beforeBox.x || afterBox.y != beforeBox.y {
 			moved[id] = true
 		}
 	}

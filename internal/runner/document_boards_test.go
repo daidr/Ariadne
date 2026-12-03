@@ -361,7 +361,7 @@ func TestEmbeddedBoardEditPreservesDirectionAndWaypoints(t *testing.T) {
 	if strings.Contains(modelHoriz, `"direction"`) {
 		t.Fatalf("expected documentView to omit direction, got %s", modelHoriz)
 	}
-	// Grow node a's text (triggering moved["a"]) and change a connector label without specifying direction.
+	// Grow node a's text and change a connector label without specifying direction.
 	editedHorizView := strings.Replace(modelHoriz, "入口节点", "入口分发调度网关节点（扩展文本）", 1)
 	editedHorizView = strings.Replace(editedHorizView, "分支一", "路径 A", 1)
 	updatedHoriz, err := documentFromView(editedHorizView, storedHoriz, false)
@@ -375,6 +375,26 @@ func TestEmbeddedBoardEditPreservesDirectionAndWaypoints(t *testing.T) {
 	for _, edge := range ebHoriz.Board.Edges {
 		if text(objectField(edge, "source"), "port") != "right" || text(objectField(edge, "target"), "port") != "left-in" {
 			t.Fatalf("horizontal edit flipped port on %s: source=%v target=%v", text(edge, "id"), edge["source"], edge["target"])
+		}
+	}
+	// Adding a new diagonal branch connector or moving a node without specifying direction
+	// must route via inferred horizontal direction ("right") rather than falling back to "down".
+	var ebHorizNewEdge embeddedBoard
+	if err := json.Unmarshal([]byte(markdownParts(storedHoriz)[0].body), &ebHorizNewEdge); err != nil {
+		t.Fatal(err)
+	}
+	aBefore := bounds(boardItems(ebHorizNewEdge.Board.Nodes)["a"])
+	if err := ebHorizNewEdge.Board.change(
+		[]args{{"id": "a", "x": aBefore.x, "y": aBefore.y - 4}},
+		[]args{{"id": "e7", "from": "a", "to": "c", "label": "备用分支"}},
+		nil, nil, "", false, nil, nil,
+	); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"e1", "e2", "e3", "e7"} {
+		edge := boardItems(ebHorizNewEdge.Board.Edges)[id]
+		if text(objectField(edge, "source"), "port") != "right" || text(objectField(edge, "target"), "port") != "left-in" {
+			t.Fatalf("non-relayout horizontal reroute flipped port on %s: source=%v target=%v", id, edge["source"], edge["target"])
 		}
 	}
 	// Relayout without rewriting direction must keep horizontal orientation.
@@ -400,7 +420,8 @@ func TestEmbeddedBoardEditPreservesDirectionAndWaypoints(t *testing.T) {
 		}
 	}
 
-	// 2) Cyclic board edited without relayout: editing text/label must preserve outer-lane waypoints.
+	// 2) Cyclic board edited without relayout: editing endpoint text past default 160px width
+	//    and editing connector labels must preserve outer-lane waypoints without introducing crossings.
 	cyclicView := "```whiteboard\n" + `{
 		"direction": "down",
 		"items": [
@@ -428,7 +449,8 @@ func TestEmbeddedBoardEditPreservesDirectionAndWaypoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	modelCyclic := documentView(storedCyclic)
-	editedCyclicView := strings.Replace(modelCyclic, "预约重启", "计划重启", 1)
+	editedCyclicView := strings.Replace(modelCyclic, "等待活跃任务结束", "等待所有活跃任务结束", 1)
+	editedCyclicView = strings.Replace(editedCyclicView, "重置计时器", "重置安静窗口倒计时器", 1)
 	editedCyclicView = strings.Replace(editedCyclicView, "继续等待", "返回等待", 1)
 	updatedCyclic, err := documentFromView(editedCyclicView, storedCyclic, false)
 	if err != nil {
@@ -438,12 +460,16 @@ func TestEmbeddedBoardEditPreservesDirectionAndWaypoints(t *testing.T) {
 	if err := json.Unmarshal([]byte(markdownParts(updatedCyclic)[0].body), &ebCyclic); err != nil {
 		t.Fatal(err)
 	}
+	cyclicNodes := boardItems(ebCyclic.Board.Nodes)
+	if bounds(cyclicNodes["waiting"]).w <= 160 || bounds(cyclicNodes["reset"]).w <= 160 {
+		t.Fatalf("expected widened endpoint nodes > 160px, got waiting=%.1f reset=%.1f", bounds(cyclicNodes["waiting"]).w, bounds(cyclicNodes["reset"]).w)
+	}
 	cyclicEdges := boardItems(ebCyclic.Board.Edges)
 	if pts := boardEdgePoints(cyclicEdges["b5"]); len(pts) < 2 {
-		t.Fatalf("non-relayout edit wiped back-edge b5 waypoints: %+v", cyclicEdges["b5"])
+		t.Fatalf("non-relayout text-widening edit wiped back-edge b5 waypoints: %+v", cyclicEdges["b5"])
 	}
 	if pts := boardEdgePoints(cyclicEdges["b8"]); len(pts) < 2 {
-		t.Fatalf("non-relayout edit wiped skip-edge b8 waypoints: %+v", cyclicEdges["b8"])
+		t.Fatalf("non-relayout text-widening edit wiped skip-edge b8 waypoints: %+v", cyclicEdges["b8"])
 	}
 	if probs := ebCyclic.Board.problems(); len(probs) > 0 {
 		t.Fatalf("expected zero problems after non-relayout text/label edit, got %v", probs)
