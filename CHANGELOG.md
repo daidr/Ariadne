@@ -1,5 +1,19 @@
 # 更新日志
 
+## 0.1.0-alpha.31 (2026-12-03)
+
+- fix(whiteboard): 升级 DouUI 0.1.0-alpha.35 并对齐画板回边外侧选口与连线采样 (#310)
+- fix(whiteboard): 修复文档内嵌画板自动布局、连线选口、算高与提示词引导 (#308)
+- refactor(runner): 移除工具重复调用检测与 loopRepeats 配置 (#309)
+- perf(files): 外置内容寻址附件落盘、零拷贝范围下载与存量 BLOB 平滑迁移 (#307)
+- perf(streaming): 优化流式输出全链路预览解析、消息时间线与状态栏测量 (#303)
+- perf: 重型视图扩展性优化与 Lua 插件 VM 池化 (#304)
+- perf(backend): 优化工作区 Git 扫描、补全缓存、调度器与实时锁 (#306)
+- perf(pulse): 优化甘特图时间推进、增量文档缓存与并发轨共享提示 (#302)
+- perf(sqlite): 补充索引、查询投影、非阻塞 WAL 备份与异步 FTS5 追平 (#305)
+- fix(metrics): 修复多轮次、压缩后与中途插入场景下的 TTFT/TPS 计算偏差 (#300)
+- Merge pull request #298 from daidr/release/alpha
+
 ## 0.1.0-alpha.30 (2026-12-01)
 
 - feat(chat): 升级 dou-ui 0.1.0-alpha.34 并优化向上翻页滚动体验 (#299)
