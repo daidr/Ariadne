@@ -287,7 +287,6 @@ function fromProtoWorkLimits(value?: ProtoWorkLimits): Limits {
     commandOutput: value?.commandOutput ?? 0,
     compactShare: value?.compactShare ?? 0,
     modelRetries: value?.modelRetries ?? 0,
-    loopRepeats: value?.loopRepeats ?? 0,
   }
 }
 

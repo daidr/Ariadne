@@ -118,16 +118,14 @@ func runCommandDescription(shell process.Shell) string {
 }
 
 func (turn *turn) commandTools(shell process.Shell) []tool {
-	readOutput := specification("read_command_output", "Read the status and next page of output of one of your background commands. If more is available, use the same handle to continue.",
-		args{"handle": field("string"), "waitSeconds": args{"type": "integer", "description": "Seconds to wait for new output or completion while the command is running, up to 60."}}, []string{"handle"}, nil)
-	readOutput.poll = turn.readCommand
 	return []tool{
 		specification("run_command", runCommandDescription(shell),
 			args{"command": field("string"), "cwd": field("string"), "source": field("string"),
 				"timeoutSeconds": args{"type": "integer", "description": "Maximum execution time, even after the command moves to the background."},
 				"yieldSeconds":   args{"type": "integer", "description": "How long to wait for a foreground command before returning a background handle."},
 				"background":     field("boolean"), "keepForUser": field("boolean")}, []string{"command"}, turn.runCommand),
-		readOutput,
+		specification("read_command_output", "Read the status and next page of output of one of your background commands. If more is available, use the same handle to continue.",
+			args{"handle": field("string"), "waitSeconds": args{"type": "integer", "description": "Seconds to wait for new output or completion while the command is running, up to 60."}}, []string{"handle"}, turn.readCommand),
 		specification("stop_command", "Stop one of your background commands.",
 			args{"handle": field("string")}, []string{"handle"}, turn.stopCommand),
 	}
@@ -514,24 +512,14 @@ func formatOutput(output *background.Output, setup string, err error) (string, e
 	return text, nil
 }
 
-func (turn *turn) readCommand(ctx context.Context, input args) (string, repeatEffect, error) {
+func (turn *turn) readCommand(ctx context.Context, input args) (string, error) {
 	thread, err := turn.editable(ctx)
 	if err != nil {
-		return "", repeatTrack, err
+		return "", err
 	}
 	wait := time.Duration(min(background.MaxReadWait.Seconds(), max(0, asNumber(input["waitSeconds"]))) * float64(time.Second))
 	output, err := turn.Workspaces.Background.Read(ctx, thread.ID, text(input, "handle"), wait, 30000)
-	content, err := formatOutput(output, "", err)
-	if err != nil || output == nil {
-		return content, repeatTrack, err
-	}
-	if output.Text != "" || output.More || output.Missed > 0 {
-		return content, repeatProgress, nil
-	}
-	if output.Command.Result == nil && wait > 0 {
-		return content, repeatWait, nil
-	}
-	return content, repeatTrack, nil
+	return formatOutput(output, "", err)
 }
 
 func (turn *turn) stopCommand(ctx context.Context, input args) (string, error) {

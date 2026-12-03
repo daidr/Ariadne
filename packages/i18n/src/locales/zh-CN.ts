@@ -568,7 +568,6 @@ export const zhCN = {
   'error.modelRequest': '模型请求失败：{detail}',
   'error.modelRequestImages':
     '模型请求失败：{detail}。这次请求带了图片，如果这个模型看不了图片，在模型设置里关掉“看图片”',
-  'error.repeating': '同样的调用重复了 {count} 次，结果都没变，已停止',
   'error.compactionLoop':
     '上下文已连续压缩 {count} 次仍无实质进展（没有改动文件、更新产物或发出回复），这一回合已自动停止。可以补充指引后继续',
   'error.truncated':

@@ -145,21 +145,23 @@ message CommandRuleList {
 }
 
 message WorkLimits {
+  reserved 6;
+  reserved "loop_repeats";
   int32 command_timeout = 1;
   int32 command_timeout_max = 2;
   int32 command_output = 3;
   double compact_share = 4;
   int32 model_retries = 5;
-  int32 loop_repeats = 6;
 }
 
 message WorkLimitsInput {
+  reserved 6;
+  reserved "loop_repeats";
   optional int32 command_timeout = 1;
   optional int32 command_timeout_max = 2;
   optional int32 command_output = 3;
   optional double compact_share = 4;
   optional int32 model_retries = 5;
-  optional int32 loop_repeats = 6;
 }
 
 message WorkSettings {

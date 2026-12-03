@@ -761,4 +761,25 @@ func TestDefaultCompactShare(t *testing.T) {
 	if got, _ := number(limits["compactShare"]); got != 0.75 {
 		t.Fatalf("default compactShare = %v, want 0.75", got)
 	}
+	if _, exists := limits["loopRepeats"]; exists {
+		t.Fatalf("unexpected legacy loopRepeats limit: %#v", limits)
+	}
+}
+
+func TestLegacyLoopRepeatsIgnoredOnLoad(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"limits":{"commandTimeout":90,"loopRepeats":4}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits := object(store.Current()["limits"])
+	if got, _ := number(limits["commandTimeout"]); got != 90 {
+		t.Fatalf("commandTimeout = %v, want 90", got)
+	}
+	if _, exists := limits["loopRepeats"]; exists {
+		t.Fatalf("legacy loopRepeats should be dropped on normalize, got %#v", limits)
+	}
 }

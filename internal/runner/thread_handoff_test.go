@@ -130,8 +130,7 @@ func TestCoordinatorCanRecoverFromInvalidThreadReferences(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = agent.execute(ctx, tools, []sdk.ToolCall{{ID: id, Name: name, Arguments: string(data)}})
-		if err != nil {
+		if err := agent.execute(ctx, tools, []sdk.ToolCall{{ID: id, Name: name, Arguments: string(data)}}); err != nil {
 			t.Fatal(err)
 		}
 		transcript, err := repo.ListTranscript(ctx, project.CoordinatorID, core.TranscriptOptions{})
