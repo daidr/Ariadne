@@ -244,6 +244,8 @@ func TestToolSchemasDocumentPlanSequencingAndReviewEnums(t *testing.T) {
 	createDocument := findTool(threadTools, "create_document")
 	if !strings.Contains(createDocument.spec.Description, "Documents do not render Mermaid") ||
 		!strings.Contains(createDocument.spec.Description, "whiteboard code fence") ||
+		!strings.Contains(createDocument.spec.Description, `direction: "down"|"right"`) ||
+		!strings.Contains(createDocument.spec.Description, `route: "curve"|"elbow"|"straight"`) ||
 		!strings.Contains(createDocument.spec.Description, "```ask") ||
 		!strings.Contains(createDocument.spec.Description, "```ref") {
 		t.Errorf("create_document description missing Mermaid/whiteboard/ask/ref guidance: %q", createDocument.spec.Description)
@@ -262,7 +264,9 @@ func TestToolSchemasDocumentPlanSequencingAndReviewEnums(t *testing.T) {
 	}
 	updateDocument := findTool(threadTools, "update_document")
 	if !strings.Contains(updateDocument.spec.Description, "Documents do not render Mermaid") ||
-		!strings.Contains(updateDocument.spec.Description, "whiteboard code fence") {
+		!strings.Contains(updateDocument.spec.Description, "whiteboard code fence") ||
+		!strings.Contains(updateDocument.spec.Description, `direction "down"|"right"`) ||
+		!strings.Contains(updateDocument.spec.Description, "layout problems") {
 		t.Errorf("update_document description missing Mermaid/whiteboard guidance: %q", updateDocument.spec.Description)
 	}
 	reportProps := objectField(reportTool.spec.Parameters, "properties")

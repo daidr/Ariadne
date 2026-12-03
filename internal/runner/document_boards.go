@@ -471,7 +471,21 @@ func rewriteEmbeddedBoard(stored embeddedBoard, spec boardFenceSpec) (string, er
 				left, right = min(left, box.x), max(right, box.x+box.w)
 				top, bottom = min(top, box.y), max(bottom, box.y+box.h)
 			}
-			stored.Height = int(math.Round(min(480, max(160, (bottom-top)*min(1, 632/max(1, right-left))+48))))
+			for _, edge := range board.Edges {
+				padX, padY := 12.0, 12.0
+				if label := text(edge, "label"); label != "" {
+					padX = max(padX, min(90.0, (boardTextWidth(label, 12)+18)/2))
+					padY = max(padY, 16.0)
+				}
+				for _, pt := range boardEdgePoints(edge) {
+					left, right = min(left, pt.x-padX), max(right, pt.x+padX)
+					top, bottom = min(top, pt.y-padY), max(bottom, pt.y+padY)
+				}
+			}
+			const previewInnerWidth = 688.0 // 48em (~768px) reading column minus 2*40px fit padding
+			const previewPaddingY = 88.0    // 2*40px fit padding plus breathing room for curves/labels
+			scale := min(1.0, previewInnerWidth/max(1.0, right-left))
+			stored.Height = int(math.Round(min(520.0, max(200.0, (bottom-top)*scale+previewPaddingY))))
 		}
 	}
 	raw, err := jsonutil.Encode(stored)

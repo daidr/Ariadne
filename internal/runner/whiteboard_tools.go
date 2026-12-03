@@ -708,17 +708,23 @@ func (board *whiteboard) change(items, connectors []args, removeItems, removeEdg
 		edge["data"] = data
 		touched[id] = true
 	}
-	waypoints, relaid, err := board.layout(nodes, direction, relayout)
+	routes, resolvedDirection, relaid, err := board.layout(nodes, direction, relayout)
 	if err != nil {
 		return err
 	}
 	for _, edge := range board.Edges {
+		id := text(edge, "id")
 		from, to := boardEndpoint(edge, "source"), boardEndpoint(edge, "target")
-		if relaid || touched[text(edge, "id")] || moved[from] || moved[to] {
-			fromPort, toPort := boardPorts(nodes[from], nodes[to])
+		if relaid || touched[id] || moved[from] || moved[to] {
 			delete(edge, "points")
-			if route := waypoints[[2]string{from, to}]; len(route) != 0 {
-				edge["points"] = route
+			var fromPort, toPort string
+			if route, ok := routes[id]; ok {
+				fromPort, toPort = route.fromPort, route.toPort
+				if len(route.points) != 0 {
+					edge["points"] = route.points
+				}
+			} else {
+				fromPort, toPort = boardPorts(nodes[from], nodes[to], resolvedDirection)
 			}
 			objectField(edge, "source")["port"], objectField(edge, "target")["port"] = fromPort, toPort
 		}
@@ -759,9 +765,25 @@ func (a boardBox) touches(b boardBox) bool {
 	return a.x < b.x+b.w+20 && b.x < a.x+a.w+20 && a.y < b.y+b.h+20 && b.y < a.y+a.h+20
 }
 
-func boardPorts(from, to args) (string, string) {
+func boardPorts(from, to args, direction string) (string, string) {
 	a, b := bounds(from), bounds(to)
 	dx, dy := b.x+b.w/2-a.x-a.w/2, b.y+b.h/2-a.y-a.h/2
+	switch direction {
+	case "down":
+		if b.y >= a.y+a.h {
+			return "bottom", "top-in"
+		}
+		if a.y >= b.y+b.h {
+			return "top", "bottom-in"
+		}
+	case "right":
+		if b.x >= a.x+a.w {
+			return "right", "left-in"
+		}
+		if a.x >= b.x+b.w {
+			return "left", "right-in"
+		}
+	}
 	switch {
 	case math.Abs(dx) >= math.Abs(dy) && dx >= 0:
 		return "right", "left-in"
@@ -774,7 +796,7 @@ func boardPorts(from, to args) (string, string) {
 	}
 }
 
-func (board *whiteboard) layout(nodes map[string]args, direction string, relayout bool) (map[[2]string][]args, bool, error) {
+func (board *whiteboard) layout(nodes map[string]args, direction string, relayout bool) (map[string]boardEdgeRoute, string, bool, error) {
 	if direction == "" {
 		direction = "down"
 		right, down := 0, 0
@@ -807,7 +829,7 @@ func (board *whiteboard) layout(nodes map[string]args, direction string, relayou
 		}
 	}
 	if len(pending) > 0 && (relayout || len(pending) == len(board.Nodes)) {
-		return board.layOutRanks(pending, nodes, boxes, direction), true, nil
+		return board.layOutRanks(pending, nodes, boxes, direction), direction, true, nil
 	}
 	incoming := map[string][]args{}
 	for _, edge := range board.Edges {
@@ -842,7 +864,7 @@ func (board *whiteboard) layout(nodes map[string]args, direction string, relayou
 		}
 		for attempt := 0; ; attempt++ {
 			if attempt > len(boxes) {
-				return nil, false, errors.New("could not find space to place a board item")
+				return nil, direction, false, errors.New("could not find space to place a board item")
 			}
 			hit := false
 			for _, box := range boxes {
@@ -863,5 +885,5 @@ func (board *whiteboard) layout(nodes map[string]args, direction string, relayou
 		boxes = append(boxes, at)
 		placed[id] = true
 	}
-	return nil, false, nil
+	return nil, direction, false, nil
 }

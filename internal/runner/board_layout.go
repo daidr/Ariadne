@@ -171,17 +171,69 @@ func boardLineCount(content string, font, width float64) float64 {
 	return total
 }
 
+type boardEdgeRoute struct {
+	fromPort string
+	toPort   string
+	points   []args
+}
+
+type boardOuterLane struct {
+	loMajor   float64
+	hiMajor   float64
+	crossPos  float64
+	crossHalf float64
+}
+
 func boardRankGap(label, direction string) float64 {
-	if direction == "down" || label == "" {
+	if label == "" {
 		return 80
+	}
+	if direction == "down" {
+		return 104
 	}
 	return max(80, min(200, boardTextWidth(label, 13)+14)+48)
 }
 
-func (board *whiteboard) layOutRanks(movable []string, nodes map[string]args, fixed []boardBox, direction string) map[[2]string][]args {
+func boardLabelCrossHalf(label string, horizontal bool) float64 {
+	if label == "" {
+		return 0
+	}
+	if horizontal {
+		return 14
+	}
+	return min(90.0, (boardTextWidth(label, 12)+18)/2)
+}
+
+func boardEdgePoints(edge args) []boardPoint {
+	switch raw := edge["points"].(type) {
+	case []args:
+		n := min(len(raw), 256)
+		pts := make([]boardPoint, 0, n)
+		for _, at := range raw[:n] {
+			pts = append(pts, boardPoint{asNumber(at["x"]), asNumber(at["y"])})
+		}
+		return pts
+	case []any:
+		n := min(len(raw), 256)
+		pts := make([]boardPoint, 0, n)
+		for _, entry := range raw[:n] {
+			if at, ok := entry.(args); ok {
+				pts = append(pts, boardPoint{asNumber(at["x"]), asNumber(at["y"])})
+			}
+		}
+		return pts
+	}
+	return nil
+}
+
+func (board *whiteboard) layOutRanks(movable []string, nodes map[string]args, fixed []boardBox, direction string) map[string]boardEdgeRoute {
+	routes := map[string]boardEdgeRoute{}
+	if len(movable) == 0 {
+		return routes
+	}
 	included := map[string]bool{}
-	ranks, incoming := map[string]int{}, map[string]int{}
-	adjacent := map[string][]string{}
+	inDegree := map[string]int{}
+	adj := map[string][]string{}
 	var origin boardPoint
 	hasOrigin := false
 	for _, id := range movable {
@@ -197,37 +249,103 @@ func (board *whiteboard) layOutRanks(movable []string, nodes map[string]args, fi
 			}
 		}
 	}
-	gap := 80.0
 	unique := map[[2]string]bool{}
 	for _, edge := range board.Edges {
 		from, to := boardEndpoint(edge, "source"), boardEndpoint(edge, "target")
 		pair := [2]string{from, to}
 		if from != to && included[from] && included[to] && !unique[pair] {
 			unique[pair] = true
-			incoming[to]++
-			adjacent[from] = append(adjacent[from], to)
+			inDegree[to]++
+			adj[from] = append(adj[from], to)
 		}
-		gap = max(gap, boardRankGap(text(edge, "label"), direction))
 	}
-	// The original item order breaks a cycle and orders items within a rank.
-	// No user connector is removed from the document.
-	left := slices.Clone(movable)
-	for len(left) != 0 {
-		i := slices.IndexFunc(left, func(id string) bool { return incoming[id] == 0 })
-		id := left[max(0, i)]
-		left = slices.Delete(left, max(0, i), max(0, i)+1)
-		included[id] = false
-		for _, to := range adjacent[id] {
-			if included[to] {
-				incoming[to]--
-				ranks[to] = max(ranks[to], ranks[id]+1)
+
+	// Break cycles via DFS starting from natural zero-indegree sources so back-edges
+	// (retries, loops, rework) are identified accurately regardless of JSON item order.
+	state := map[string]int{}
+	order := make([]string, 0, len(movable))
+	backEdges := map[[2]string]bool{}
+	var visit func(string)
+	visit = func(id string) {
+		state[id] = 1
+		for _, next := range adj[id] {
+			switch state[next] {
+			case 1:
+				backEdges[[2]string{id, next}] = true
+			case 0:
+				visit(next)
 			}
 		}
+		state[id] = 2
+		order = append(order, id)
 	}
-	rows := make([][]string, len(movable))
 	for _, id := range movable {
-		rows[ranks[id]] = append(rows[ranks[id]], id)
+		if inDegree[id] == 0 && state[id] == 0 {
+			visit(id)
+		}
 	}
+	for _, id := range movable {
+		if state[id] == 0 {
+			visit(id)
+		}
+	}
+	slices.Reverse(order)
+
+	dagPreds := map[string][]string{}
+	dagSuccs := map[string][]string{}
+	for _, id := range order {
+		for _, next := range adj[id] {
+			if backEdges[[2]string{id, next}] {
+				continue
+			}
+			dagSuccs[id] = append(dagSuccs[id], next)
+			dagPreds[next] = append(dagPreds[next], id)
+		}
+	}
+	ranks := map[string]int{}
+	for _, id := range order {
+		r := 0
+		for _, pred := range dagPreds[id] {
+			r = max(r, ranks[pred]+1)
+		}
+		ranks[id] = r
+	}
+	// Pull pure source nodes closer to their earliest successor to avoid unnecessary long skip edges.
+	for i := len(order) - 1; i >= 0; i-- {
+		id := order[i]
+		succs := dagSuccs[id]
+		if len(dagPreds[id]) != 0 || len(succs) == 0 {
+			continue
+		}
+		earliest := ranks[succs[0]]
+		for _, s := range succs[1:] {
+			earliest = min(earliest, ranks[s])
+		}
+		if earliest > 0 {
+			ranks[id] = earliest - 1
+		}
+	}
+
+	maxRank := 0
+	for _, id := range movable {
+		maxRank = max(maxRank, ranks[id])
+	}
+	rawRows := make([][]string, maxRank+1)
+	for _, id := range movable {
+		rawRows[ranks[id]] = append(rawRows[ranks[id]], id)
+	}
+	var rows [][]string
+	for _, ids := range rawRows {
+		if len(ids) == 0 {
+			continue
+		}
+		newRank := len(rows)
+		for _, id := range ids {
+			ranks[id] = newRank
+		}
+		rows = append(rows, ids)
+	}
+
 	horizontal := direction == "right"
 	if len(unique) == 0 {
 		// Pack disconnected items into rows of a usable width.
@@ -238,84 +356,462 @@ func (board *whiteboard) layOutRanks(movable []string, nodes map[string]args, fi
 			maxBreadth = max(maxBreadth, cross)
 		}
 		rowWidth := max(maxBreadth, math.Sqrt(total*16/9))
-		rows = make([][]string, len(movable))
+		rows = nil
 		var used float64
-		row := 0
 		for _, id := range movable {
 			_, cross := boardAxes(bounds(nodes[id]), horizontal)
-			if used > 0 && used+cross > rowWidth {
-				row++
+			if len(rows) == 0 || (used > 0 && used+cross > rowWidth) {
+				rows = append(rows, nil)
 				used = 0
 			}
+			row := len(rows) - 1
 			rows[row] = append(rows[row], id)
+			ranks[id] = row
 			used += cross + 40
 		}
+	} else {
+		rows = minimizeBoardCrossings(rows, ranks, unique, movable)
 	}
+
+	const crossGap = 48.0
+	rankGaps := make([]float64, len(rows))
+	for i := range rankGaps {
+		rankGaps[i] = 80
+	}
+	for _, edge := range board.Edges {
+		from, to := boardEndpoint(edge, "source"), boardEndpoint(edge, "target")
+		if from == to || !included[from] || !included[to] {
+			continue
+		}
+		diff := ranks[to] - ranks[from]
+		if diff == 1 || diff == -1 {
+			g := min(ranks[from], ranks[to])
+			rankGaps[g] = max(rankGaps[g], boardRankGap(text(edge, "label"), direction))
+		}
+	}
+
 	widths := make([]float64, len(rows))
 	var widest float64
 	for rank, ids := range rows {
 		for _, id := range ids {
-			box := bounds(nodes[id])
-			_, cross := boardAxes(box, horizontal)
-			widths[rank] += cross + 40
+			_, cross := boardAxes(bounds(nodes[id]), horizontal)
+			widths[rank] += cross
+		}
+		if len(ids) > 1 {
+			widths[rank] += crossGap * float64(len(ids)-1)
 		}
 		widest = max(widest, widths[rank])
 	}
 	offsets := make([]float64, len(rows))
+	thicknesses := make([]float64, len(rows))
+	gapMids := make([]float64, len(rows))
+	rankMinCross := make([]float64, len(rows))
+	rankMaxCross := make([]float64, len(rows))
 	major := 0.0
 	for rank, ids := range rows {
-		if len(ids) == 0 {
-			break
-		}
 		offsets[rank] = major
-		cross, thickness := (widest-widths[rank])/2, 0.0
+		thickness := 0.0
+		for _, id := range ids {
+			size, _ := boardAxes(bounds(nodes[id]), horizontal)
+			thickness = max(thickness, size)
+		}
+		thicknesses[rank] = thickness
+		startCross := (widest - widths[rank]) / 2
+		rankMinCross[rank] = startCross
+		cross := startCross
 		for _, id := range ids {
 			node := nodes[id]
 			size, breadth := boardAxes(bounds(node), horizontal)
-			writeBoardPosition(node, major, cross, horizontal)
-			thickness = max(thickness, size)
-			cross += breadth + 40
+			nodeMajor := major + (thickness-size)/2
+			writeBoardPosition(node, nodeMajor, cross, horizontal)
+			cross += breadth + crossGap
 		}
-		major += thickness + gap
+		rankMaxCross[rank] = startCross + widths[rank]
+		gapMids[rank] = major + thickness + rankGaps[rank]/2
+		major += thickness + rankGaps[rank]
 	}
+
+	fwdFrom, fwdTo := "bottom", "top-in"
+	revFrom, revTo := "top", "bottom-in"
+	if horizontal {
+		fwdFrom, fwdTo = "right", "left-in"
+		revFrom, revTo = "left", "right-in"
+	}
+
+	var nearLanes, farLanes []boardOuterLane
+	allocateOuterLane := func(loRank, hiRank int, loMajor, hiMajor, midCross, crossHalf float64) float64 {
+		overlaps := func(lanes []boardOuterLane) int {
+			count := 0
+			for _, l := range lanes {
+				if l.loMajor <= hiMajor+16 && loMajor-16 <= l.hiMajor {
+					count++
+				}
+			}
+			return count
+		}
+		center := widest / 2
+		side := "far"
+		if midCross < center-1 {
+			side = "near"
+		} else if midCross > center+1 {
+			side = "far"
+		} else if overlaps(farLanes) > 0 && overlaps(nearLanes) < overlaps(farLanes) {
+			side = "near"
+		}
+
+		spanLo, spanHi := loRank+1, hiRank-1
+		if spanLo > spanHi {
+			spanLo, spanHi = loRank, hiRank
+		}
+		spanMin, spanMax := rankMinCross[spanLo], rankMaxCross[spanLo]
+		for r := spanLo + 1; r <= spanHi; r++ {
+			spanMin = min(spanMin, rankMinCross[r])
+			spanMax = max(spanMax, rankMaxCross[r])
+		}
+		clearance := max(36.0, crossHalf+18.0)
+		if side == "near" {
+			pos := min(midCross, spanMin-clearance)
+			for changed := true; changed; {
+				changed = false
+				for _, l := range nearLanes {
+					if l.loMajor <= hiMajor+16 && loMajor-16 <= l.hiMajor {
+						need := l.crossPos - l.crossHalf - crossHalf - 24
+						if pos > need {
+							pos = need
+							changed = true
+						}
+					}
+				}
+			}
+			nearLanes = append(nearLanes, boardOuterLane{loMajor, hiMajor, pos, crossHalf})
+			return pos
+		}
+		pos := max(midCross, spanMax+clearance)
+		for changed := true; changed; {
+			changed = false
+			for _, l := range farLanes {
+				if l.loMajor <= hiMajor+16 && loMajor-16 <= l.hiMajor {
+					need := l.crossPos + l.crossHalf + crossHalf + 24
+					if pos < need {
+						pos = need
+						changed = true
+					}
+				}
+			}
+		}
+		farLanes = append(farLanes, boardOuterLane{loMajor, hiMajor, pos, crossHalf})
+		return pos
+	}
+
+	pairCount := map[[2]string]int{}
+	for _, edge := range board.Edges {
+		id := text(edge, "id")
+		from, to := boardEndpoint(edge, "source"), boardEndpoint(edge, "target")
+		if from == to || !included[from] || !included[to] {
+			continue
+		}
+		rFrom, rTo := ranks[from], ranks[to]
+		diff := rTo - rFrom
+		seen := pairCount[[2]string{from, to}]
+		pairCount[[2]string{from, to}] = seen + 1
+		crossHalf := boardLabelCrossHalf(text(edge, "label"), horizontal)
+		fromCenter := boardCrossCenter(bounds(nodes[from]), horizontal)
+		toCenter := boardCrossCenter(bounds(nodes[to]), horizontal)
+		midCross := (fromCenter + toCenter) / 2
+
+		switch {
+		case diff == 1 && seen == 0:
+			routes[id] = boardEdgeRoute{fromPort: fwdFrom, toPort: fwdTo}
+		case diff >= 2:
+			p0Major, p1Major := gapMids[rFrom], gapMids[rTo-1]
+			lane := allocateOuterLane(rFrom, rTo, p0Major, p1Major, midCross, crossHalf)
+			routes[id] = boardEdgeRoute{
+				fromPort: fwdFrom,
+				toPort:   fwdTo,
+				points: []args{
+					makeBoardWaypoint(p0Major, lane, horizontal),
+					makeBoardWaypoint(p1Major, lane, horizontal),
+				},
+			}
+		case diff <= -2:
+			p0Major, p1Major := gapMids[rFrom-1], gapMids[rTo]
+			lane := allocateOuterLane(rTo, rFrom, p1Major, p0Major, midCross, crossHalf)
+			routes[id] = boardEdgeRoute{
+				fromPort: revFrom,
+				toPort:   revTo,
+				points: []args{
+					makeBoardWaypoint(p0Major, lane, horizontal),
+					makeBoardWaypoint(p1Major, lane, horizontal),
+				},
+			}
+		case diff == -1:
+			if unique[[2]string{to, from}] || seen > 0 {
+				gapMajor := gapMids[rTo]
+				lane := allocateOuterLane(rTo, rFrom, gapMajor, gapMajor, midCross, crossHalf)
+				routes[id] = boardEdgeRoute{
+					fromPort: revFrom,
+					toPort:   revTo,
+					points:   []args{makeBoardWaypoint(gapMajor, lane, horizontal)},
+				}
+			} else {
+				routes[id] = boardEdgeRoute{fromPort: revFrom, toPort: revTo}
+			}
+		case diff == 1 && seen > 0:
+			gapMajor := gapMids[rFrom]
+			lane := allocateOuterLane(rFrom, rTo, gapMajor, gapMajor, midCross, crossHalf)
+			routes[id] = boardEdgeRoute{
+				fromPort: fwdFrom,
+				toPort:   fwdTo,
+				points:   []args{makeBoardWaypoint(gapMajor, lane, horizontal)},
+			}
+		default:
+			fromPort, toPort := boardPorts(nodes[from], nodes[to], direction)
+			routes[id] = boardEdgeRoute{fromPort: fromPort, toPort: toPort}
+		}
+	}
+
+	firstBox := bounds(nodes[movable[0]])
+	minX, minY := firstBox.x, firstBox.y
+	maxX, maxY := firstBox.x+firstBox.w, firstBox.y+firstBox.h
+	for _, id := range movable[1:] {
+		box := bounds(nodes[id])
+		minX, minY = min(minX, box.x), min(minY, box.y)
+		maxX, maxY = max(maxX, box.x+box.w), max(maxY, box.y+box.h)
+	}
+	for _, route := range routes {
+		for _, pt := range route.points {
+			px, py := asNumber(pt["x"]), asNumber(pt["y"])
+			minX, minY = min(minX, px), min(minY, py)
+			maxX, maxY = max(maxX, px), max(maxY, py)
+		}
+	}
+
 	// Keep user media and drawings where they were. Put the graph below any
 	// fixed content that would overlap it.
-	area := boardBox{x: origin.x, y: origin.y, w: widest, h: major}
-	if horizontal {
-		area.w, area.h = area.h, area.w
-	}
-	if slices.ContainsFunc(fixed, area.overlaps) {
-		for _, box := range fixed {
-			area.y = max(area.y, box.y+box.h+80)
+	shiftX, shiftY := -min(0.0, minX), -min(0.0, minY)
+	if hasOrigin || len(fixed) > 0 {
+		shiftX, shiftY = origin.x-min(0.0, minX), origin.y-min(0.0, minY)
+		area := boardBox{x: minX + shiftX, y: minY + shiftY, w: maxX - minX, h: maxY - minY}
+		if slices.ContainsFunc(fixed, area.overlaps) {
+			targetY := area.y
+			for _, box := range fixed {
+				targetY = max(targetY, box.y+box.h+80)
+			}
+			shiftY = targetY - minY
 		}
 	}
 	for _, id := range movable {
 		node := nodes[id]
-		node["x"], node["y"] = asNumber(node["x"])+area.x, asNumber(node["y"])+area.y
+		node["x"], node["y"] = math.Round(asNumber(node["x"])+shiftX), math.Round(asNumber(node["y"])+shiftY)
 	}
-	waypoints := map[[2]string][]args{}
-	lanes := map[int]int{}
-	for _, edge := range board.Edges {
-		from, to := boardEndpoint(edge, "source"), boardEndpoint(edge, "target")
-		pair := [2]string{from, to}
-		if !unique[pair] || ranks[to]-ranks[from] < 2 {
-			continue
+	for id, route := range routes {
+		for _, pt := range route.points {
+			pt["x"], pt["y"] = math.Round(asNumber(pt["x"])+shiftX), math.Round(asNumber(pt["y"])+shiftY)
 		}
-		// Long connectors pass outside the intermediate ranks, where they
-		// cannot cross a box. Offset each connector that shares the same gap.
-		first, last := ranks[from]+1, ranks[to]
-		lanes[first]++
-		lane := widest + 16*float64(lanes[first])
-		ends := [2]float64{offsets[first] - gap/2, offsets[last] - gap/2}
-		for _, major := range ends {
-			point := args{}
-			writeBoardPosition(point, major, lane, horizontal)
-			point["x"], point["y"] = asNumber(point["x"])+area.x, asNumber(point["y"])+area.y
-			waypoints[pair] = append(waypoints[pair], point)
-		}
-		delete(unique, pair)
+		routes[id] = route
 	}
-	return waypoints
+	return routes
+}
+
+type boardNeighbor struct {
+	id     string
+	rank   int
+	weight float64
+}
+
+func minimizeBoardCrossings(rows [][]string, ranks map[string]int, unique map[[2]string]bool, movable []string) [][]string {
+	if len(rows) <= 1 {
+		return rows
+	}
+	origIdx := make(map[string]int, len(movable))
+	for i, id := range movable {
+		origIdx[id] = i
+	}
+	adjSuccs := map[string][]string{}
+	adjPreds := map[string][]string{}
+	incident := map[string][]boardNeighbor{}
+	for pair := range unique {
+		u, v := pair[0], pair[1]
+		ru, rv := ranks[u], ranks[v]
+		w := 0.35
+		if rv-ru == 1 {
+			adjSuccs[u] = append(adjSuccs[u], v)
+			adjPreds[v] = append(adjPreds[v], u)
+			w = 1.0
+		} else if ru-rv == 1 {
+			w = 0.5
+		}
+		incident[u] = append(incident[u], boardNeighbor{id: v, rank: rv, weight: w})
+		incident[v] = append(incident[v], boardNeighbor{id: u, rank: ru, weight: w})
+	}
+
+	cloneRows := func(src [][]string) [][]string {
+		dst := make([][]string, len(src))
+		for i, layer := range src {
+			dst[i] = slices.Clone(layer)
+		}
+		return dst
+	}
+	computeRel := func(cur [][]string) (map[string]int, map[string]float64) {
+		idx := make(map[string]int, len(movable))
+		rel := make(map[string]float64, len(movable))
+		for _, layer := range cur {
+			n := float64(len(layer))
+			for i, id := range layer {
+				idx[id] = i
+				rel[id] = (float64(i) + 0.5) / n
+			}
+		}
+		return idx, rel
+	}
+	pairCross := func(u, v []string, pos map[string]int) int {
+		count := 0
+		for _, a := range u {
+			ia, okA := pos[a]
+			if !okA {
+				continue
+			}
+			for _, b := range v {
+				if ib, okB := pos[b]; okB && ia > ib {
+					count++
+				}
+			}
+		}
+		return count
+	}
+	evaluate := func(cur [][]string) (int, float64) {
+		pos, rel := computeRel(cur)
+		crossings := 0
+		for r := 0; r < len(cur)-1; r++ {
+			layer := cur[r]
+			for i := 0; i < len(layer); i++ {
+				for j := i + 1; j < len(layer); j++ {
+					crossings += pairCross(adjSuccs[layer[i]], adjSuccs[layer[j]], pos)
+				}
+			}
+		}
+		disp := 0.0
+		for pair := range unique {
+			disp += math.Abs(rel[pair[0]] - rel[pair[1]])
+		}
+		return crossings, disp
+	}
+	transpose := func(cur [][]string) {
+		pos, rel := computeRel(cur)
+		for pass := 0; pass < 6; pass++ {
+			improved := false
+			for _, layer := range cur {
+				n := float64(len(layer))
+				for i := 0; i < len(layer)-1; i++ {
+					u, v := layer[i], layer[i+1]
+					beforeCross := pairCross(adjPreds[u], adjPreds[v], pos) + pairCross(adjSuccs[u], adjSuccs[v], pos)
+					afterCross := pairCross(adjPreds[v], adjPreds[u], pos) + pairCross(adjSuccs[v], adjSuccs[u], pos)
+					if afterCross > beforeCross {
+						continue
+					}
+					swap := afterCross < beforeCross
+					if !swap {
+						ru, rv := rel[u], rel[v]
+						beforeDisp, afterDisp := 0.0, 0.0
+						for _, nb := range incident[u] {
+							if nb.id == v {
+								continue
+							}
+							beforeDisp += nb.weight * math.Abs(ru-rel[nb.id])
+							afterDisp += nb.weight * math.Abs(rv-rel[nb.id])
+						}
+						for _, nb := range incident[v] {
+							if nb.id == u {
+								continue
+							}
+							beforeDisp += nb.weight * math.Abs(rv-rel[nb.id])
+							afterDisp += nb.weight * math.Abs(ru-rel[nb.id])
+						}
+						if afterDisp < beforeDisp-1e-6 {
+							swap = true
+						}
+					}
+					if !swap {
+						continue
+					}
+					layer[i], layer[i+1] = v, u
+					pos[v], pos[u] = i, i+1
+					rel[v], rel[u] = (float64(i)+0.5)/n, (float64(i+1)+0.5)/n
+					improved = true
+				}
+			}
+			if !improved {
+				break
+			}
+		}
+	}
+
+	cur := cloneRows(rows)
+	best := cloneRows(cur)
+	bestCross, bestDisp := evaluate(cur)
+	for sweep := 0; sweep < 6; sweep++ {
+		_, rel := computeRel(cur)
+		downward := sweep%2 == 0
+		start, end, step := 1, len(cur), 1
+		if !downward {
+			start, end, step = len(cur)-2, -1, -1
+		}
+		for r := start; r != end; r += step {
+			layer := cur[r]
+			if len(layer) <= 1 {
+				continue
+			}
+			scores := make(map[string]float64, len(layer))
+			for _, id := range layer {
+				sum, wsum := 0.0, 0.0
+				for _, nb := range incident[id] {
+					if downward && nb.rank < r || !downward && nb.rank > r {
+						sum += rel[nb.id] * nb.weight
+						wsum += nb.weight
+					}
+				}
+				if wsum == 0 {
+					for _, nb := range incident[id] {
+						if nb.rank != r {
+							sum += rel[nb.id] * nb.weight
+							wsum += nb.weight
+						}
+					}
+				}
+				if wsum > 0 {
+					scores[id] = sum / wsum
+				} else {
+					scores[id] = rel[id]
+				}
+			}
+			slices.SortFunc(layer, func(a, b string) int {
+				if math.Abs(scores[a]-scores[b]) > 1e-6 {
+					if scores[a] < scores[b] {
+						return -1
+					}
+					return 1
+				}
+				if origIdx[a] < origIdx[b] {
+					return -1
+				}
+				if origIdx[a] > origIdx[b] {
+					return 1
+				}
+				return 0
+			})
+			n := float64(len(layer))
+			for i, id := range layer {
+				rel[id] = (float64(i) + 0.5) / n
+			}
+		}
+		transpose(cur)
+		c, d := evaluate(cur)
+		if c < bestCross || (c == bestCross && d < bestDisp-1e-6) {
+			bestCross, bestDisp = c, d
+			best = cloneRows(cur)
+		}
+	}
+	return best
 }
 
 func boardAxes(box boardBox, horizontal bool) (major, cross float64) {
@@ -323,6 +819,19 @@ func boardAxes(box boardBox, horizontal bool) (major, cross float64) {
 		return box.w, box.h
 	}
 	return box.h, box.w
+}
+
+func boardCrossCenter(box boardBox, horizontal bool) float64 {
+	if horizontal {
+		return box.y + box.h/2
+	}
+	return box.x + box.w/2
+}
+
+func makeBoardWaypoint(major, cross float64, horizontal bool) args {
+	point := args{}
+	writeBoardPosition(point, major, cross, horizontal)
+	return point
 }
 
 func writeBoardPosition(node args, major, cross float64, horizontal bool) {

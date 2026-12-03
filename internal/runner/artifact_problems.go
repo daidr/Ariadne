@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"unicode/utf8"
 )
 
 func artifactProblems(kind, content string) []string {
@@ -58,6 +57,59 @@ func (b boardBox) anchor(port string) boardPoint {
 		y = b.y + b.h
 	}
 	return boardPoint{x, y}
+}
+
+func boardPortOutward(port string) boardPoint {
+	switch strings.TrimSuffix(port, "-in") {
+	case "left":
+		return boardPoint{-1, 0}
+	case "right":
+		return boardPoint{1, 0}
+	case "top":
+		return boardPoint{0, -1}
+	default:
+		return boardPoint{0, 1}
+	}
+}
+
+func boardEdgeSample(first, last boardPoint, fromPort, toPort, route string, points []boardPoint) ([]boardPoint, boardPoint) {
+	if len(points) > 0 {
+		run := make([]boardPoint, 0, len(points)+2)
+		run = append(run, first)
+		run = append(run, points...)
+		run = append(run, last)
+		a, b := points[(len(points)-1)/2], points[len(points)/2]
+		return run, boardPoint{(a.x + b.x) / 2, (a.y + b.y) / 2}
+	}
+	if route == "curve" {
+		a, b := boardPortOutward(fromPort), boardPortOutward(toPort)
+		span := func(dir boardPoint) float64 {
+			if dir.x != 0 {
+				return math.Abs(last.x - first.x)
+			}
+			return math.Abs(last.y - first.y)
+		}
+		lenA := max(40.0, span(a)/2)
+		lenB := max(40.0, span(b)/2)
+		c1 := boardPoint{first.x + a.x*lenA, first.y + a.y*lenA}
+		c2 := boardPoint{last.x + b.x*lenB, last.y + b.y*lenB}
+		const steps = 8
+		run := make([]boardPoint, 0, steps+1)
+		for i := 0; i <= steps; i++ {
+			t := float64(i) / steps
+			u := 1 - t
+			run = append(run, boardPoint{
+				x: u*u*u*first.x + 3*u*u*t*c1.x + 3*u*t*t*c2.x + t*t*t*last.x,
+				y: u*u*u*first.y + 3*u*u*t*c1.y + 3*u*t*t*c2.y + t*t*t*last.y,
+			})
+		}
+		labelAt := boardPoint{
+			x: (first.x + 3*c1.x + 3*c2.x + last.x) / 8,
+			y: (first.y + 3*c1.y + 3*c2.y + last.y) / 8,
+		}
+		return run, labelAt
+	}
+	return []boardPoint{first, last}, boardPoint{(first.x + last.x) / 2, (first.y + last.y) / 2}
 }
 
 func (b boardBox) crosses(from, to boardPoint) bool {
@@ -143,16 +195,11 @@ func (board whiteboard) problems() []string {
 		if !hasStart || !hasEnd || from == to {
 			continue
 		}
-		first, last := start.anchor(text(objectField(edge, "source"), "port")), end.anchor(text(objectField(edge, "target"), "port"))
-		raw, _ := edge["points"].([]any)
-		points := make([]boardPoint, 0, min(len(raw), 256))
-		for _, entry := range raw[:min(len(raw), 256)] {
-			at, ok := entry.(args)
-			if ok {
-				points = append(points, boardPoint{asNumber(at["x"]), asNumber(at["y"])})
-			}
-		}
-		run := append(append([]boardPoint{first}, points...), last)
+		fromPort, toPort := text(objectField(edge, "source"), "port"), text(objectField(edge, "target"), "port")
+		first, last := start.anchor(fromPort), end.anchor(toPort)
+		points := boardEdgePoints(edge)
+		route := text(objectField(edge, "data"), "route")
+		run, labelAt := boardEdgeSample(first, last, fromPort, toPort, route, points)
 		for _, item := range ids {
 			if item == from || item == to || inside(item, from) || inside(item, to) {
 				continue
@@ -171,12 +218,8 @@ func (board whiteboard) problems() []string {
 		if label == "" {
 			continue
 		}
-		if len(points) == 0 {
-			points = []boardPoint{first, last}
-		}
-		a, b := points[(len(points)-1)/2], points[len(points)/2]
-		w := float64(utf8.RuneCountInString(label)*8 + 12)
-		labelBox := boardBox{(a.x + b.x - w) / 2, (a.y+b.y)/2 - 10, w, 20}
+		w := boardTextWidth(label, 12) + 16
+		labelBox := boardBox{labelAt.x - w/2, labelAt.y - 10, w, 20}
 		for _, item := range ids {
 			if labelBox.overlaps(boxes[item]) {
 				problems = append(problems, fmt.Sprintf("the label of connector %q lies on item %q", id, item))
