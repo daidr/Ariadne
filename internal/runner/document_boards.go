@@ -474,7 +474,7 @@ func rewriteEmbeddedBoard(stored embeddedBoard, spec boardFenceSpec) (string, er
 			for _, edge := range board.Edges {
 				padX, padY := 12.0, 12.0
 				if label := text(edge, "label"); label != "" {
-					padX = max(padX, min(90.0, (boardTextWidth(label, 12)+18)/2))
+					padX = max(padX, boardLabelWidth(label)/2)
 					padY = max(padY, 16.0)
 				}
 				for _, pt := range boardEdgePoints(edge) {

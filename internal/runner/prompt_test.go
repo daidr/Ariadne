@@ -266,6 +266,7 @@ func TestToolSchemasDocumentPlanSequencingAndReviewEnums(t *testing.T) {
 	if !strings.Contains(updateDocument.spec.Description, "Documents do not render Mermaid") ||
 		!strings.Contains(updateDocument.spec.Description, "whiteboard code fence") ||
 		!strings.Contains(updateDocument.spec.Description, `direction "down"|"right"`) ||
+		!strings.Contains(updateDocument.spec.Description, "relayout: true") ||
 		!strings.Contains(updateDocument.spec.Description, "layout problems") {
 		t.Errorf("update_document description missing Mermaid/whiteboard guidance: %q", updateDocument.spec.Description)
 	}

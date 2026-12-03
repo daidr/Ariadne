@@ -610,6 +610,9 @@ func boardEndpoint(edge args, end string) string {
 }
 
 func (board *whiteboard) change(items, connectors []args, removeItems, removeEdges []string, direction string, relayout bool, resolvedImages map[string]boardPicture, resolvedPrototypes map[string]boardPrototype) error {
+	if direction == "" {
+		direction = inferBoardDirection(board.Edges)
+	}
 	removed := map[string]bool{}
 	for _, id := range removeItems {
 		removed[id] = true
@@ -634,20 +637,28 @@ func (board *whiteboard) change(items, connectors []args, removeItems, removeEdg
 		}
 		seen[id] = true
 		node := nodes[id]
-		if node == nil {
+		isNew := node == nil
+		var hadPos bool
+		var beforeBox boardBox
+		if isNew {
 			node = args{"id": id}
 			nodes[id] = node
 			board.Nodes = append(board.Nodes, node)
+		} else {
+			hadPos = node["x"] != nil && node["y"] != nil
+			beforeBox = bounds(node)
 		}
 		if err := applyBoardItem(node, item, resolvedImages, resolvedPrototypes); err != nil {
 			return fmt.Errorf("item %q: %w", id, err)
 		}
-		moved[id] = true
+		if isNew || !hadPos || bounds(node) != beforeBox {
+			moved[id] = true
+		}
 	}
 	board.Edges = slices.DeleteFunc(board.Edges, func(edge args) bool {
 		return slices.Contains(removeEdges, text(edge, "id")) || nodes[boardEndpoint(edge, "source")] == nil || nodes[boardEndpoint(edge, "target")] == nil
 	})
-	edges, touched := boardItems(board.Edges), map[string]bool{}
+	edges, reroute := boardItems(board.Edges), map[string]bool{}
 	for _, input := range connectors {
 		id, from, to := text(input, "id"), text(input, "from"), text(input, "to")
 		edge := edges[id]
@@ -668,15 +679,29 @@ func (board *whiteboard) change(items, connectors []args, removeItems, removeEdg
 		if nodes[from] == nil || nodes[to] == nil {
 			return fmt.Errorf("connector requires existing items at both ends (%q, %q)", from, to)
 		}
-		if edge == nil {
+		isNewEdge := edge == nil
+		prevFrom, prevTo := "", ""
+		if isNewEdge {
 			if id == "" {
 				id = availableBoardID(edges, from+"-"+to)
 			}
 			edge = args{"id": id, "data": args{"route": "curve"}}
 			board.Edges = append(board.Edges, edge)
 			edges[id] = edge
+		} else {
+			prevFrom, prevTo = boardEndpoint(edge, "source"), boardEndpoint(edge, "target")
 		}
-		edge["source"], edge["target"] = args{"node": from}, args{"node": to}
+		if isNewEdge || prevFrom != from || prevTo != to {
+			edge["source"], edge["target"] = args{"node": from}, args{"node": to}
+			reroute[id] = true
+		} else {
+			src, dst := objectField(edge, "source"), objectField(edge, "target")
+			src["node"], dst["node"] = from, to
+			edge["source"], edge["target"] = src, dst
+			if text(src, "port") == "" || text(dst, "port") == "" {
+				reroute[id] = true
+			}
+		}
 		if label, ok := input["label"].(string); ok {
 			if label == "" {
 				delete(edge, "label")
@@ -706,7 +731,6 @@ func (board *whiteboard) change(items, connectors []args, removeItems, removeEdg
 			delete(data, "tone")
 		}
 		edge["data"] = data
-		touched[id] = true
 	}
 	routes, resolvedDirection, relaid, err := board.layout(nodes, direction, relayout)
 	if err != nil {
@@ -715,7 +739,7 @@ func (board *whiteboard) change(items, connectors []args, removeItems, removeEdg
 	for _, edge := range board.Edges {
 		id := text(edge, "id")
 		from, to := boardEndpoint(edge, "source"), boardEndpoint(edge, "target")
-		if relaid || touched[id] || moved[from] || moved[to] {
+		if relaid || reroute[id] || moved[from] || moved[to] {
 			delete(edge, "points")
 			var fromPort, toPort string
 			if route, ok := routes[id]; ok {
@@ -796,21 +820,32 @@ func boardPorts(from, to args, direction string) (string, string) {
 	}
 }
 
+func inferBoardDirection(edges []args) string {
+	right, down := 0, 0
+	for _, edge := range edges {
+		side := text(objectField(edge, "source"), "port")
+		if side == "" {
+			side = strings.TrimSuffix(text(objectField(edge, "target"), "port"), "-in")
+		}
+		switch side {
+		case "right", "left":
+			right++
+		case "bottom", "top":
+			down++
+		}
+	}
+	if right > down {
+		return "right"
+	}
+	if down > 0 {
+		return "down"
+	}
+	return ""
+}
+
 func (board *whiteboard) layout(nodes map[string]args, direction string, relayout bool) (map[string]boardEdgeRoute, string, bool, error) {
 	if direction == "" {
-		direction = "down"
-		right, down := 0, 0
-		for _, edge := range board.Edges {
-			switch text(objectField(edge, "source"), "port") {
-			case "right":
-				right++
-			case "bottom":
-				down++
-			}
-		}
-		if right > down {
-			direction = "right"
-		}
+		direction = inferBoardDirection(board.Edges)
 	}
 	var boxes []boardBox
 	var pending []string
@@ -829,7 +864,14 @@ func (board *whiteboard) layout(nodes map[string]args, direction string, relayou
 		}
 	}
 	if len(pending) > 0 && (relayout || len(pending) == len(board.Nodes)) {
-		return board.layOutRanks(pending, nodes, boxes, direction), direction, true, nil
+		layoutDir := direction
+		if layoutDir == "" {
+			layoutDir = "down"
+		}
+		return board.layOutRanks(pending, nodes, boxes, layoutDir), layoutDir, true, nil
+	}
+	if len(pending) > 0 && direction == "" {
+		direction = "down"
 	}
 	incoming := map[string][]args{}
 	for _, edge := range board.Edges {

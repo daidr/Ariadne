@@ -184,6 +184,15 @@ type boardOuterLane struct {
 	crossHalf float64
 }
 
+const boardMaxLabelWidth = 200.0
+
+func boardLabelWidth(label string) float64 {
+	if label == "" {
+		return 0
+	}
+	return min(boardMaxLabelWidth, boardTextWidth(label, 12)+16)
+}
+
 func boardRankGap(label, direction string) float64 {
 	if label == "" {
 		return 80
@@ -191,7 +200,7 @@ func boardRankGap(label, direction string) float64 {
 	if direction == "down" {
 		return 104
 	}
-	return max(80, min(200, boardTextWidth(label, 13)+14)+48)
+	return max(80, min(boardMaxLabelWidth, boardTextWidth(label, 13)+14)+48)
 }
 
 func boardLabelCrossHalf(label string, horizontal bool) float64 {
@@ -201,7 +210,14 @@ func boardLabelCrossHalf(label string, horizontal bool) float64 {
 	if horizontal {
 		return 14
 	}
-	return min(90.0, (boardTextWidth(label, 12)+18)/2)
+	return boardLabelWidth(label) / 2
+}
+
+func boardAxisRange(box boardBox, horizontal bool) (majorLo, majorHi, crossLo, crossHi float64) {
+	if horizontal {
+		return box.x, box.x + box.w, box.y, box.y + box.h
+	}
+	return box.y, box.y + box.h, box.x, box.x + box.w
 }
 
 func boardEdgePoints(edge args) []boardPoint {
@@ -503,6 +519,66 @@ func (board *whiteboard) layOutRanks(movable []string, nodes map[string]args, fi
 		return pos
 	}
 
+	hasBlockingSibling := func(rank int, nodeID string, targetCross float64, towardEnd bool) bool {
+		if len(rows[rank]) <= 1 {
+			return false
+		}
+		mLo, mHi, cLo, cHi := boardAxisRange(bounds(nodes[nodeID]), horizontal)
+		portMajor := mLo
+		if towardEnd {
+			portMajor = mHi
+		}
+		nodeCrossMid := (cLo + cHi) / 2
+		loC, hiC := min(nodeCrossMid, targetCross), max(nodeCrossMid, targetCross)
+		for _, sibID := range rows[rank] {
+			if sibID == nodeID {
+				continue
+			}
+			sMLo, sMHi, sCLo, sCHi := boardAxisRange(bounds(nodes[sibID]), horizontal)
+			if sCLo < hiC+4 && sCHi > loC-4 {
+				if towardEnd && sMHi > portMajor+1 {
+					return true
+				}
+				if !towardEnd && sMLo < portMajor-1 {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	directCrossesSibling := func(fromID, toID, fromPort, toPort, route string, rFrom, rTo int) bool {
+		if len(rows[rFrom]) <= 1 && len(rows[rTo]) <= 1 {
+			return false
+		}
+		first := bounds(nodes[fromID]).anchor(fromPort)
+		last := bounds(nodes[toID]).anchor(toPort)
+		run, _ := boardEdgeSample(first, last, fromPort, toPort, route, nil)
+		for _, rank := range []int{rFrom, rTo} {
+			for _, sibID := range rows[rank] {
+				if sibID == fromID || sibID == toID {
+					continue
+				}
+				box := bounds(nodes[sibID])
+				for i, p := range run[1:] {
+					if box.crosses(run[i], p) {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+
+	const stubMargin = 12.0
+	wrapWithRankStubs := func(pts []args, exitMajor, fromCenter, enterMajor, toCenter float64) []args {
+		out := make([]args, 0, len(pts)+2)
+		out = append(out, makeBoardWaypoint(exitMajor, fromCenter, horizontal))
+		out = append(out, pts...)
+		out = append(out, makeBoardWaypoint(enterMajor, toCenter, horizontal))
+		return out
+	}
+
 	pairCount := map[[2]string]int{}
 	for _, edge := range board.Edges {
 		id := text(edge, "id")
@@ -518,51 +594,78 @@ func (board *whiteboard) layOutRanks(movable []string, nodes map[string]args, fi
 		fromCenter := boardCrossCenter(bounds(nodes[from]), horizontal)
 		toCenter := boardCrossCenter(bounds(nodes[to]), horizontal)
 		midCross := (fromCenter + toCenter) / 2
+		edgeRoute := text(objectField(edge, "data"), "route")
 
 		switch {
 		case diff == 1 && seen == 0:
-			routes[id] = boardEdgeRoute{fromPort: fwdFrom, toPort: fwdTo}
+			var pts []args
+			if (hasBlockingSibling(rFrom, from, toCenter, true) || hasBlockingSibling(rTo, to, fromCenter, false)) &&
+				directCrossesSibling(from, to, fwdFrom, fwdTo, edgeRoute, rFrom, rTo) {
+				pts = wrapWithRankStubs(nil, offsets[rFrom]+thicknesses[rFrom]+stubMargin, fromCenter, offsets[rTo]-stubMargin, toCenter)
+			}
+			routes[id] = boardEdgeRoute{fromPort: fwdFrom, toPort: fwdTo, points: pts}
 		case diff >= 2:
 			p0Major, p1Major := gapMids[rFrom], gapMids[rTo-1]
 			lane := allocateOuterLane(rFrom, rTo, p0Major, p1Major, midCross, crossHalf)
+			pts := []args{
+				makeBoardWaypoint(p0Major, lane, horizontal),
+				makeBoardWaypoint(p1Major, lane, horizontal),
+			}
+			if hasBlockingSibling(rFrom, from, lane, true) || hasBlockingSibling(rTo, to, lane, false) {
+				pts = wrapWithRankStubs(pts, offsets[rFrom]+thicknesses[rFrom]+stubMargin, fromCenter, offsets[rTo]-stubMargin, toCenter)
+			}
 			routes[id] = boardEdgeRoute{
 				fromPort: fwdFrom,
 				toPort:   fwdTo,
-				points: []args{
-					makeBoardWaypoint(p0Major, lane, horizontal),
-					makeBoardWaypoint(p1Major, lane, horizontal),
-				},
+				points:   pts,
 			}
 		case diff <= -2:
 			p0Major, p1Major := gapMids[rFrom-1], gapMids[rTo]
 			lane := allocateOuterLane(rTo, rFrom, p1Major, p0Major, midCross, crossHalf)
+			pts := []args{
+				makeBoardWaypoint(p0Major, lane, horizontal),
+				makeBoardWaypoint(p1Major, lane, horizontal),
+			}
+			if hasBlockingSibling(rFrom, from, lane, false) || hasBlockingSibling(rTo, to, lane, true) {
+				pts = wrapWithRankStubs(pts, offsets[rFrom]-stubMargin, fromCenter, offsets[rTo]+thicknesses[rTo]+stubMargin, toCenter)
+			}
 			routes[id] = boardEdgeRoute{
 				fromPort: revFrom,
 				toPort:   revTo,
-				points: []args{
-					makeBoardWaypoint(p0Major, lane, horizontal),
-					makeBoardWaypoint(p1Major, lane, horizontal),
-				},
+				points:   pts,
 			}
 		case diff == -1:
 			if unique[[2]string{to, from}] || seen > 0 {
 				gapMajor := gapMids[rTo]
 				lane := allocateOuterLane(rTo, rFrom, gapMajor, gapMajor, midCross, crossHalf)
+				pts := []args{makeBoardWaypoint(gapMajor, lane, horizontal)}
+				if hasBlockingSibling(rFrom, from, lane, false) || hasBlockingSibling(rTo, to, lane, true) {
+					pts = wrapWithRankStubs(pts, offsets[rFrom]-stubMargin, fromCenter, offsets[rTo]+thicknesses[rTo]+stubMargin, toCenter)
+				}
 				routes[id] = boardEdgeRoute{
 					fromPort: revFrom,
 					toPort:   revTo,
-					points:   []args{makeBoardWaypoint(gapMajor, lane, horizontal)},
+					points:   pts,
 				}
 			} else {
-				routes[id] = boardEdgeRoute{fromPort: revFrom, toPort: revTo}
+				var pts []args
+				if (hasBlockingSibling(rFrom, from, toCenter, false) || hasBlockingSibling(rTo, to, fromCenter, true)) &&
+					directCrossesSibling(from, to, revFrom, revTo, edgeRoute, rFrom, rTo) {
+					pts = wrapWithRankStubs(nil, offsets[rFrom]-stubMargin, fromCenter, offsets[rTo]+thicknesses[rTo]+stubMargin, toCenter)
+				}
+				routes[id] = boardEdgeRoute{fromPort: revFrom, toPort: revTo, points: pts}
 			}
 		case diff == 1 && seen > 0:
 			gapMajor := gapMids[rFrom]
 			lane := allocateOuterLane(rFrom, rTo, gapMajor, gapMajor, midCross, crossHalf)
+			pts := []args{makeBoardWaypoint(gapMajor, lane, horizontal)}
+			if hasBlockingSibling(rFrom, from, lane, true) || hasBlockingSibling(rTo, to, lane, false) {
+				pts = wrapWithRankStubs(pts, offsets[rFrom]+thicknesses[rFrom]+stubMargin, fromCenter, offsets[rTo]-stubMargin, toCenter)
+			}
 			routes[id] = boardEdgeRoute{
 				fromPort: fwdFrom,
 				toPort:   fwdTo,
-				points:   []args{makeBoardWaypoint(gapMajor, lane, horizontal)},
+				points:   pts,
 			}
 		default:
 			fromPort, toPort := boardPorts(nodes[from], nodes[to], direction)

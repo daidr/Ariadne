@@ -59,8 +59,21 @@ func (b boardBox) anchor(port string) boardPoint {
 	return boardPoint{x, y}
 }
 
-func boardPortOutward(port string) boardPoint {
+func boardPortSide(port string) string {
 	switch strings.TrimSuffix(port, "-in") {
+	case "left":
+		return "left"
+	case "right":
+		return "right"
+	case "top":
+		return "top"
+	default:
+		return "bottom"
+	}
+}
+
+func boardPortOutward(port string) boardPoint {
+	switch boardPortSide(port) {
 	case "left":
 		return boardPoint{-1, 0}
 	case "right":
@@ -72,42 +85,122 @@ func boardPortOutward(port string) boardPoint {
 	}
 }
 
-func boardEdgeSample(first, last boardPoint, fromPort, toPort, route string, points []boardPoint) ([]boardPoint, boardPoint) {
-	if len(points) > 0 {
-		run := make([]boardPoint, 0, len(points)+2)
-		run = append(run, first)
-		run = append(run, points...)
-		run = append(run, last)
-		a, b := points[(len(points)-1)/2], points[len(points)/2]
-		return run, boardPoint{(a.x + b.x) / 2, (a.y + b.y) / 2}
+func boardBezierSegment(a, b boardPoint, outSide, intoSide string, minHandle float64, steps int) []boardPoint {
+	da, db := boardPortOutward(outSide), boardPortOutward(intoSide)
+	span := func(dir boardPoint) float64 {
+		if dir.x != 0 {
+			return math.Abs(b.x - a.x)
+		}
+		return math.Abs(b.y - a.y)
 	}
-	if route == "curve" {
-		a, b := boardPortOutward(fromPort), boardPortOutward(toPort)
+	lenA := max(minHandle, span(da)/2)
+	lenB := max(minHandle, span(db)/2)
+	c1 := boardPoint{a.x + da.x*lenA, a.y + da.y*lenA}
+	c2 := boardPoint{b.x + db.x*lenB, b.y + db.y*lenB}
+	pts := make([]boardPoint, 0, steps)
+	for i := 1; i <= steps; i++ {
+		t := float64(i) / float64(steps)
+		u := 1 - t
+		pts = append(pts, boardPoint{
+			x: u*u*u*a.x + 3*u*u*t*c1.x + 3*u*t*t*c2.x + t*t*t*b.x,
+			y: u*u*u*a.y + 3*u*u*t*c1.y + 3*u*t*t*c2.y + t*t*t*b.y,
+		})
+	}
+	return pts
+}
+
+func boardEdgeSample(first, last boardPoint, fromPort, toPort, route string, points []boardPoint) ([]boardPoint, boardPoint) {
+	srcSide, dstSide := boardPortSide(fromPort), boardPortSide(toPort)
+	vertical := srcSide == "top" || srcSide == "bottom"
+	if len(points) > 0 {
+		all := make([]boardPoint, 0, len(points)+2)
+		all = append(all, first)
+		all = append(all, points...)
+		all = append(all, last)
+		a, b := points[(len(points)-1)/2], points[len(points)/2]
+		labelAt := boardPoint{(a.x + b.x) / 2, (a.y + b.y) / 2}
+		switch route {
+		case "curve":
+			run := make([]boardPoint, 0, len(all)*6)
+			run = append(run, first)
+			for i := 1; i < len(all); i++ {
+				p0, p1 := all[i-1], all[i]
+				if ((vertical && math.Abs(p0.x-p1.x) < 0.5) || (!vertical && math.Abs(p0.y-p1.y) < 0.5)) && i > 1 && i < len(all)-1 {
+					run = append(run, p1)
+					continue
+				}
+				var outSide, intoSide string
+				if vertical {
+					if p1.y >= p0.y {
+						outSide, intoSide = "bottom", "top"
+					} else {
+						outSide, intoSide = "top", "bottom"
+					}
+				} else {
+					if p1.x >= p0.x {
+						outSide, intoSide = "right", "left"
+					} else {
+						outSide, intoSide = "left", "right"
+					}
+				}
+				if i == 1 {
+					outSide = srcSide
+				}
+				if i == len(all)-1 {
+					intoSide = dstSide
+				}
+				run = append(run, boardBezierSegment(p0, p1, outSide, intoSide, 0, 6)...)
+			}
+			return run, labelAt
+		case "elbow":
+			run := make([]boardPoint, 0, len(all)*3)
+			run = append(run, first)
+			for i := 1; i < len(all); i++ {
+				p0, p1 := all[i-1], all[i]
+				if vertical {
+					midY := (p0.y + p1.y) / 2
+					run = append(run, boardPoint{p0.x, midY}, boardPoint{p1.x, midY}, p1)
+				} else {
+					midX := (p0.x + p1.x) / 2
+					run = append(run, boardPoint{midX, p0.y}, boardPoint{midX, p1.y}, p1)
+				}
+			}
+			return run, labelAt
+		default:
+			return all, labelAt
+		}
+	}
+	switch route {
+	case "curve":
+		da, db := boardPortOutward(srcSide), boardPortOutward(dstSide)
 		span := func(dir boardPoint) float64 {
 			if dir.x != 0 {
 				return math.Abs(last.x - first.x)
 			}
 			return math.Abs(last.y - first.y)
 		}
-		lenA := max(40.0, span(a)/2)
-		lenB := max(40.0, span(b)/2)
-		c1 := boardPoint{first.x + a.x*lenA, first.y + a.y*lenA}
-		c2 := boardPoint{last.x + b.x*lenB, last.y + b.y*lenB}
-		const steps = 8
-		run := make([]boardPoint, 0, steps+1)
-		for i := 0; i <= steps; i++ {
-			t := float64(i) / steps
-			u := 1 - t
-			run = append(run, boardPoint{
-				x: u*u*u*first.x + 3*u*u*t*c1.x + 3*u*t*t*c2.x + t*t*t*last.x,
-				y: u*u*u*first.y + 3*u*u*t*c1.y + 3*u*t*t*c2.y + t*t*t*last.y,
-			})
-		}
+		lenA := max(40.0, span(da)/2)
+		lenB := max(40.0, span(db)/2)
+		c1 := boardPoint{first.x + da.x*lenA, first.y + da.y*lenA}
+		c2 := boardPoint{last.x + db.x*lenB, last.y + db.y*lenB}
+		run := make([]boardPoint, 0, 9)
+		run = append(run, first)
+		run = append(run, boardBezierSegment(first, last, srcSide, dstSide, 40, 8)...)
 		labelAt := boardPoint{
 			x: (first.x + 3*c1.x + 3*c2.x + last.x) / 8,
 			y: (first.y + 3*c1.y + 3*c2.y + last.y) / 8,
 		}
 		return run, labelAt
+	case "elbow":
+		da, db := boardPortOutward(srcSide), boardPortOutward(dstSide)
+		if da.y != 0 && da.y == -db.y && (last.y-first.y)*da.y > 0 {
+			midY := (first.y + last.y) / 2
+			return []boardPoint{first, {first.x, midY}, {last.x, midY}, last}, boardPoint{(first.x + last.x) / 2, midY}
+		}
+		if da.x != 0 && da.x == -db.x && (last.x-first.x)*da.x > 0 {
+			midX := (first.x + last.x) / 2
+			return []boardPoint{first, {midX, first.y}, {midX, last.y}, last}, boardPoint{midX, (first.y + last.y) / 2}
+		}
 	}
 	return []boardPoint{first, last}, boardPoint{(first.x + last.x) / 2, (first.y + last.y) / 2}
 }
@@ -218,7 +311,7 @@ func (board whiteboard) problems() []string {
 		if label == "" {
 			continue
 		}
-		w := boardTextWidth(label, 12) + 16
+		w := boardLabelWidth(label)
 		labelBox := boardBox{labelAt.x - w/2, labelAt.y - 10, w, 20}
 		for _, item := range ids {
 			if labelBox.overlaps(boxes[item]) {

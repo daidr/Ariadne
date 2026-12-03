@@ -330,3 +330,228 @@ func TestArtifactProblemsDetectsCurvedCrossingAndCJKLabelOverlap(t *testing.T) {
 		t.Fatalf("expected CJK label overlap to be detected, got %v", labelProbs)
 	}
 }
+
+func TestEmbeddedBoardEditPreservesDirectionAndWaypoints(t *testing.T) {
+	t.Parallel()
+	// 1) Horizontal fan-out board edited via documentView (which omits direction):
+	//    editing text/labels or running relayout:true must preserve horizontal direction and ports.
+	horizView := "```whiteboard\n" + `{
+		"direction": "right",
+		"items": [
+			{"id":"a","text":"入口节点"},
+			{"id":"b","text":"上分支"},
+			{"id":"m","text":"中分支"},
+			{"id":"c","text":"下分支"},
+			{"id":"d","text":"汇聚输出"}
+		],
+		"connectors": [
+			{"id":"e1","from":"a","to":"b","label":"分支一"},
+			{"id":"e2","from":"a","to":"m","label":"分支二"},
+			{"id":"e3","from":"a","to":"c","label":"分支三"},
+			{"id":"e4","from":"b","to":"d"},
+			{"id":"e5","from":"m","to":"d"},
+			{"id":"e6","from":"c","to":"d"}
+		]
+	}` + "\n```"
+	storedHoriz, err := documentFromView(horizView, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	modelHoriz := documentView(storedHoriz)
+	if strings.Contains(modelHoriz, `"direction"`) {
+		t.Fatalf("expected documentView to omit direction, got %s", modelHoriz)
+	}
+	// Grow node a's text (triggering moved["a"]) and change a connector label without specifying direction.
+	editedHorizView := strings.Replace(modelHoriz, "入口节点", "入口分发调度网关节点（扩展文本）", 1)
+	editedHorizView = strings.Replace(editedHorizView, "分支一", "路径 A", 1)
+	updatedHoriz, err := documentFromView(editedHorizView, storedHoriz, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ebHoriz embeddedBoard
+	if err := json.Unmarshal([]byte(markdownParts(updatedHoriz)[0].body), &ebHoriz); err != nil {
+		t.Fatal(err)
+	}
+	for _, edge := range ebHoriz.Board.Edges {
+		if text(objectField(edge, "source"), "port") != "right" || text(objectField(edge, "target"), "port") != "left-in" {
+			t.Fatalf("horizontal edit flipped port on %s: source=%v target=%v", text(edge, "id"), edge["source"], edge["target"])
+		}
+	}
+	// Relayout without rewriting direction must keep horizontal orientation.
+	relayoutView := strings.Replace(modelHoriz, `{"connectors":[`, `{"relayout":true,"connectors":[`, 1)
+	if relayoutView == modelHoriz {
+		relayoutView = strings.Replace(modelHoriz, "{", `{"relayout":true,`, 1)
+	}
+	relaidHoriz, err := documentFromView(relayoutView, storedHoriz, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ebRelaid embeddedBoard
+	if err := json.Unmarshal([]byte(markdownParts(relaidHoriz)[0].body), &ebRelaid); err != nil {
+		t.Fatal(err)
+	}
+	relaidNodes := boardItems(ebRelaid.Board.Nodes)
+	if bounds(relaidNodes["b"]).x <= bounds(relaidNodes["a"]).x+bounds(relaidNodes["a"]).w {
+		t.Fatalf("relayout without explicit direction rotated horizontal board to vertical: a=%+v b=%+v", relaidNodes["a"], relaidNodes["b"])
+	}
+	for _, edge := range ebRelaid.Board.Edges {
+		if text(objectField(edge, "source"), "port") != "right" || text(objectField(edge, "target"), "port") != "left-in" {
+			t.Fatalf("horizontal relayout flipped port on %s: source=%v target=%v", text(edge, "id"), edge["source"], edge["target"])
+		}
+	}
+
+	// 2) Cyclic board edited without relayout: editing text/label must preserve outer-lane waypoints.
+	cyclicView := "```whiteboard\n" + `{
+		"direction": "down",
+		"items": [
+			{"id":"ready","text":"预约重启"},
+			{"id":"waiting","text":"等待活跃任务结束"},
+			{"id":"now","text":"立即重启"},
+			{"id":"quiet","text":"安静窗口倒计时"},
+			{"id":"reset","text":"重置计时器"},
+			{"id":"atomic","text":"原子提交重启"},
+			{"id":"done","text":"服务重启完成"}
+		],
+		"connectors": [
+			{"id":"b1","from":"ready","to":"waiting","label":"默认预约"},
+			{"id":"b2","from":"ready","to":"now","label":"主动点击"},
+			{"id":"b3","from":"waiting","to":"quiet","label":"全部空闲"},
+			{"id":"b4","from":"quiet","to":"reset","label":"新活动"},
+			{"id":"b5","from":"reset","to":"waiting","label":"继续等待"},
+			{"id":"b6","from":"quiet","to":"atomic","label":"窗口届满"},
+			{"id":"b7","from":"atomic","to":"done"},
+			{"id":"b8","from":"now","to":"done"}
+		]
+	}` + "\n```"
+	storedCyclic, err := documentFromView(cyclicView, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	modelCyclic := documentView(storedCyclic)
+	editedCyclicView := strings.Replace(modelCyclic, "预约重启", "计划重启", 1)
+	editedCyclicView = strings.Replace(editedCyclicView, "继续等待", "返回等待", 1)
+	updatedCyclic, err := documentFromView(editedCyclicView, storedCyclic, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ebCyclic embeddedBoard
+	if err := json.Unmarshal([]byte(markdownParts(updatedCyclic)[0].body), &ebCyclic); err != nil {
+		t.Fatal(err)
+	}
+	cyclicEdges := boardItems(ebCyclic.Board.Edges)
+	if pts := boardEdgePoints(cyclicEdges["b5"]); len(pts) < 2 {
+		t.Fatalf("non-relayout edit wiped back-edge b5 waypoints: %+v", cyclicEdges["b5"])
+	}
+	if pts := boardEdgePoints(cyclicEdges["b8"]); len(pts) < 2 {
+		t.Fatalf("non-relayout edit wiped skip-edge b8 waypoints: %+v", cyclicEdges["b8"])
+	}
+	if probs := ebCyclic.Board.problems(); len(probs) > 0 {
+		t.Fatalf("expected zero problems after non-relayout text/label edit, got %v", probs)
+	}
+}
+
+func TestBoardLayoutClearsWiderAndTallerSiblingsWhenEnteringOuterLane(t *testing.T) {
+	t.Parallel()
+	// Horizontal rank 0 has narrow n1 (w=160) above wide n2 (w=280); n1 skips to rank 2 via bottom lane.
+	for _, route := range []string{"curve", "elbow", "straight"} {
+		board := whiteboard{Version: 1, Nodes: []args{}, Edges: []args{}}
+		err := board.change(
+			[]args{
+				{"id": "n1", "text": "短节点", "width": 160.0, "height": 90.0},
+				{"id": "n2", "text": "同层超宽兄弟节点用于遮挡短节点右侧连线出口", "width": 280.0, "height": 90.0},
+				{"id": "m1", "text": "中间层上", "width": 160.0, "height": 90.0},
+				{"id": "m2", "text": "中间层下", "width": 160.0, "height": 90.0},
+				{"id": "t1", "text": "目标上", "width": 160.0, "height": 90.0},
+				{"id": "t2", "text": "目标下节点位置偏下诱导走底侧泳道", "width": 240.0, "height": 90.0},
+			},
+			[]args{
+				{"id": "e1", "from": "n1", "to": "m1", "route": route},
+				{"id": "e2", "from": "n2", "to": "m2", "route": route},
+				{"id": "e3", "from": "m1", "to": "t1", "route": route},
+				{"id": "e4", "from": "m2", "to": "t2", "route": route},
+				{"id": "skip", "from": "n1", "to": "t2", "label": "跨层直连", "route": route},
+			},
+			nil, nil, "right", false, nil, nil,
+		)
+		if err != nil {
+			t.Fatalf("route=%s: %v", route, err)
+		}
+		if probs := board.problems(); len(probs) > 0 {
+			t.Fatalf("route=%s: expected skip edge to clear wider sibling n2, got problems: %v", route, probs)
+		}
+		skip := boardItems(board.Edges)["skip"]
+		pts := boardEdgePoints(skip)
+		items := boardItems(board.Nodes)
+		n2Box := bounds(items["n2"])
+		if len(pts) != 4 {
+			t.Fatalf("route=%s: expected 4 symmetric waypoints (exit stub + lane + entry stub), got %d: %v", route, len(pts), pts)
+		}
+		if pts[0].x <= n2Box.x+n2Box.w {
+			t.Fatalf("route=%s: exit stub x=%.1f did not clear sibling n2 right edge %.1f", route, pts[0].x, n2Box.x+n2Box.w)
+		}
+		// Middle of 4 points is average of pts[1] and pts[2] (the outer-lane span), keeping label on the lane.
+		if pts[1].y != pts[2].y {
+			t.Fatalf("route=%s: outer-lane segment waypoints should share lane y, got %v", route, pts)
+		}
+	}
+
+	// Vertical rank 0 has standard rect a (h=90) beside taller diamond b (h>=132).
+	for _, route := range []string{"curve", "elbow", "straight"} {
+		board := whiteboard{Version: 1, Nodes: []args{}, Edges: []args{}}
+		err := board.change(
+			[]args{
+				{"id": "a", "text": "短节点", "width": 160.0, "height": 90.0},
+				{"id": "b", "kind": "diamond", "text": "条件判定菱形节点较高"},
+				{"id": "m1", "text": "中间一"},
+				{"id": "m2", "text": "中间二"},
+				{"id": "z1", "text": "终态一"},
+				{"id": "z2", "text": "终态二"},
+			},
+			[]args{
+				{"id": "e1", "from": "a", "to": "m1", "route": route},
+				{"id": "e2", "from": "b", "to": "m2", "route": route},
+				{"id": "e3", "from": "m1", "to": "z1", "route": route},
+				{"id": "e4", "from": "m2", "to": "z2", "route": route},
+				{"id": "skip", "from": "a", "to": "z2", "label": "跨层分流", "route": route},
+				{"id": "back", "from": "z2", "to": "a", "label": "回退重试", "route": route},
+			},
+			nil, nil, "down", false, nil, nil,
+		)
+		if err != nil {
+			t.Fatalf("down route=%s: %v", route, err)
+		}
+		if probs := board.problems(); len(probs) > 0 {
+			t.Fatalf("down route=%s: expected outer-lane edges to clear taller sibling diamond b, got problems: %v", route, probs)
+		}
+	}
+}
+
+func TestBoardLayoutLongCJKLabelMatchesDouUIMaxWidthWithoutFalsePositive(t *testing.T) {
+	t.Parallel()
+	longLabel1 := "当检测到所有活跃讨论串与后台任务空闲后触发自动重启"
+	longLabel2 := "当用户在倒计时窗口内点击立即重启时跳过等待直接提交"
+	if got := boardLabelWidth(longLabel1); got != boardMaxLabelWidth {
+		t.Fatalf("boardLabelWidth(longLabel) = %.1f, want %.1f", got, boardMaxLabelWidth)
+	}
+	board := whiteboard{Version: 1, Nodes: []args{}, Edges: []args{}}
+	err := board.change(
+		[]args{
+			{"id": "s1", "text": "阶段一"},
+			{"id": "s2", "text": "阶段二中间节点"},
+			{"id": "s3", "text": "阶段三"},
+		},
+		[]args{
+			{"id": "e1", "from": "s1", "to": "s2"},
+			{"id": "e2", "from": "s2", "to": "s3"},
+			{"id": "skip1", "from": "s1", "to": "s3", "label": longLabel1},
+			{"id": "skip2", "from": "s1", "to": "s3", "label": longLabel2},
+		},
+		nil, nil, "down", false, nil, nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probs := board.problems(); len(probs) > 0 {
+		t.Fatalf("expected zero false-positive label problems for >=200px clipped labels on outer lanes, got %v", probs)
+	}
+}
