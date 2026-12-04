@@ -26,10 +26,12 @@ func joinSections(sections [][2]string) string {
 func (turn *turn) sections(ctx context.Context, project core.ProjectView, config map[string]any) [][2]string {
 	role := "You are an Ariadne discussion thread. Work on this thread's task. Report results or blockers to the coordinator."
 	workflow := threadGuide
+	var currentThread *core.ThreadView
 	if turn.conversation.Role == "coordinator" {
 		role = "You are the Ariadne project coordinator. Talk with the user, decide what work is needed, and delegate code investigation, solution design, and implementation to discussion threads. Project file sources are read-only for you."
 		workflow = coordinatorGuide
 	} else if thread, err := turn.Repository.GetThread(ctx, turn.conversation.ID); err == nil {
+		currentThread = &thread
 		if authorID, ok := thread.ReviewOf.(string); ok && authorID != "" {
 			workflow = reviewerGuide
 			role = "You are an Ariadne code reviewer. Review another thread's work read-only and submit your verdict with submit_review.\nThread: " + transcript.Defang(thread.Title)
@@ -54,7 +56,17 @@ func (turn *turn) sections(ctx context.Context, project core.ProjectView, config
 		role += "\nThe project has no primary workspace. Other file sources may still be available."
 	}
 	if workflow == threadGuide {
-		if source, ok := project.Source.(args); ok && (source["kind"] == "github" || source["kind"] == "gitlab") {
+		hasHostedRepo := false
+		if turn.Workspaces != nil {
+			if currentThread != nil {
+				hasHostedRepo = turn.Workspaces.HasRepoForThread(ctx, *currentThread)
+			} else {
+				hasHostedRepo = turn.Workspaces.HasRepo(ctx, project.ID)
+			}
+		} else if source, ok := project.Source.(args); ok {
+			hasHostedRepo = source["hosting"] != nil || source["kind"] == "github" || source["kind"] == "gitlab"
+		}
+		if hasHostedRepo {
 			if project.Settings.Delivery.Mode == "external" {
 				workflow += "For external delivery, use push_branch only when the configured workflow calls for publishing your branch. Follow the issue and deployment requirements without merging into the default branch.\n\n"
 			} else {

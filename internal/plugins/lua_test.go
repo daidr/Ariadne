@@ -99,7 +99,8 @@ func TestLuaProviderHTTPStreamAndLifecycle(t *testing.T) {
 					assert(calls == 1)
 					if query == "hold" then ariadne.http({url = endpoint .. "/hold"}) end
 					if query == "spin" then while true do end end
-					if query == "forbidden" then ariadne.http({url = "http://other.test/"}) end
+					if query == "forbidden" then ariadne.http({url = "https://user:pass@other.test/"}) end
+					if query == "bad-scheme" then ariadne.http({url = "file:///etc/passwd"}) end
 					if query == "redirect" then assert(ariadne.http({url = endpoint .. "/redirect"}).status == 302) end
 					return {{ title = query, url = endpoint, snippet = "fixture" }}
 				end }},
@@ -172,8 +173,11 @@ func TestLuaProviderHTTPStreamAndLifecycle(t *testing.T) {
 			t.Fatal(results, err)
 		}
 	}
-	if _, err := search(t.Context(), "forbidden", 1); err == nil || !strings.Contains(err.Error(), "not declared") {
-		t.Fatal("accepted undeclared HTTP origin", err)
+	if _, err := search(t.Context(), "forbidden", 1); err == nil || !strings.Contains(err.Error(), "without credentials") {
+		t.Fatal("accepted credentialed HTTP URL", err)
+	}
+	if _, err := search(t.Context(), "bad-scheme", 1); err == nil || !strings.Contains(err.Error(), "http or https URL") {
+		t.Fatal("accepted non-HTTP URL", err)
 	}
 	short, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
 	defer cancel()
@@ -358,11 +362,11 @@ func TestLuaModelPluginNetworkOriginAndHTTPSSE(t *testing.T) {
 	}))
 	defer allowedServer.Close()
 
-	blockedServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, "should never be reached")
+	extraServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "event: delta\ndata: {\"text\":\"extra\"}\n\nevent: stop\ndata: done\n\n")
 	}))
-	defer blockedServer.Close()
+	defer extraServer.Close()
 
 	host, registries := fixture(t)
 	store, err := settings.Open(filepath.Join(t.TempDir(), "settings.json"))
@@ -394,8 +398,19 @@ func TestLuaModelPluginNetworkOriginAndHTTPSSE(t *testing.T) {
 				required = { "baseUrl" },
 			},
 			stream = function(cfg, req, emit)
-				if req.model == "blocked" then
-					ariadne.http_sse({ url = "` + blockedServer.URL + `/v1/stream", method = "POST" }, function() end)
+				if req.model == "extra" then
+					ariadne.http_sse({ url = "` + extraServer.URL + `/v1/stream", method = "POST" }, function(ev)
+						if ev.event == "stop" then
+							emit({ type = "finish", reason = "stop" })
+							return false
+						end
+						local parsed = ariadne.json_decode(ev.data)
+						emit({ type = "text", text = parsed.text })
+					end)
+					return
+				end
+				if req.model == "invalid-url" then
+					ariadne.http_sse({ url = "file:///etc/passwd", method = "POST" }, function() end)
 					return
 				end
 				local path = req.model == "error" and "/error" or "/stream"
@@ -471,13 +486,21 @@ func TestLuaModelPluginNetworkOriginAndHTTPSSE(t *testing.T) {
 		t.Fatalf("unexpected error parts: %+v", parts)
 	}
 
-	// 3. Undeclared origin is still blocked even when baseUrl is allowed.
+	// 3. Relaxed network policy allows reaching other valid http(s) hosts without static whitelist,
+	// while still rejecting non-http(s) or credentialed URLs.
 	parts = nil
-	for part := range provider.Stream(t.Context(), cfg, sdk.Request{Model: "blocked"}) {
+	for part := range provider.Stream(t.Context(), cfg, sdk.Request{Model: "extra"}) {
 		parts = append(parts, part)
 	}
-	if len(parts) != 1 || parts[0].Type != "finish" || parts[0].Reason != "error" || !strings.Contains(parts[0].Error, "origin") {
-		t.Fatalf("expected blocked origin error, got %+v", parts)
+	if len(parts) != 2 || parts[0].Text != "extra" || parts[1].Type != "finish" || parts[1].Reason != "stop" {
+		t.Fatalf("expected extra HTTP host to succeed, got %+v", parts)
+	}
+	parts = nil
+	for part := range provider.Stream(t.Context(), cfg, sdk.Request{Model: "invalid-url"}) {
+		parts = append(parts, part)
+	}
+	if len(parts) != 1 || parts[0].Type != "finish" || parts[0].Reason != "error" || !strings.Contains(parts[0].Error, "http or https URL") {
+		t.Fatalf("expected invalid URL error, got %+v", parts)
 	}
 
 	// 4. Context providers with networkOrigin also validate settings on save.

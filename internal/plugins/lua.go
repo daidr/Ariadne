@@ -3,16 +3,24 @@ package plugins
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/daidr/Ariadne/internal/domainerr"
+	"github.com/daidr/Ariadne/internal/hostinghttp"
+	"github.com/daidr/Ariadne/internal/local"
+	"github.com/daidr/Ariadne/internal/process"
+	"github.com/daidr/Ariadne/internal/secrets"
 	"github.com/daidr/Ariadne/internal/textutil"
 	"github.com/daidr/Ariadne/sdk"
 	lua "github.com/yuin/gopher-lua"
@@ -27,12 +35,15 @@ type luaProvider struct {
 	index               int
 	methods             map[string]bool
 	title               sdk.LocalizedText
+	linkTitle           sdk.LocalizedText
 	localizedDesc       sdk.LocalizedText
 	settings            sdk.SettingsSchema
 	capabilities        sdk.ModelProviderCapabilities
 	hasNetworkOrigin    bool
+	usesNetwork         bool
 	description         string
 	needsPluginSettings bool
+	pluginFields        []string
 	scope               string
 	cacheScope          string
 	minIntervalSec      int
@@ -65,6 +76,7 @@ type luaProgram struct {
 	mu             sync.Mutex
 	active         sync.WaitGroup
 	pluginID       string
+	dataDir        string
 	proto          *lua.FunctionProto
 	life           context.Context
 	client         *http.Client
@@ -77,6 +89,12 @@ type luaProgram struct {
 	discardedVMs   int
 	settingsSchema *sdk.SettingsSchema
 	settings       func() map[string]any
+	env            map[string]string
+	run            func(context.Context, []string, process.RunOptions) sdk.ExecResult
+	readyMu        sync.Mutex
+	readyKey       string
+	readyValue     bool
+	readyExpires   time.Time
 }
 
 func snapshotTable(tb *lua.LTable) map[string]lua.LValue {
@@ -174,6 +192,16 @@ func (vm *luaVM) resetGlobalTable(tb *lua.LTable) bool {
 	return true
 }
 
+func cleanLuaSettings(values map[string]any) map[string]any {
+	out := make(map[string]any, len(values))
+	for key, value := range values {
+		if value != nil {
+			out[key] = value
+		}
+	}
+	return out
+}
+
 func newLuaVM(settings func() map[string]any) *luaVM {
 	vm := &luaVM{}
 	vm.values = newLuaState(context.Background(), &vm.http)
@@ -182,7 +210,7 @@ func newLuaVM(settings func() map[string]any) *luaVM {
 	if settings != nil {
 		values := vm.values
 		vm.settingsFn = state.NewFunction(func(state *lua.LState) int {
-			value, err := values.fromAny(settings(), &valueBudget{}, 0)
+			value, err := values.fromAny(cleanLuaSettings(settings()), &valueBudget{}, 0)
 			if err != nil {
 				state.RaiseError("cannot read plugin settings")
 			}
@@ -294,8 +322,28 @@ func newLuaState(ctx context.Context, bridge *luaHTTP) luaValues {
 			state.Push(value)
 			return 1
 		},
+		"url_encode": func(state *lua.LState) int {
+			text := state.CheckString(1)
+			if len(text) > maxLuaValue {
+				state.RaiseError("string exceeds 8 MiB")
+			}
+			state.Push(lua.LString(hostinghttp.Component(text)))
+			return 1
+		},
+		"base64_encode": func(state *lua.LState) int {
+			text := state.CheckString(1)
+			if len(text) > maxLuaValue {
+				state.RaiseError("string exceeds 8 MiB")
+			}
+			state.Push(lua.LString(base64.StdEncoding.EncodeToString([]byte(text))))
+			return 1
+		},
+		"now": func(state *lua.LState) int {
+			state.Push(lua.LNumber(time.Now().Unix()))
+			return 1
+		},
 		"http": func(state *lua.LState) int {
-			if bridge == nil || bridge.origins == nil {
+			if bridge == nil || !bridge.allowed {
 				state.RaiseError("HTTP is unavailable in this plugin function")
 			}
 			value, err := bridge.request(values, state.CheckTable(1), state.OptFunction(2, nil))
@@ -306,10 +354,43 @@ func newLuaState(ctx context.Context, bridge *luaHTTP) luaValues {
 			return 1
 		},
 		"http_sse": func(state *lua.LState) int {
-			if bridge == nil || bridge.origins == nil {
+			if bridge == nil || !bridge.allowed {
 				state.RaiseError("HTTP is unavailable in this plugin function")
 			}
 			value, err := bridge.sse(values, state.CheckTable(1), state.CheckFunction(2))
+			if err != nil {
+				state.RaiseError("%s", err)
+			}
+			state.Push(value)
+			return 1
+		},
+		"http_tail": func(state *lua.LState) int {
+			if bridge == nil || !bridge.allowed {
+				state.RaiseError("HTTP is unavailable in this plugin function")
+			}
+			value, err := bridge.tail(values, state.CheckTable(1), state.OptTable(2, nil))
+			if err != nil {
+				state.RaiseError("%s", err)
+			}
+			state.Push(value)
+			return 1
+		},
+		"env": func(state *lua.LState) int {
+			if bridge == nil || !bridge.allowed {
+				state.RaiseError("env is unavailable in this plugin function")
+			}
+			value, err := bridge.lookupEnv(state.CheckString(1))
+			if err != nil {
+				state.RaiseError("%s", err)
+			}
+			state.Push(value)
+			return 1
+		},
+		"exec": func(state *lua.LState) int {
+			if bridge == nil || !bridge.allowed {
+				state.RaiseError("exec is unavailable in this plugin function")
+			}
+			value, err := bridge.exec(values, state.CheckTable(1), state.OptTable(2, nil))
 			if err != nil {
 				state.RaiseError("%s", err)
 			}
@@ -346,6 +427,41 @@ var luaGroups = []struct {
 	{"links", []string{"match", "preview"}, nil},
 	{"notifiers", []string{"send"}, []string{"check"}},
 	{"status_bars", []string{"render"}, []string{"check"}},
+	{"hostings", []string{"resolve", "repository"}, []string{
+		"gitAuth",
+		"pullRequestFor", "pullRequest", "openPullRequest", "mergePullRequest",
+		"checks", "checkLog",
+		"issues", "issue", "commentIssue", "setIssueState",
+		"matchLink", "previewLink",
+		"validateSettings",
+	}},
+}
+
+func ensureHostedDirectoryField(schema *sdk.SettingsSchema, field sdk.SettingField, beforeSecret bool) error {
+	if schema.Properties == nil {
+		schema.Properties = map[string]sdk.SettingField{}
+	}
+	if existing, exists := schema.Properties[local.HostedDirectory]; exists {
+		if existing.Type != "string" || !existing.Directory || existing.Secret || existing.NetworkOrigin || existing.Default != nil || len(existing.Options) > 0 {
+			return fmt.Errorf("%s must be a non-secret string directory field without a default value", local.HostedDirectory)
+		}
+		return nil
+	}
+	schema.Properties[local.HostedDirectory] = field
+	if len(schema.FieldOrder) > 0 && !slices.Contains(schema.FieldOrder, local.HostedDirectory) {
+		if beforeSecret {
+			for i, key := range schema.FieldOrder {
+				if prop, ok := schema.Properties[key]; ok && prop.Secret {
+					schema.FieldOrder = slices.Insert(schema.FieldOrder, i, local.HostedDirectory)
+					return nil
+				}
+			}
+		}
+		schema.FieldOrder = append(schema.FieldOrder, local.HostedDirectory)
+	} else if len(schema.Properties) == 1 {
+		schema.FieldOrder = []string{local.HostedDirectory}
+	}
+	return nil
 }
 
 func compilePlugin(ctx context.Context, name string, source []byte) (plugin sdk.Plugin, err error) {
@@ -396,6 +512,20 @@ func compilePlugin(ctx context.Context, name string, source []byte) (plugin sdk.
 			origins[httpOrigin(address)] = true
 		}
 	}
+	hasReady := false
+	if raw := definition.RawGetString("ready"); raw != lua.LNil {
+		if _, ok := raw.(*lua.LFunction); !ok {
+			return sdk.Plugin{}, errors.New("Lua plugin ready must be a function")
+		}
+		hasReady = true
+	}
+	hasValidateSettings := false
+	if raw := definition.RawGetString("validateSettings"); raw != lua.LNil {
+		if _, ok := raw.(*lua.LFunction); !ok {
+			return sdk.Plugin{}, errors.New("Lua plugin validateSettings must be a function")
+		}
+		hasValidateSettings = true
+	}
 	providers, err := luaProviders(values, definition)
 	if err != nil {
 		return sdk.Plugin{}, err
@@ -406,9 +536,62 @@ func compilePlugin(ctx context.Context, name string, source []byte) (plugin sdk.
 			return sdk.Plugin{}, errors.New("invalid plugin settings schema")
 		}
 	}
-	return sdk.Plugin{ID: string(id), Name: title, Settings: schema, Setup: func(_ context.Context, pc sdk.PluginContext) (func(context.Context) error, error) {
-		program := &luaProgram{pluginID: string(id), proto: proto, life: pc.Context, client: newPluginHTTP(), origins: origins, slots: make(chan struct{}, luaPoolSize), maxPool: luaPoolSize, settingsSchema: schema, settings: pc.Settings}
-		if err := pc.OnDispose(program.close); err != nil {
+	hasHosting := slices.ContainsFunc(providers, func(provider luaProvider) bool { return provider.group == "hostings" })
+	if hasHosting {
+		if schema == nil {
+			schema = &sdk.SettingsSchema{Type: "object", Properties: map[string]sdk.SettingField{}}
+		}
+		if err := ensureHostedDirectoryField(schema, local.DefaultHostedDirectoryField(), false); err != nil {
+			return sdk.Plugin{}, err
+		}
+	}
+	var activeProgram atomic.Pointer[luaProgram]
+	compiled := sdk.Plugin{ID: string(id), Name: title, Settings: schema}
+	if hasReady {
+		compiled.SettingsReady = func(ctx context.Context, values map[string]any) bool {
+			program := activeProgram.Load()
+			if program == nil {
+				return false
+			}
+			return program.settingsReady(ctx, values)
+		}
+	}
+	if hasValidateSettings || schemaHasNetworkOrigin(schema) {
+		compiled.ValidateSettings = func(values map[string]any) error {
+			if schema != nil {
+				if err := validateNetworkOriginSettings(*schema, values); err != nil {
+					return err
+				}
+			}
+			if !hasValidateSettings {
+				return nil
+			}
+			program := activeProgram.Load()
+			if program == nil {
+				return errors.New("Lua plugin has been unloaded")
+			}
+			return program.validatePluginSettings(values)
+		}
+	}
+	compiled.Setup = func(_ context.Context, pc sdk.PluginContext) (func(context.Context) error, error) {
+		program := &luaProgram{
+			pluginID:       string(id),
+			dataDir:        pc.DataDir,
+			proto:          proto,
+			life:           pc.Context,
+			client:         newPluginHTTP(),
+			origins:        origins,
+			slots:          make(chan struct{}, luaPoolSize),
+			maxPool:        luaPoolSize,
+			settingsSchema: schema,
+			settings:       pc.Settings,
+		}
+		activeProgram.Store(program)
+		if err := pc.OnDispose(func(ctx context.Context) error {
+			activeProgram.CompareAndSwap(program, nil)
+			return program.close(ctx)
+		}); err != nil {
+			activeProgram.CompareAndSwap(program, nil)
 			return nil, err
 		}
 		for _, provider := range providers {
@@ -417,7 +600,8 @@ func compilePlugin(ctx context.Context, name string, source []byte) (plugin sdk.
 			}
 		}
 		return nil, nil
-	}}, nil
+	}
+	return compiled, nil
 }
 
 func luaProviders(values luaValues, definition *lua.LTable) ([]luaProvider, error) {
@@ -535,6 +719,37 @@ func luaProviders(values luaValues, definition *lua.LTable) ([]luaProvider, erro
 					}
 					provider.events = events
 				}
+				provider.usesNetwork = entry.RawGetString("usesNetwork") == lua.LTrue
+			}
+			if group.name == "hostings" || group.name == "contexts" {
+				if raw := entry.RawGetString("pluginFields"); raw != lua.LNil {
+					var fields []string
+					if err := values.decode(raw, &fields); err != nil || len(fields) > 16 {
+						return nil, fmt.Errorf("%s has invalid pluginFields", kind)
+					}
+					for _, fieldName := range fields {
+						if textutil.Trim(fieldName) == "" {
+							return nil, fmt.Errorf("%s has an empty pluginFields entry", kind)
+						}
+						metadataBytes += len(fieldName)
+					}
+					provider.pluginFields = fields
+				}
+			}
+			if group.name == "hostings" {
+				if err := ensureHostedDirectoryField(&provider.settings, local.HostedDirectoryField(), true); err != nil {
+					return nil, fmt.Errorf("%s %w", kind, err)
+				}
+				if raw := entry.RawGetString("linkTitle"); raw != lua.LNil {
+					var linkTitle sdk.LocalizedText
+					if err := values.decode(raw, &linkTitle); err != nil || textutil.Trim(linkTitle["zh-CN"]) == "" {
+						return nil, fmt.Errorf("%s has an invalid linkTitle", kind)
+					}
+					provider.linkTitle = linkTitle
+					for locale, text := range linkTitle {
+						metadataBytes += len(locale) + len(text)
+					}
+				}
 			}
 			if text, ok := entry.RawGetString("description").(lua.LString); ok {
 				provider.description = string(text)
@@ -570,6 +785,9 @@ func luaProviders(values luaValues, definition *lua.LTable) ([]luaProvider, erro
 					return nil, fmt.Errorf("%s.%s must be a function", kind, method)
 				}
 				provider.methods[method] = true
+			}
+			if group.name == "hostings" && provider.methods["matchLink"] != provider.methods["previewLink"] {
+				return nil, fmt.Errorf("%s must declare both matchLink and previewLink together", kind)
 			}
 			providers = append(providers, provider)
 		}
@@ -635,7 +853,36 @@ func (program *luaProgram) releaseVM(vm *luaVM, reusable, hadSettings bool) {
 	program.mu.Unlock()
 }
 
-func (program *luaProgram) call(ctx context.Context, provider luaProvider, method string, budget time.Duration, allowHTTP bool, callSettings map[string]any, run func(luaValues, *lua.LFunction) error) (err error) {
+func collectSchemaSecrets(schema *sdk.SettingsSchema, values map[string]any) []string {
+	if schema == nil || len(values) == 0 {
+		return nil
+	}
+	var out []string
+	for key, field := range schema.Properties {
+		if !field.Secret {
+			continue
+		}
+		if raw, ok := values[key].(string); ok {
+			if trimmed := textutil.Trim(raw); trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+	}
+	return out
+}
+
+func (program *luaProgram) secretValues(provider *luaProvider, callSettings map[string]any) []string {
+	var out []string
+	if program.settingsSchema != nil && program.settings != nil {
+		out = append(out, collectSchemaSecrets(program.settingsSchema, program.settings())...)
+	}
+	if provider != nil && len(callSettings) > 0 {
+		out = append(out, collectSchemaSecrets(&provider.settings, callSettings)...)
+	}
+	return out
+}
+
+func (program *luaProgram) invoke(ctx context.Context, budget time.Duration, allowIO bool, private []string, lookup func(*lua.LTable) (*lua.LFunction, error), run func(luaValues, *lua.LFunction) error) (err error) {
 	select {
 	case luaCalls <- struct{}{}:
 		defer func() { <-luaCalls }()
@@ -649,7 +896,7 @@ func (program *luaProgram) call(ctx context.Context, provider luaProvider, metho
 		return errLuaBusy
 	}
 	program.mu.Lock()
-	proto, client, origins := program.proto, program.client, program.origins
+	proto, client, env, runCmd := program.proto, program.client, program.env, program.run
 	var vm *luaVM
 	if proto != nil {
 		program.active.Add(1)
@@ -699,10 +946,14 @@ func (program *luaProgram) call(ctx context.Context, provider luaProvider, metho
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		} else if err != nil {
-			err = errors.New(strings.Clone(textutil.HeadUnits(err.Error(), 1024)))
+			msg := err.Error()
+			if len(private) > 0 {
+				msg = secrets.Redact(msg, private)
+			}
+			err = errors.New(strings.Clone(textutil.HeadUnits(msg, 1024)))
 		}
 	}()
-	vm.http = luaHTTP{client: client}
+	vm.http = luaHTTP{client: client, env: env, run: runCmd}
 	vm.values.state.SetContext(ctx)
 	definition, err := luaDefinition(vm.values, proto)
 	if err != nil {
@@ -712,34 +963,48 @@ func (program *luaProgram) call(ctx context.Context, provider luaProvider, metho
 		vm.ariadneMod.RawSetString("settings", vm.settingsFn)
 		hadSettings = true
 	}
-	group, ok := definition.RawGetString(provider.group).(*lua.LTable)
-	if !ok {
-		return errors.New("Lua plugin provider declaration changed")
+	fn, err := lookup(definition)
+	if err != nil {
+		return err
 	}
-	entry, ok := group.RawGetInt(provider.index).(*lua.LTable)
-	if !ok || entry.RawGetString("kind") != lua.LString(provider.kind) {
-		return errors.New("Lua plugin provider declaration changed")
-	}
-	fn, ok := entry.RawGetString(method).(*lua.LFunction)
-	if !ok {
-		return errors.New("Lua plugin provider function changed")
-	}
-	if allowHTTP {
-		var pluginSettings map[string]any
-		if program.settings != nil {
-			pluginSettings = program.settings()
-		}
-		vm.http.origins = collectNetworkOrigins(
-			origins,
-			schemaValues{schema: program.settingsSchema, values: pluginSettings},
-			schemaValues{schema: &provider.settings, values: callSettings},
-		)
-	}
+	vm.http.allowed = allowIO
 	if err := run(vm.values, fn); err != nil {
 		return err
 	}
 	reusable = true
 	return nil
+}
+
+func lookupProviderMethod(definition *lua.LTable, provider luaProvider, method string) (*lua.LFunction, error) {
+	group, ok := definition.RawGetString(provider.group).(*lua.LTable)
+	if !ok {
+		return nil, errors.New("Lua plugin provider declaration changed")
+	}
+	entry, ok := group.RawGetInt(provider.index).(*lua.LTable)
+	if !ok || entry.RawGetString("kind") != lua.LString(provider.kind) {
+		return nil, errors.New("Lua plugin provider declaration changed")
+	}
+	fn, ok := entry.RawGetString(method).(*lua.LFunction)
+	if !ok {
+		return nil, errors.New("Lua plugin provider function changed")
+	}
+	return fn, nil
+}
+
+func (program *luaProgram) call(ctx context.Context, provider luaProvider, method string, budget time.Duration, allowHTTP bool, callSettings map[string]any, run func(luaValues, *lua.LFunction) error) error {
+	return program.invoke(ctx, budget, allowHTTP, program.secretValues(&provider, callSettings), func(definition *lua.LTable) (*lua.LFunction, error) {
+		return lookupProviderMethod(definition, provider, method)
+	}, run)
+}
+
+func (program *luaProgram) callTopLevel(ctx context.Context, method string, budget time.Duration, allowIO bool, private []string, run func(luaValues, *lua.LFunction) error) error {
+	return program.invoke(ctx, budget, allowIO, private, func(definition *lua.LTable) (*lua.LFunction, error) {
+		fn, ok := definition.RawGetString(method).(*lua.LFunction)
+		if !ok {
+			return nil, errors.New("Lua plugin function changed")
+		}
+		return fn, nil
+	}, run)
 }
 
 func luaArgs(values luaValues, args []any) ([]lua.LValue, error) {
@@ -771,10 +1036,113 @@ func (program *luaProgram) resultWithBudget(ctx context.Context, provider luaPro
 	})
 }
 
-func (program *luaProgram) result(ctx context.Context, provider luaProvider, method string, callSettings map[string]any, out any, args ...any) error {
-	budget, allowHTTP := 30*time.Second, true
-	if method == "match" || method == "describe" {
-		budget, allowHTTP = 100*time.Millisecond, false
+func (program *luaProgram) topLevelResult(ctx context.Context, method string, budget time.Duration, allowIO bool, private []string, out any, args ...any) error {
+	return program.callTopLevel(ctx, method, budget, allowIO, private, func(values luaValues, fn *lua.LFunction) error {
+		input, err := luaArgs(values, args)
+		if err != nil {
+			return err
+		}
+		state := values.state
+		if err := state.CallByParam(lua.P{Fn: fn, NRet: 1, Protect: true}, input...); err != nil {
+			return err
+		}
+		ret := state.Get(-1)
+		state.Pop(1)
+		return values.decode(ret, out)
+	})
+}
+
+func (program *luaProgram) settingsReady(ctx context.Context, values map[string]any) bool {
+	clean := cleanLuaSettings(values)
+	encoded, err := json.Marshal(clean)
+	if err != nil {
+		return false
 	}
-	return program.resultWithBudget(ctx, provider, method, budget, allowHTTP, callSettings, out, args...)
+	key := string(encoded)
+	now := time.Now()
+	program.readyMu.Lock()
+	if program.readyKey == key && now.Before(program.readyExpires) {
+		cached := program.readyValue
+		program.readyMu.Unlock()
+		return cached
+	}
+	program.readyMu.Unlock()
+
+	var ready bool
+	private := collectSchemaSecrets(program.settingsSchema, clean)
+	if err := program.topLevelResult(ctx, "ready", 2*time.Second, true, private, &ready, clean); err != nil {
+		return false
+	}
+	program.readyMu.Lock()
+	program.readyKey = key
+	program.readyValue = ready
+	program.readyExpires = time.Now().Add(5 * time.Second)
+	program.readyMu.Unlock()
+	return ready
+}
+
+func decodeLuaValidationResult(raw json.RawMessage) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("true")) {
+		return nil
+	}
+	if bytes.Equal(trimmed, []byte("false")) {
+		return domainerr.New("error.invalidBody", map[string]any{"reason": "invalid settings"})
+	}
+	if trimmed[0] == '"' {
+		var message string
+		if err := json.Unmarshal(trimmed, &message); err == nil {
+			message = textutil.Trim(message)
+			if message == "" {
+				return nil
+			}
+			return domainerr.New("error.invalidBody", map[string]any{"reason": message})
+		}
+	}
+	if trimmed[0] == '{' {
+		var result struct {
+			OK      *bool             `json:"ok"`
+			Error   string            `json:"error"`
+			Message sdk.LocalizedText `json:"message"`
+		}
+		if err := json.Unmarshal(trimmed, &result); err == nil && result.OK != nil && !*result.OK {
+			msg := textutil.Trim(result.Error)
+			if msg == "" {
+				msg = textutil.Trim(result.Message["zh-CN"])
+			}
+			if msg == "" {
+				msg = textutil.Trim(result.Message["en"])
+			}
+			if msg == "" {
+				msg = "invalid settings"
+			}
+			return domainerr.New("error.invalidBody", map[string]any{"reason": msg})
+		}
+	}
+	return nil
+}
+
+func (program *luaProgram) validatePluginSettings(values map[string]any) error {
+	var raw json.RawMessage
+	clean := cleanLuaSettings(values)
+	private := collectSchemaSecrets(program.settingsSchema, clean)
+	if err := program.topLevelResult(context.Background(), "validateSettings", 100*time.Millisecond, false, private, &raw, clean); err != nil {
+		var known *domainerr.Error
+		if errors.As(err, &known) {
+			return err
+		}
+		return domainerr.New("error.invalidBody", map[string]any{"reason": err.Error()})
+	}
+	return decodeLuaValidationResult(raw)
+}
+
+func (program *luaProgram) result(ctx context.Context, provider luaProvider, method string, callSettings map[string]any, out any, args ...any) error {
+	budget, allowIO := 30*time.Second, true
+	switch method {
+	case "match", "matchLink", "describe", "resolve", "validateSettings":
+		budget, allowIO = 100*time.Millisecond, false
+	case "preview", "previewLink":
+		budget, allowIO = 10*time.Second, true
+	}
+	return program.resultWithBudget(ctx, provider, method, budget, allowIO, callSettings, out, args...)
 }

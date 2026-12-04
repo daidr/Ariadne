@@ -1,11 +1,15 @@
 package runner
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/daidr/Ariadne/internal/core"
+	"github.com/daidr/Ariadne/internal/sources"
+	"github.com/daidr/Ariadne/internal/workspaces"
+	"github.com/daidr/Ariadne/sdk"
 )
 
 func createReviewerThread(t *testing.T, repo *core.Repository, authorID, title string) string {
@@ -294,5 +298,60 @@ func TestToolSchemasDocumentPlanSequencingAndReviewEnums(t *testing.T) {
 	commentKinds, _ := objectField(commentProps, "kind")["enum"].([]string)
 	if !slices.Equal(commentKinds, []string{"bug", "acceptance", "security"}) {
 		t.Errorf("submit_review.comments.kind enum = %v, want [bug acceptance security]", commentKinds)
+	}
+}
+
+func TestThreadPromptIncludesHostedGuidanceForCustomHostingKind(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo, err := core.Open(ctx, core.Options{Path: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+
+	registry := sources.New()
+	if _, err := registry.Register(sdk.ContextProvider{
+		Info: sdk.ContextProviderInfo{
+			Kind:     "gitea",
+			Hosting:  true,
+			Provides: []string{"workspace", "repo"},
+		},
+		Connect: func(context.Context, map[string]any) (sdk.Capabilities, error) {
+			return sdk.Capabilities{}, nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := workspaces.New(workspaces.Options{Repository: repo, Sources: registry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close(ctx)
+
+	project, err := repo.CreateProject(ctx, new("Custom Hosting"), core.ProjectStart{
+		Source: core.Source{Kind: "gitea", Settings: map[string]any{"repository": "team/app"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, err := repo.CreateThread(ctx, project.ID, core.NewThread{Title: "Work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	threadTurn := &turn{
+		Runner:       &Runner{Repository: repo, Workspaces: manager},
+		conversation: core.ConversationView{ID: thread.ID, ProjectID: project.ID, Role: "thread"},
+	}
+
+	got := joinSections(threadTurn.sections(ctx, project, nil))
+	if !strings.Contains(got, "For a hosted repository, use open_pull_request after committing.") {
+		t.Fatalf("expected hosted repository workflow guidance for custom hosting kind, got:\n%s", got)
+	}
+
+	project.Settings.Delivery.Mode = "external"
+	gotExternal := joinSections(threadTurn.sections(ctx, project, nil))
+	if !strings.Contains(gotExternal, "For external delivery, use push_branch only") {
+		t.Fatalf("expected external delivery workflow guidance for custom hosting kind, got:\n%s", gotExternal)
 	}
 }

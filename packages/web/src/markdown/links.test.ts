@@ -56,4 +56,21 @@ it('shortens issue labels only for the project repository', () => {
   expect(sameHostedRepository(gitlab, 'https://gitlab.example.com/gitlab/team/tools/repo')).toBe(
     true,
   )
+  const gitea = {
+    kind: 'gitea',
+    settings: { instance: 'https://git.example.org', repository: 'team/service' },
+  }
+  expect(sameHostedRepository(gitea, 'https://git.example.org/team/service')).toBe(true)
+  expect(sameHostedRepository(gitea, 'https://git.example.org/team/other')).toBe(false)
+  const customUrl = {
+    kind: 'custom-git',
+    settings: { repository: 'https://code.example.org/org/app.git' },
+  }
+  expect(sameHostedRepository(customUrl, 'https://code.example.org/org/app')).toBe(true)
+  expect(
+    sameHostedRepository(
+      { kind: 'local-directory', settings: { path: '/tmp/repo' } },
+      'https://code.example.org/org/app',
+    ),
+  ).toBe(false)
 })

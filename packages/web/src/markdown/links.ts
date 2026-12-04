@@ -50,19 +50,34 @@ export function sameHostedRepository(
   repositoryUrl: string,
 ) {
   const host = source?.hosting ?? source
-  if (host?.kind !== 'github' && host?.kind !== 'gitlab') return false
-  const repository = host.settings.repository
-  if (typeof repository !== 'string') return false
+  if (!host || host.kind === 'local-directory') return false
+  const repository =
+    typeof host.settings.repository === 'string'
+      ? host.settings.repository
+      : typeof host.settings.webUrl === 'string'
+        ? host.settings.webUrl
+        : typeof host.settings.url === 'string'
+          ? host.settings.url
+          : ''
+  if (!repository.trim()) return false
   const instance = host.settings.instance
+  const baseUrl = host.settings.baseUrl
   const base =
     host.kind === 'github'
       ? 'https://github.com'
       : typeof instance === 'string' && instance.trim()
         ? instance.trim().replace(/\/+$/, '')
-        : 'https://gitlab.com'
+        : typeof baseUrl === 'string' && baseUrl.trim()
+          ? baseUrl.trim().replace(/\/+$/, '')
+          : host.kind === 'gitlab'
+            ? 'https://gitlab.com'
+            : ''
   const address = repository.trim().replace(/^(?:ssh:\/\/)?git@([^:/]+)[:/]/, 'https://$1/')
+  if (!/^https?:\/\//i.test(address) && !base) return false
   try {
-    const local = new URL(/^https?:\/\//i.test(address) ? address : `${base}/${address}`)
+    const local = new URL(
+      /^https?:\/\//i.test(address) ? address : `${base}/${address.replace(/^\/+/, '')}`,
+    )
     const link = new URL(repositoryUrl)
     const path = repositoryPath(local)
     const target = repositoryPath(link)

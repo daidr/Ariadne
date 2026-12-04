@@ -230,4 +230,49 @@ func TestHostedGitEnvBindsCredentialsToURLAndDisablesHelpers(t *testing.T) {
 	if _, err := HostedGitEnv("https://user:password@git.example.test/repo", nil); err == nil {
 		t.Fatal("credentials in remote URL accepted")
 	}
+
+	bearerEnv, err := HostedGitEnv(remote, &GitCredential{
+		Bearer:  "jwt-secret-token",
+		Headers: map[string]string{"X-Custom-Auth": "custom-secret"},
+		Redact:  []string{"extra-secret"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var extraHeaders []string
+	for i := 0; i < 20; i++ {
+		if bearerEnv[fmt.Sprintf("GIT_CONFIG_KEY_%d", i)] == "http."+remote+".extraHeader" {
+			extraHeaders = append(extraHeaders, bearerEnv[fmt.Sprintf("GIT_CONFIG_VALUE_%d", i)])
+		}
+	}
+	if len(extraHeaders) != 2 || extraHeaders[0] != "Authorization: Bearer jwt-secret-token" || extraHeaders[1] != "X-Custom-Auth: custom-secret" {
+		t.Fatalf("unexpected bearer/custom git headers: %v", extraHeaders)
+	}
+	redactions := (&GitCredential{
+		Bearer:  "jwt-secret-token",
+		Headers: map[string]string{"Authorization": "Token hdr-secret-val", "X-Custom": "custom-secret"},
+		Redact:  []string{"extra-secret"},
+	}).redactions()
+	for _, want := range []string{"jwt-secret-token", "Token hdr-secret-val", "hdr-secret-val", "custom-secret", "extra-secret"} {
+		found := false
+		for _, got := range redactions {
+			if got == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("missing redaction %q in %v", want, redactions)
+		}
+	}
+	for _, bad := range []*GitCredential{
+		{Bearer: "bad\nvalue"},
+		{Headers: map[string]string{"Bad Header": "value"}},
+		{Headers: map[string]string{"X-Bad:Name": "value"}},
+		{Headers: map[string]string{"X-Good": "bad\r\nvalue"}},
+	} {
+		if _, err := HostedGitEnv(remote, bad); err == nil {
+			t.Fatalf("expected invalid git credential to be rejected: %+v", bad)
+		}
+	}
 }
