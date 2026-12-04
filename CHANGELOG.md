@@ -1,5 +1,10 @@
 # 更新日志
 
+## 0.1.0-alpha.32 (2026-12-04)
+
+- feat(plugins): 支持 Lua 插件自定义 Git Hosting 平台并精简运行时边界 (#311)
+- Merge pull request #301 from daidr/release/alpha
+
 ## 0.1.0-alpha.31 (2026-12-03)
 
 - fix(whiteboard): 升级 DouUI 0.1.0-alpha.35 并对齐画板回边外侧选口与连线采样 (#310)
