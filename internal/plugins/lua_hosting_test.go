@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -1109,19 +1110,26 @@ return {
 	hostings = {{
 		kind = "min-git",
 		title = title,
-		settings = {
-			type = "object",
-			required = { "repository" },
-			properties = {
-				repository = { type = "string", title = title },
+			settings = {
+				type = "object",
+				required = { "repository" },
+				properties = {
+					repository = { type = "string", title = title },
+					note = { type = "string", title = title },
+				},
 			},
-		},
-		validateSettings = function(values)
-			if values.repository == "forbidden" then
-				return { ok = false, error = "repository name forbidden" }
-			end
-			return true
-		end,
+			validateSettings = function(values, previous)
+				if previous and previous.repository ~= values.repository then
+					return "cannot change repository after creation"
+				end
+				if values.note and values.note ~= "" and not values.note:match("^[a-z0-9_-]+$") then
+					return "invalid note"
+				end
+				if values.repository == "forbidden" then
+					return { ok = false, error = "repository name forbidden" }
+				end
+				return true
+			end,
 		resolve = function(cfg)
 			if cfg.repository == "try-io" then
 				ariadne.http({ url = "http://127.0.0.1/" })
@@ -1184,6 +1192,13 @@ return {
 	if _, err := host.SaveSettings(t.Context(), "minimal-hosting", map[string]any{"defaultInstance": "http://git.internal.test"}); err != nil {
 		t.Fatalf("expected valid top-level setting to pass, got %v", err)
 	}
+	// Clearing an optional plugin setting (empty string -> nil) must pass idiomatic Lua truthiness checks without userdata errors.
+	if _, err := host.SaveSettings(t.Context(), "minimal-hosting", map[string]any{"defaultInstance": ""}); err != nil {
+		t.Fatalf("expected clearing optional top-level setting to pass, got %v", err)
+	}
+	if _, err := host.SaveSettings(t.Context(), "minimal-hosting", map[string]any{"defaultInstance": nil}); err != nil {
+		t.Fatalf("expected explicit nil optional top-level setting to pass, got %v", err)
+	}
 
 	provider, ok := registries.Sources.Get("min-git")
 	if !ok {
@@ -1194,6 +1209,13 @@ return {
 	}
 	if err := provider.ValidateSettings(map[string]any{"repository": "forbidden"}, nil); err == nil {
 		t.Fatal("expected source validateSettings to reject forbidden repository")
+	}
+	// First-time source creation (previous == nil) and nil optional fields must map to Lua nil, not truthy userdata.
+	if err := provider.ValidateSettings(map[string]any{"repository": "team/minimal", "note": nil}, nil); err != nil {
+		t.Fatalf("expected first-time source validateSettings with nil previous and nil optional key to pass, got %v", err)
+	}
+	if err := provider.ValidateSettings(map[string]any{"repository": "team/other"}, map[string]any{"repository": "team/minimal"}); err == nil {
+		t.Fatal("expected source validateSettings to receive previous map and reject repository rename")
 	}
 
 	// Resolve safety guards: no I/O in resolve, no file://, no path traversal.
@@ -1220,7 +1242,7 @@ return {
 	// Storage directory change guard: create an existing worktree directory and verify changing storageDirectory is blocked.
 	dirA := filepath.Join(t.TempDir(), "store-a")
 	dirB := filepath.Join(t.TempDir(), "store-b")
-	existingWT := filepath.Join(dirA, "ariadne", "minimal-hosting", "worktrees", "team", "minimal", "thr_1")
+	existingWT := filepath.Join(dirA, "ariadne", "min-git", "worktrees", "team", "minimal", "thr_1")
 	if err := os.MkdirAll(existingWT, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -1250,5 +1272,346 @@ return {
 	legacyPreview := registries.Links.Preview(t.Context(), legacyURL)
 	if legacyPreview == nil || legacyPreview.Kind != "custom-tracker-link" || legacyPreview.Title != "Legacy item" {
 		t.Fatalf("unexpected legacy link preview: %+v", legacyPreview)
+	}
+}
+
+func TestLuaHostingMultiProviderDirectoryIsolation(t *testing.T) {
+	gitBackend := findGitHTTPBackend(t)
+
+	rootAlpha := t.TempDir()
+	bareAlpha := initBareRemoteRepo(t, rootAlpha, "owner/repo", "main")
+	// Add a distinct marker file on alpha's bare repo.
+	seedAlpha := t.TempDir()
+	runGitCommand(t, seedAlpha, "clone", bareAlpha, ".")
+	if err := os.WriteFile(filepath.Join(seedAlpha, "origin.txt"), []byte("from-alpha\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGitCommand(t, seedAlpha, "add", "origin.txt")
+	runGitCommand(t, seedAlpha, "commit", "-m", "alpha marker")
+	runGitCommand(t, seedAlpha, "push", "origin", "main")
+
+	rootBeta := t.TempDir()
+	bareBeta := initBareRemoteRepo(t, rootBeta, "owner/repo", "main")
+	seedBeta := t.TempDir()
+	runGitCommand(t, seedBeta, "clone", bareBeta, ".")
+	if err := os.WriteFile(filepath.Join(seedBeta, "origin.txt"), []byte("from-beta\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGitCommand(t, seedBeta, "add", "origin.txt")
+	runGitCommand(t, seedBeta, "commit", "-m", "beta marker")
+	runGitCommand(t, seedBeta, "push", "origin", "main")
+
+	mux := http.NewServeMux()
+	serveGit := func(prefix, projectRoot string) {
+		mux.HandleFunc(prefix, func(w http.ResponseWriter, r *http.Request) {
+			handler := &cgi.Handler{
+				Path: gitBackend,
+				Env: []string{
+					"GIT_PROJECT_ROOT=" + projectRoot,
+					"GIT_HTTP_EXPORT_ALL=1",
+				},
+			}
+			cloned := r.Clone(r.Context())
+			cloned.URL.Path = strings.TrimPrefix(r.URL.Path, strings.TrimSuffix(prefix, "/"))
+			handler.ServeHTTP(w, cloned)
+		})
+	}
+	serveGit("/alpha/", rootAlpha)
+	serveGit("/beta/", rootBeta)
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	script := fmt.Sprintf(`
+local titleA = { ["zh-CN"] = "平台 A", en = "Host Alpha" }
+local titleB = { ["zh-CN"] = "平台 B", en = "Host Beta" }
+local BASE = %q
+return {
+	version = 1,
+	id = "multi-host-plugin",
+	name = { ["zh-CN"] = "多托管插件", en = "Multi Hosting Plugin" },
+	hostings = {
+		{
+			kind = "host-alpha",
+			title = titleA,
+			settings = { type = "object", required = { "repository" }, properties = { repository = { type = "string", title = titleA } } },
+			resolve = function(cfg)
+				return {
+					remoteUrl = BASE .. "/alpha/" .. cfg.repository .. ".git",
+					webUrl = BASE .. "/alpha/" .. cfg.repository,
+					path = cfg.repository,
+				}
+			end,
+			repository = function() return { defaultBranch = "main", isPublic = false } end,
+		},
+		{
+			kind = "host-beta",
+			title = titleB,
+			settings = { type = "object", required = { "repository" }, properties = { repository = { type = "string", title = titleB } } },
+			resolve = function(cfg)
+				return {
+					remoteUrl = BASE .. "/beta/" .. cfg.repository .. ".git",
+					webUrl = BASE .. "/beta/" .. cfg.repository,
+					path = cfg.repository,
+				}
+			end,
+			repository = function() return { defaultBranch = "main", isPublic = false } end,
+		},
+	},
+}
+`, server.URL)
+
+	host, registries, store := hostingFixture(t)
+	if err := host.AddPath(t.Context(), store, luaFile(t, t.TempDir(), script)); err != nil {
+		t.Fatal(err)
+	}
+	alphaProvider, ok := registries.Sources.Get("host-alpha")
+	if !ok {
+		t.Fatal("host-alpha missing")
+	}
+	betaProvider, ok := registries.Sources.Get("host-beta")
+	if !ok {
+		t.Fatal("host-beta missing")
+	}
+
+	// Verify isolation both under default data directory and under a shared custom storageDirectory.
+	sharedStorage := t.TempDir()
+	for _, tc := range []struct {
+		name     string
+		settings map[string]any
+	}{
+		{"defaultDataDir", map[string]any{"repository": "owner/repo"}},
+		{"sharedStorageDir", map[string]any{"repository": "owner/repo", local.HostedDirectory: sharedStorage}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			capsA, err := alphaProvider.Connect(t.Context(), tc.settings)
+			if err != nil {
+				t.Fatalf("alpha Connect failed: %v", err)
+			}
+			defer capsA.Close()
+			capsB, err := betaProvider.Connect(t.Context(), tc.settings)
+			if err != nil {
+				t.Fatalf("beta Connect failed: %v", err)
+			}
+			defer capsB.Close()
+
+			wsA, err := capsA.Workspace.Open(t.Context(), sdk.WorkspaceRequest{ThreadID: "thr_" + tc.name})
+			if err != nil {
+				t.Fatalf("alpha Open failed: %v", err)
+			}
+			wsB, err := capsB.Workspace.Open(t.Context(), sdk.WorkspaceRequest{ThreadID: "thr_" + tc.name})
+			if err != nil {
+				t.Fatalf("beta Open failed: %v", err)
+			}
+			gotA, err := wsA.ReadFile(t.Context(), "origin.txt")
+			if err != nil || gotA != "from-alpha\n" {
+				t.Fatalf("alpha origin.txt = %q, %v", gotA, err)
+			}
+			gotB, err := wsB.ReadFile(t.Context(), "origin.txt")
+			if err != nil || gotB != "from-beta\n" {
+				t.Fatalf("beta origin.txt = %q, %v", gotB, err)
+			}
+		})
+	}
+}
+
+func TestLuaCredentialCacheCallerCancellationCloseAndExpiry(t *testing.T) {
+	// 1. Canceling the first caller must not cancel the shared in-flight load for other callers.
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+	cache := newLuaCredentialCache(func(ctx context.Context) (*local.GitCredential, time.Duration, error) {
+		n := calls.Add(1)
+		if n == 1 {
+			close(started)
+			select {
+			case <-release:
+				return &local.GitCredential{Bearer: "shared-token"}, 50 * time.Millisecond, nil
+			case <-ctx.Done():
+				return nil, 0, ctx.Err()
+			}
+		}
+		return &local.GitCredential{Bearer: "refreshed-token"}, time.Minute, nil
+	})
+	defer cache.Close()
+
+	ctx1, cancel1 := context.WithCancel(t.Context())
+	err1Ch := make(chan error, 1)
+	go func() {
+		_, err := cache.Get(ctx1)
+		err1Ch <- err
+	}()
+	<-started
+
+	res2Ch := make(chan *local.GitCredential, 1)
+	err2Ch := make(chan error, 1)
+	go func() {
+		cred, err := cache.Get(t.Context())
+		if err != nil {
+			err2Ch <- err
+			return
+		}
+		res2Ch <- cred
+	}()
+	// Give caller 2 a moment to join inFlight, then cancel caller 1.
+	time.Sleep(15 * time.Millisecond)
+	cancel1()
+	if err := <-err1Ch; !errors.Is(err, context.Canceled) {
+		t.Fatalf("caller 1 expected context.Canceled, got %v", err)
+	}
+	close(release)
+	select {
+	case err := <-err2Ch:
+		t.Fatalf("caller 2 failed after caller 1 canceled: %v", err)
+	case cred := <-res2Ch:
+		if cred == nil || cred.Bearer != "shared-token" {
+			t.Fatalf("caller 2 got unexpected credential: %+v", cred)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("caller 2 timed out")
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected 1 coalesced load, got %d", calls.Load())
+	}
+
+	// 2. TTL expiry automatically clears the cached credential and triggers a refresh on next Get.
+	time.Sleep(80 * time.Millisecond)
+	if len(cache.Redactions()) != 0 {
+		t.Fatalf("expected expired credential to be cleared from memory, got %v", cache.Redactions())
+	}
+	refreshed, err := cache.Get(t.Context())
+	if err != nil || refreshed == nil || refreshed.Bearer != "refreshed-token" {
+		t.Fatalf("expected refreshed credential after TTL expiry, got %+v, %v", refreshed, err)
+	}
+
+	// 3. Close() cancels an in-flight refresh and waits for the goroutine to exit.
+	closeStarted := make(chan struct{})
+	loadExited := atomic.Bool{}
+	closingCache := newLuaCredentialCache(func(ctx context.Context) (*local.GitCredential, time.Duration, error) {
+		close(closeStarted)
+		<-ctx.Done()
+		time.Sleep(20 * time.Millisecond)
+		loadExited.Store(true)
+		return nil, 0, ctx.Err()
+	})
+	getDone := make(chan error, 1)
+	go func() {
+		_, err := closingCache.Get(t.Context())
+		getDone <- err
+	}()
+	<-closeStarted
+	if err := closingCache.Close(); err != nil {
+		t.Fatalf("Close returned error: %v", err)
+	}
+	if !loadExited.Load() {
+		t.Fatal("Close returned before in-flight credential load exited")
+	}
+	if err := <-getDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected in-flight caller to see context.Canceled after Close, got %v", err)
+	}
+	if _, err := closingCache.Get(t.Context()); err == nil {
+		t.Fatal("expected Get after Close to fail")
+	}
+}
+
+func TestLuaHostingReservedStorageDirectoryFieldValidation(t *testing.T) {
+	badScripts := []struct {
+		name   string
+		script string
+	}{
+		{
+			name: "hosting missing directory flag",
+			script: `return {
+				version = 1, id = "bad-dir-1", name = { ["zh-CN"] = "坏" },
+				hostings = {{
+					kind = "bad-dir-1", title = { ["zh-CN"] = "坏" },
+					settings = { type = "object", properties = {
+						storageDirectory = { type = "string", title = { ["zh-CN"] = "目录" } },
+					}},
+					resolve = function() return {} end,
+					repository = function() return { defaultBranch = "main" } end,
+				}},
+			}`,
+		},
+		{
+			name: "hosting secret storageDirectory",
+			script: `return {
+				version = 1, id = "bad-dir-2", name = { ["zh-CN"] = "坏" },
+				hostings = {{
+					kind = "bad-dir-2", title = { ["zh-CN"] = "坏" },
+					settings = { type = "object", properties = {
+						storageDirectory = { type = "string", directory = true, secret = true, title = { ["zh-CN"] = "目录" } },
+					}},
+					resolve = function() return {} end,
+					repository = function() return { defaultBranch = "main" } end,
+				}},
+			}`,
+		},
+		{
+			name: "hosting default value on storageDirectory",
+			script: `return {
+				version = 1, id = "bad-dir-3", name = { ["zh-CN"] = "坏" },
+				hostings = {{
+					kind = "bad-dir-3", title = { ["zh-CN"] = "坏" },
+					settings = { type = "object", properties = {
+						storageDirectory = { type = "string", directory = true, default = "/tmp/git", title = { ["zh-CN"] = "目录" } },
+					}},
+					resolve = function() return {} end,
+					repository = function() return { defaultBranch = "main" } end,
+				}},
+			}`,
+		},
+		{
+			name: "top-level non-string storageDirectory",
+			script: `return {
+				version = 1, id = "bad-dir-4", name = { ["zh-CN"] = "坏" },
+				settings = { type = "object", properties = {
+					storageDirectory = { type = "number", title = { ["zh-CN"] = "目录" } },
+				}},
+				hostings = {{
+					kind = "bad-dir-4", title = { ["zh-CN"] = "坏" },
+					resolve = function() return {} end,
+					repository = function() return { defaultBranch = "main" } end,
+				}},
+			}`,
+		},
+	}
+
+	for _, tc := range badScripts {
+		t.Run(tc.name, func(t *testing.T) {
+			host, _, store := hostingFixture(t)
+			err := host.AddPath(t.Context(), store, luaFile(t, t.TempDir(), tc.script))
+			if err == nil {
+				t.Fatalf("expected compile error for %s", tc.name)
+			}
+			known, ok := err.(*domainerr.Error)
+			if !ok || !strings.Contains(fmt.Sprint(known.Params["detail"]), local.HostedDirectory) {
+				t.Fatalf("expected storageDirectory error detail for %s, got %+v", tc.name, err)
+			}
+		})
+	}
+
+	// Valid custom storageDirectory title/description with directory=true is accepted.
+	host, registries, store := hostingFixture(t)
+	validScript := `return {
+		version = 1, id = "good-dir", name = { ["zh-CN"] = "好" },
+		settings = { type = "object", properties = {
+			storageDirectory = { type = "string", directory = true, title = { ["zh-CN"] = "自定义默认目录" } },
+		}},
+		hostings = {{
+			kind = "good-dir", title = { ["zh-CN"] = "好" },
+			settings = { type = "object", properties = {
+				repository = { type = "string", title = { ["zh-CN"] = "仓库" } },
+				storageDirectory = { type = "string", directory = true, title = { ["zh-CN"] = "自定义仓库目录" } },
+			}},
+			resolve = function() return {} end,
+			repository = function() return { defaultBranch = "main" } end,
+		}},
+	}`
+	if err := host.AddPath(t.Context(), store, luaFile(t, t.TempDir(), validScript)); err != nil {
+		t.Fatalf("expected valid customized storageDirectory to load, got %v", err)
+	}
+	provider, ok := registries.Sources.Get("good-dir")
+	if !ok || provider.Info.Settings.Properties[local.HostedDirectory].Title["zh-CN"] != "自定义仓库目录" {
+		t.Fatalf("expected customized storageDirectory field to be preserved, got %+v", provider.Info.Settings.Properties[local.HostedDirectory])
 	}
 }

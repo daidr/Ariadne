@@ -192,6 +192,16 @@ func (vm *luaVM) resetGlobalTable(tb *lua.LTable) bool {
 	return true
 }
 
+func cleanLuaSettings(values map[string]any) map[string]any {
+	out := make(map[string]any, len(values))
+	for key, value := range values {
+		if value != nil {
+			out[key] = value
+		}
+	}
+	return out
+}
+
 func newLuaVM(settings func() map[string]any) *luaVM {
 	vm := &luaVM{}
 	vm.values = newLuaState(context.Background(), &vm.http)
@@ -200,7 +210,7 @@ func newLuaVM(settings func() map[string]any) *luaVM {
 	if settings != nil {
 		values := vm.values
 		vm.settingsFn = state.NewFunction(func(state *lua.LState) int {
-			value, err := values.fromAny(settings(), &valueBudget{}, 0)
+			value, err := values.fromAny(cleanLuaSettings(settings()), &valueBudget{}, 0)
 			if err != nil {
 				state.RaiseError("cannot read plugin settings")
 			}
@@ -427,12 +437,15 @@ var luaGroups = []struct {
 	}},
 }
 
-func ensureHostedDirectoryField(schema *sdk.SettingsSchema, field sdk.SettingField, beforeSecret bool) {
+func ensureHostedDirectoryField(schema *sdk.SettingsSchema, field sdk.SettingField, beforeSecret bool) error {
 	if schema.Properties == nil {
 		schema.Properties = map[string]sdk.SettingField{}
 	}
-	if _, exists := schema.Properties[local.HostedDirectory]; exists {
-		return
+	if existing, exists := schema.Properties[local.HostedDirectory]; exists {
+		if existing.Type != "string" || !existing.Directory || existing.Secret || existing.NetworkOrigin || existing.Default != nil || len(existing.Options) > 0 {
+			return fmt.Errorf("%s must be a non-secret string directory field without a default value", local.HostedDirectory)
+		}
+		return nil
 	}
 	schema.Properties[local.HostedDirectory] = field
 	if len(schema.FieldOrder) > 0 && !slices.Contains(schema.FieldOrder, local.HostedDirectory) {
@@ -440,7 +453,7 @@ func ensureHostedDirectoryField(schema *sdk.SettingsSchema, field sdk.SettingFie
 			for i, key := range schema.FieldOrder {
 				if prop, ok := schema.Properties[key]; ok && prop.Secret {
 					schema.FieldOrder = slices.Insert(schema.FieldOrder, i, local.HostedDirectory)
-					return
+					return nil
 				}
 			}
 		}
@@ -448,6 +461,7 @@ func ensureHostedDirectoryField(schema *sdk.SettingsSchema, field sdk.SettingFie
 	} else if len(schema.Properties) == 1 {
 		schema.FieldOrder = []string{local.HostedDirectory}
 	}
+	return nil
 }
 
 func compilePlugin(ctx context.Context, name string, source []byte) (plugin sdk.Plugin, err error) {
@@ -527,7 +541,9 @@ func compilePlugin(ctx context.Context, name string, source []byte) (plugin sdk.
 		if schema == nil {
 			schema = &sdk.SettingsSchema{Type: "object", Properties: map[string]sdk.SettingField{}}
 		}
-		ensureHostedDirectoryField(schema, local.DefaultHostedDirectoryField(), false)
+		if err := ensureHostedDirectoryField(schema, local.DefaultHostedDirectoryField(), false); err != nil {
+			return sdk.Plugin{}, err
+		}
 	}
 	var activeProgram atomic.Pointer[luaProgram]
 	compiled := sdk.Plugin{ID: string(id), Name: title, Settings: schema}
@@ -721,7 +737,9 @@ func luaProviders(values luaValues, definition *lua.LTable) ([]luaProvider, erro
 				}
 			}
 			if group.name == "hostings" {
-				ensureHostedDirectoryField(&provider.settings, local.HostedDirectoryField(), true)
+				if err := ensureHostedDirectoryField(&provider.settings, local.HostedDirectoryField(), true); err != nil {
+					return nil, fmt.Errorf("%s %w", kind, err)
+				}
 				if raw := entry.RawGetString("linkTitle"); raw != lua.LNil {
 					var linkTitle sdk.LocalizedText
 					if err := values.decode(raw, &linkTitle); err != nil || textutil.Trim(linkTitle["zh-CN"]) == "" {
@@ -1035,7 +1053,8 @@ func (program *luaProgram) topLevelResult(ctx context.Context, method string, bu
 }
 
 func (program *luaProgram) settingsReady(ctx context.Context, values map[string]any) bool {
-	encoded, err := json.Marshal(values)
+	clean := cleanLuaSettings(values)
+	encoded, err := json.Marshal(clean)
 	if err != nil {
 		return false
 	}
@@ -1050,8 +1069,8 @@ func (program *luaProgram) settingsReady(ctx context.Context, values map[string]
 	program.readyMu.Unlock()
 
 	var ready bool
-	private := collectSchemaSecrets(program.settingsSchema, values)
-	if err := program.topLevelResult(ctx, "ready", 2*time.Second, true, private, &ready, values); err != nil {
+	private := collectSchemaSecrets(program.settingsSchema, clean)
+	if err := program.topLevelResult(ctx, "ready", 2*time.Second, true, private, &ready, clean); err != nil {
 		return false
 	}
 	program.readyMu.Lock()
@@ -1105,8 +1124,9 @@ func decodeLuaValidationResult(raw json.RawMessage) error {
 
 func (program *luaProgram) validatePluginSettings(values map[string]any) error {
 	var raw json.RawMessage
-	private := collectSchemaSecrets(program.settingsSchema, values)
-	if err := program.topLevelResult(context.Background(), "validateSettings", 100*time.Millisecond, false, private, &raw, values); err != nil {
+	clean := cleanLuaSettings(values)
+	private := collectSchemaSecrets(program.settingsSchema, clean)
+	if err := program.topLevelResult(context.Background(), "validateSettings", 100*time.Millisecond, false, private, &raw, clean); err != nil {
 		var known *domainerr.Error
 		if errors.As(err, &known) {
 			return err

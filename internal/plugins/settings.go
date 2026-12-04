@@ -187,7 +187,11 @@ func (host *Host) saveSettings(ctx context.Context, id string, changes map[strin
 				if value == nil {
 					value = schema.Properties[key].Default
 				}
-				next[key] = value
+				if value == nil {
+					delete(next, key)
+				} else {
+					next[key] = value
+				}
 			}
 			if err := entry.validate(next); err != nil {
 				return err

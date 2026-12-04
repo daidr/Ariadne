@@ -8,6 +8,7 @@ import (
 	"errors"
 	"maps"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -212,25 +213,27 @@ func normalizeResolvedHosting(raw luaHostingResolved) (luaHostingResolved, error
 
 func (program *luaProgram) resolveHosting(provider luaProvider, settings map[string]any) (luaHostingResolved, error) {
 	var raw luaHostingResolved
-	if err := program.result(context.Background(), provider, "resolve", settings, &raw, settings); err != nil {
+	clean := cleanLuaSettings(settings)
+	if err := program.result(context.Background(), provider, "resolve", clean, &raw, clean); err != nil {
 		return luaHostingResolved{}, err
 	}
 	return normalizeResolvedHosting(raw)
 }
 
 func cloneSettingsMap(values map[string]any) map[string]any {
-	if len(values) == 0 {
+	clean := cleanLuaSettings(values)
+	if len(clean) == 0 {
 		return map[string]any{}
 	}
-	data, err := json.Marshal(values)
+	data, err := json.Marshal(clean)
 	if err != nil {
-		return maps.Clone(values)
+		return clean
 	}
 	var out map[string]any
 	if err := json.Unmarshal(data, &out); err != nil || out == nil {
-		return maps.Clone(values)
+		return clean
 	}
-	return out
+	return cleanLuaSettings(out)
 }
 
 func cloneGitCredential(cred *local.GitCredential) *local.GitCredential {
@@ -253,11 +256,16 @@ func cloneGitCredential(cred *local.GitCredential) *local.GitCredential {
 
 type luaCredentialCache struct {
 	mu       sync.Mutex
+	life     context.Context
+	cancel   context.CancelFunc
 	closed   bool
 	cached   bool
-	expires  time.Time
+	gen      uint64
 	cred     *local.GitCredential
+	timer    *time.Timer
 	inFlight *luaCredentialLoad
+	jobs     sync.WaitGroup
+	done     chan struct{}
 	load     func(context.Context) (*local.GitCredential, time.Duration, error)
 }
 
@@ -267,61 +275,99 @@ type luaCredentialLoad struct {
 	err  error
 }
 
+func safeCredentialLoad(ctx context.Context, load func(context.Context) (*local.GitCredential, time.Duration, error)) (cred *local.GitCredential, ttl time.Duration, err error) {
+	defer func() {
+		if recover() != nil {
+			cred = nil
+			ttl = 0
+			err = errors.New("hosting credential lookup failed")
+		}
+	}()
+	return load(ctx)
+}
+
 func newLuaCredentialCache(load func(context.Context) (*local.GitCredential, time.Duration, error)) *luaCredentialCache {
-	return &luaCredentialCache{load: load}
+	life, cancel := context.WithCancel(context.Background())
+	return &luaCredentialCache{
+		life:   life,
+		cancel: cancel,
+		done:   make(chan struct{}),
+		load:   load,
+	}
 }
 
 func (cache *luaCredentialCache) Get(ctx context.Context) (*local.GitCredential, error) {
 	cache.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		cache.mu.Unlock()
+		return nil, err
+	}
 	if cache.closed {
 		cache.mu.Unlock()
 		return nil, errors.New("hosting connection is closed")
 	}
-	if cache.cached && time.Now().Before(cache.expires) {
+	if cache.cached {
 		cred := cloneGitCredential(cache.cred)
 		cache.mu.Unlock()
 		return cred, nil
 	}
-	if cache.inFlight != nil {
-		running := cache.inFlight
-		cache.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-running.done:
-			return cloneGitCredential(running.cred), running.err
-		}
+	running := cache.inFlight
+	if running == nil {
+		running = &luaCredentialLoad{done: make(chan struct{})}
+		cache.inFlight = running
+		loadFn := cache.load
+		life := cache.life
+		cache.jobs.Add(1)
+		go func() {
+			defer cache.jobs.Done()
+			loadCtx, cancel := context.WithTimeout(life, 30*time.Second)
+			defer cancel()
+			cred, ttl, err := safeCredentialLoad(loadCtx, loadFn)
+			cache.mu.Lock()
+			if cache.inFlight == running {
+				cache.inFlight = nil
+			}
+			if !cache.closed && err == nil {
+				if cache.timer != nil {
+					cache.timer.Stop()
+					cache.timer = nil
+				}
+				cache.gen++
+				if ttl > 0 {
+					gen := cache.gen
+					cache.cached = true
+					cache.cred = cloneGitCredential(cred)
+					cache.timer = time.AfterFunc(ttl, func() {
+						cache.mu.Lock()
+						if cache.gen == gen {
+							cache.cached = false
+							cache.cred = nil
+							cache.timer = nil
+						}
+						cache.mu.Unlock()
+					})
+				} else {
+					cache.cached = false
+					cache.cred = nil
+				}
+			}
+			running.cred = cloneGitCredential(cred)
+			running.err = err
+			close(running.done)
+			cache.mu.Unlock()
+		}()
 	}
-	running := &luaCredentialLoad{done: make(chan struct{})}
-	cache.inFlight = running
 	cache.mu.Unlock()
 
-	cred, ttl, err := cache.load(ctx)
-
-	cache.mu.Lock()
-	if cache.inFlight == running {
-		cache.inFlight = nil
-	}
-	if !cache.closed && err == nil {
-		if ttl > 0 {
-			cache.cached = true
-			cache.cred = cloneGitCredential(cred)
-			cache.expires = time.Now().Add(ttl)
-		} else {
-			cache.cached = false
-			cache.cred = nil
-			cache.expires = time.Time{}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-running.done:
+		if running.err != nil {
+			return nil, running.err
 		}
+		return cloneGitCredential(running.cred), nil
 	}
-	running.cred = cloneGitCredential(cred)
-	running.err = err
-	close(running.done)
-	cache.mu.Unlock()
-
-	if err != nil {
-		return nil, err
-	}
-	return cred, nil
 }
 
 func (cache *luaCredentialCache) Redactions() []string {
@@ -367,11 +413,28 @@ func (cache *luaCredentialCache) Close() error {
 		return nil
 	}
 	cache.mu.Lock()
+	if cache.closed {
+		cache.mu.Unlock()
+		<-cache.done
+		return nil
+	}
 	cache.closed = true
+	cache.gen++
+	if cache.timer != nil {
+		cache.timer.Stop()
+		cache.timer = nil
+	}
 	cache.cached = false
 	cache.cred = nil
-	cache.expires = time.Time{}
+	cache.cancel()
 	cache.mu.Unlock()
+
+	cache.jobs.Wait()
+
+	cache.mu.Lock()
+	cache.load = nil
+	cache.mu.Unlock()
+	close(cache.done)
 	return nil
 }
 
@@ -697,6 +760,7 @@ func (program *luaProgram) hosting(pc sdk.PluginContext, provider luaProvider) (
 	}
 
 	schema := provider.settings
+	defaultDataDir := filepath.Join(program.dataDir, provider.kind)
 	ctxProvider := sdk.ContextProvider{
 		NeedsPluginSettings: provider.needsPluginSettings,
 		PluginFields:        slices.Clone(provider.pluginFields),
@@ -710,14 +774,21 @@ func (program *luaProgram) hosting(pc sdk.PluginContext, provider luaProvider) (
 			Settings: schema,
 		},
 		ValidateSettings: func(values, previous map[string]any) error {
+			cleanValues := cleanLuaSettings(values)
 			if provider.hasNetworkOrigin {
-				if err := validateNetworkOriginSettings(schema, values); err != nil {
+				if err := validateNetworkOriginSettings(schema, cleanValues); err != nil {
 					return err
 				}
 			}
 			if provider.methods["validateSettings"] {
 				var raw json.RawMessage
-				if err := program.result(context.Background(), provider, "validateSettings", values, &raw, values, previous); err != nil {
+				var err error
+				if previous == nil {
+					err = program.result(context.Background(), provider, "validateSettings", cleanValues, &raw, cleanValues)
+				} else {
+					err = program.result(context.Background(), provider, "validateSettings", cleanValues, &raw, cleanValues, cleanLuaSettings(previous))
+				}
+				if err != nil {
 					var known *domainerr.Error
 					if errors.As(err, &known) {
 						return err
@@ -735,7 +806,7 @@ func (program *luaProgram) hosting(pc sdk.PluginContext, provider luaProvider) (
 			if err != nil {
 				return err
 			}
-			return local.CheckHostedDirectoryChange(program.dataDir, prevResolved.Path, prevResolved.Namespace, values[local.HostedDirectory], previous[local.HostedDirectory])
+			return local.CheckHostedDirectoryChange(defaultDataDir, prevResolved.Path, prevResolved.Namespace, cleanValues[local.HostedDirectory], previous[local.HostedDirectory])
 		},
 		SecretsFor: func(values map[string]any) (string, error) {
 			resolved, err := program.resolveHosting(provider, values)
@@ -751,7 +822,7 @@ func (program *luaProgram) hosting(pc sdk.PluginContext, provider luaProvider) (
 				return sdk.Capabilities{}, err
 			}
 			resolvedMap := resolved.toMap()
-			dataDir, err := local.HostedDataDir(program.dataDir, values[local.HostedDirectory])
+			dataDir, err := local.HostedDataDir(defaultDataDir, values[local.HostedDirectory])
 			if err != nil {
 				return sdk.Capabilities{}, err
 			}
