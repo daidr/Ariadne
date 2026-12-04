@@ -468,7 +468,7 @@ return {
 	program.mu.Unlock()
 }
 
-func TestLuaVMPoolPerCallNetworkOriginIsolation(t *testing.T) {
+func TestLuaVMPoolPerCallIOBoundaryIsolation(t *testing.T) {
 	serverA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "from-A")
 	}))
@@ -479,45 +479,61 @@ func TestLuaVMPoolPerCallNetworkOriginIsolation(t *testing.T) {
 	defer serverB.Close()
 
 	script := `
-local title = { ["zh-CN"] = "源隔离测试", en = "Origin Isolation" }
+local title = { ["zh-CN"] = "调用边界隔离测试", en = "IO Boundary Isolation" }
 return {
 	version = 1,
-	id = "origin-isolation",
+	id = "io-boundary-isolation",
 	name = title,
 	searches = {{
-		kind = "origin-search",
+		kind = "io-search",
 		title = title,
-		settings = {
-			type = "object",
-			properties = {
-				baseUrl = { type = "string", title = title, networkOrigin = true },
-			},
-		},
-		search = function(targetUrl, limit, cfg)
+		search = function(targetUrl, limit)
 			local res = ariadne.http({ url = targetUrl })
 			return {{ title = res.body, url = targetUrl, snippet = "ok" }}
 		end,
 	}},
+	links = {{
+		kind = "io-link",
+		title = title,
+		match = function(targetUrl)
+			local okHTTP = pcall(function() ariadne.http({ url = targetUrl }) end)
+			local okEnv = pcall(function() ariadne.env("PATH") end)
+			local okExec = pcall(function() ariadne.exec({ "echo", "hi" }) end)
+			if okHTTP or okEnv or okExec then
+				return "leaked"
+			end
+			return "blocked"
+		end,
+		preview = function(url) return { url = url, title = "ok" } end,
+	}},
 }
 `
 	program, providers, _ := compileTestLuaProgram(t, script, nil)
-	provider := providers[0]
+	searchProvider := providers[0]
+	linkProvider := providers[1]
 
-	// Call 1 allows serverA and populates the pool.
+	// Call 1 runs with I/O enabled and populates the VM pool.
 	var out json.RawMessage
-	cfgA := map[string]any{"baseUrl": serverA.URL}
-	if err := program.result(t.Context(), provider, "search", cfgA, &out, serverA.URL, 1, cfgA); err != nil {
+	if err := program.result(t.Context(), searchProvider, "search", nil, &out, serverA.URL, 1); err != nil {
 		t.Fatalf("call A failed: %v", err)
 	}
-	// Call 2 reuses the exact same VM with cfgB (only serverB allowed), and MUST reject serverA!
-	cfgB := map[string]any{"baseUrl": serverB.URL}
-	err := program.result(t.Context(), provider, "search", cfgB, &out, serverA.URL, 1, cfgB)
-	if err == nil || !strings.Contains(err.Error(), "not declared") {
-		t.Fatalf("reused VM leaked previous call's networkOrigin: err=%v", err)
+	// Call 2 reuses the pooled VM inside pure-parsing match(), where HTTP/env/exec MUST be disabled.
+	var label string
+	if err := program.result(t.Context(), linkProvider, "match", nil, &label, serverA.URL); err != nil {
+		t.Fatalf("match call failed: %v", err)
 	}
-	// Call 3 with cfgB targeting serverB succeeds.
-	if err := program.result(t.Context(), provider, "search", cfgB, &out, serverB.URL, 1, cfgB); err != nil {
+	if label != "blocked" {
+		t.Fatalf("reused VM leaked I/O permission into match(): got %q", label)
+	}
+	// Call 3 reaches a different HTTP host without static network whitelist declaration and reuses the VM.
+	if err := program.result(t.Context(), searchProvider, "search", nil, &out, serverB.URL, 1); err != nil {
 		t.Fatalf("call B failed: %v", err)
+	}
+	program.mu.Lock()
+	reused := program.reusedVMs
+	program.mu.Unlock()
+	if reused < 2 {
+		t.Fatalf("expected pooled VM reuse across calls, got reused=%d", reused)
 	}
 }
 

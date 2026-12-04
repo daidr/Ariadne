@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,7 +23,57 @@ import (
 
 const noPushURL = "no-push://use-the-push_branch-tool"
 
-type GitCredential struct{ User, Token string }
+type GitCredential struct {
+	User, Token string
+	Bearer      string
+	Headers     map[string]string
+	Redact      []string
+}
+
+func (credential *GitCredential) redactions() []string {
+	if credential == nil {
+		return nil
+	}
+	var private []string
+	add := func(value string) {
+		if value != "" {
+			private = append(private, value)
+		}
+	}
+	add(credential.Token)
+	if credential.User != "" || credential.Token != "" {
+		add(base64.StdEncoding.EncodeToString([]byte(credential.User + ":" + credential.Token)))
+	}
+	add(credential.Bearer)
+	for _, key := range slices.Sorted(maps.Keys(credential.Headers)) {
+		value := credential.Headers[key]
+		if value == "" {
+			continue
+		}
+		add(value)
+		if scheme, rest, ok := strings.Cut(strings.TrimSpace(value), " "); ok &&
+			(strings.EqualFold(scheme, "bearer") || strings.EqualFold(scheme, "basic") || strings.EqualFold(scheme, "token")) {
+			add(strings.TrimSpace(rest))
+		}
+	}
+	for _, value := range credential.Redact {
+		add(value)
+	}
+	return private
+}
+
+func validGitHeaderName(name string) bool {
+	if name == "" || len(name) > 256 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c <= 0x20 || c >= 0x7f || c == ':' {
+			return false
+		}
+	}
+	return true
+}
 
 func HostedGitEnv(remote string, credential *GitCredential) (map[string]string, error) {
 	address, err := url.Parse(remote)
@@ -44,8 +96,35 @@ func HostedGitEnv(remote string, credential *GitCredential) (map[string]string, 
 	env["GIT_ASKPASS"], env["SSH_ASKPASS"], env["GIT_TERMINAL_PROMPT"] = os.DevNull, os.DevNull, "0"
 	add("fetch.recurseSubmodules", "false")
 	if credential != nil && address.Scheme != "file" {
-		basic := base64.StdEncoding.EncodeToString([]byte(credential.User + ":" + credential.Token))
-		add("http."+remote+".extraHeader", "Authorization: Basic "+basic)
+		hasAuthHeader := false
+		for key := range credential.Headers {
+			if strings.EqualFold(key, "Authorization") {
+				hasAuthHeader = true
+				break
+			}
+		}
+		if !hasAuthHeader {
+			switch {
+			case credential.Bearer != "":
+				if strings.ContainsAny(credential.Bearer, "\r\n\x00") {
+					return nil, errors.New("invalid git bearer credential")
+				}
+				add("http."+remote+".extraHeader", "Authorization: Bearer "+credential.Bearer)
+			case credential.User != "" || credential.Token != "":
+				if strings.ContainsAny(credential.User+credential.Token, "\r\n\x00") {
+					return nil, errors.New("invalid git basic credential")
+				}
+				basic := base64.StdEncoding.EncodeToString([]byte(credential.User + ":" + credential.Token))
+				add("http."+remote+".extraHeader", "Authorization: Basic "+basic)
+			}
+		}
+		for _, key := range slices.Sorted(maps.Keys(credential.Headers)) {
+			value := credential.Headers[key]
+			if !validGitHeaderName(key) || strings.ContainsAny(value, "\r\n\x00") {
+				return nil, errors.New("invalid git credential header")
+			}
+			add("http."+remote+".extraHeader", key+": "+value)
+		}
 	}
 	return env, nil
 }
@@ -54,6 +133,7 @@ type HostedOptions struct {
 	DataDir, Path, RemoteURL, User string
 	Namespace                      []string
 	Token                          func(context.Context) (*string, error)
+	Credential                     func(context.Context) (*GitCredential, error)
 	DefaultBranch                  func(context.Context) (string, error)
 	Clone                          Cloner
 	DisableClone                   bool
@@ -139,7 +219,13 @@ func (host *Hosted) serial(ctx context.Context, work func(context.Context) error
 }
 func (host *Hosted) network(ctx context.Context, args ...string) sdk.ExecResult {
 	var credential *GitCredential
-	if host.options.Token != nil {
+	if host.options.Credential != nil {
+		loaded, err := host.options.Credential(ctx)
+		if err != nil {
+			return sdk.ExecResult{ExitCode: 1, Stderr: err.Error()}
+		}
+		credential = loaded
+	} else if host.options.Token != nil {
 		token, err := host.options.Token(ctx)
 		if err != nil {
 			return sdk.ExecResult{ExitCode: 1, Stderr: err.Error()}
@@ -153,8 +239,7 @@ func (host *Hosted) network(ctx context.Context, args ...string) sdk.ExecResult 
 		return sdk.ExecResult{ExitCode: 1, Stderr: err.Error()}
 	}
 	result := process.Run(ctx, append([]string{gitExecutable(env)}, args...), process.RunOptions{Directory: host.bare, Timeout: 10 * time.Minute, ForThread: true, Env: env})
-	if credential != nil {
-		private := []string{credential.Token, base64.StdEncoding.EncodeToString([]byte(credential.User + ":" + credential.Token))}
+	if private := credential.redactions(); len(private) > 0 {
 		result.Stdout = secrets.Redact(result.Stdout, private)
 		result.Stderr = secrets.Redact(result.Stderr, private)
 	}

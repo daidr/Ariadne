@@ -41,19 +41,18 @@ func (program *luaProgram) install(pc sdk.PluginContext, provider luaProvider) e
 		_, err := pc.RegisterLink(sdk.LinkProvider{
 			Kind: provider.kind, Title: provider.title,
 			Match: func(address *url.URL) *sdk.LinkMatch {
-				var label *string
-				if err := program.result(context.Background(), provider, "match", nil, &label, address.String()); err != nil || label == nil || *label == "" || len(*label) > 1024 {
+				var raw json.RawMessage
+				if err := program.result(context.Background(), provider, "match", nil, &raw, address.String()); err != nil {
 					return nil
 				}
-				return &sdk.LinkMatch{Kind: provider.kind, Label: *label}
+				return decodeLuaLinkMatch(raw, provider.kind)
 			},
 			Preview: func(ctx context.Context, address *url.URL) (*sdk.PullRequestPreview, error) {
-				var preview *sdk.PullRequestPreview
-				err := program.result(ctx, provider, "preview", nil, &preview, address.String())
-				if preview != nil {
-					preview.Kind = provider.kind
+				var raw json.RawMessage
+				if err := program.result(ctx, provider, "preview", nil, &raw, address.String()); err != nil {
+					return nil, err
 				}
-				return preview, err
+				return decodeLuaLinkPreview(raw, provider.kind, address.String())
 			},
 		})
 		return err
@@ -63,6 +62,26 @@ func (program *luaProgram) install(pc sdk.PluginContext, provider luaProvider) e
 	case "status_bars":
 		_, err := pc.RegisterStatusBar(program.statusBar(provider))
 		return err
+	case "hostings":
+		ctxProvider, linkProvider, err := program.hosting(pc, provider)
+		if err != nil {
+			return err
+		}
+		if _, err := pc.RegisterContext(ctxProvider); err != nil {
+			if linkProvider != nil && linkProvider.Close != nil {
+				_ = linkProvider.Close()
+			}
+			return err
+		}
+		if linkProvider != nil {
+			if _, err := pc.RegisterLink(*linkProvider); err != nil {
+				if linkProvider.Close != nil {
+					_ = linkProvider.Close()
+				}
+				return err
+			}
+		}
+		return nil
 	}
 	return errors.New("unknown Lua plugin provider type")
 }
@@ -346,7 +365,7 @@ func statusBarSettingPresent(value any) bool {
 }
 
 func (program *luaProgram) statusBar(provider luaProvider) sdk.StatusBarProvider {
-	usesNetwork := len(program.origins) > 0 || provider.hasNetworkOrigin || schemaHasNetworkOrigin(program.settingsSchema)
+	usesNetwork := provider.usesNetwork || len(program.origins) > 0 || provider.hasNetworkOrigin || schemaHasNetworkOrigin(program.settingsSchema)
 	renderBudget := 500 * time.Millisecond
 	if usesNetwork {
 		renderBudget = 3 * time.Second
@@ -567,6 +586,7 @@ func unmarshalLuaPart(data []byte, part *sdk.Part) error {
 func (program *luaProgram) source(provider luaProvider) sdk.ContextProvider {
 	source := sdk.ContextProvider{
 		NeedsPluginSettings: provider.needsPluginSettings,
+		PluginFields:        slices.Clone(provider.pluginFields),
 		Info:                sdk.ContextProviderInfo{Kind: provider.kind, Title: provider.title, Settings: provider.settings, Provides: []string{"workspace"}, Remote: true},
 		Connect: func(ctx context.Context, settings map[string]any) (sdk.Capabilities, error) {
 			if provider.methods["check"] {
