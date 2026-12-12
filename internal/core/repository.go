@@ -152,22 +152,6 @@ func (projection DomainProjection) Setup(ctx context.Context, tx *sql.Tx) error 
 		  SELECT max(CAST(json_extract(t.payload, '$.sawSeq') AS INTEGER))
 		  FROM transcript t WHERE t.conversation_id = conversations.id AND t.kind = 'step'
 		 ), 0),
-		 pending_is_user = CASE WHEN pending_seq > 0 AND (
-		  EXISTS (
-		   SELECT 1 FROM transcript t JOIN messages m ON m.id = t.ref
-		   WHERE t.conversation_id = conversations.id AND t.seq = conversations.pending_seq
-		    AND t.kind = 'message' AND m.author = 'user'
-		  )
-		  OR EXISTS (
-		   SELECT 1 FROM transcript t
-		   WHERE t.conversation_id = conversations.id AND t.seq = conversations.pending_seq
-		    AND t.kind = 'note' AND json_extract(t.payload, '$.type') IN ('answer', 'artifact-feedback', 'artifact-comment')
-		  )
-		  OR EXISTS (
-		   SELECT 1 FROM events e
-		   WHERE e.seq = conversations.pending_seq AND e.type = 'turn.requested'
-		  )
-		 ) THEN 1 ELSE 0 END,
 		 unreported = CASE WHEN role = 'thread' AND last_turn_at IS NOT NULL
 		  AND coalesce((SELECT t.reported_at FROM threads t WHERE t.id = conversations.id), 0) < last_turn_at
 		 THEN 1 ELSE 0 END`); err != nil {
@@ -180,6 +164,12 @@ func (projection DomainProjection) Setup(ctx context.Context, tx *sql.Tx) error 
 	if version >= 67 && version < schema.Version {
 		if err := schema.Create(ctx, tx); err != nil {
 			return err
+		}
+		if version <= 78 {
+			// Earlier versions classified only the last wake in a pending window.
+			if _, err := tx.ExecContext(ctx, "UPDATE conversations SET pending_is_user = "+pendingUserFromSQL("conversations.pending_since")+" WHERE pending_seq > 0"); err != nil {
+				return err
+			}
 		}
 		if version <= 74 {
 			return backfillPulse(ctx, tx, projection.now())

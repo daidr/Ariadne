@@ -6,6 +6,56 @@ import (
 	"time"
 )
 
+func TestGalleryNodeTitleIsScopedToProject(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo, err := Open(ctx, Options{Path: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+
+	const nodeID = "node_setup"
+	scopes := []string{""}
+	for _, name := range []string{"A", "B"} {
+		project, err := repo.CreateProject(ctx, &name, ProjectStart{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		scopes = append(scopes, project.ID)
+		if _, err := repo.RevisePlan(ctx, project.ID, PlanRevision{
+			Author: project.CoordinatorID, Reason: "setup",
+			Ops: []map[string]any{planAdd(nodeID, "Setup "+name)},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.CreateArtifact(ctx, project.ID, NewArtifact{
+			Kind: "document", Title: "Spec", Content: "Notes", NodeID: new(nodeID), Author: project.CoordinatorID,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, scope := range scopes {
+		page, err := repo.ListGalleryArtifacts(ctx, GalleryArtifactsQuery{ProjectID: scope})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantCount := 1
+		if scope == "" {
+			wantCount = 2
+		}
+		if len(page.Items) != wantCount {
+			t.Fatalf("scope %q: got %d items, want %d", scope, len(page.Items), wantCount)
+		}
+		for _, item := range page.Items {
+			if want := "Setup " + item.ProjectName; item.NodeTitle != want {
+				t.Errorf("scope %q: project %s has node title %q, want %q", scope, item.ProjectName, item.NodeTitle, want)
+			}
+		}
+	}
+}
+
 func TestArtifactGalleryPreviewSearchAndFilters(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

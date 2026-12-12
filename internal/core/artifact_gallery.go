@@ -10,7 +10,10 @@ import (
 
 const (
 	defaultGalleryPageSize = 48
-	galleryArtifactColumns = "a.id, a.project_id, a.kind, a.title, a.node_id, a.version, a.preview, a.created_by, a.updated_by, a.open_comments, a.commented_at, a.created_at, a.updated_at, a.has_prototype, a.pending_actions, a.pending_feedback"
+	galleryArtifactSelect  = `SELECT a.id, a.project_id, a.kind, a.title, a.node_id, a.version, a.preview,
+		a.created_by, a.updated_by, a.open_comments, a.commented_at, a.created_at, a.updated_at,
+		a.has_prototype, a.pending_actions, a.pending_feedback, n.title AS node_title
+		FROM artifacts a LEFT JOIN plan_nodes n ON n.project_id = a.project_id AND n.id = a.node_id`
 )
 
 type GalleryArtifactsQuery struct {
@@ -250,25 +253,6 @@ func lookupProjectsMeta(ctx context.Context, db queryer, ids []string) (map[stri
 	return out, nil
 }
 
-func lookupPlanNodeTitles(ctx context.Context, db queryer, ids []string) (map[string]string, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		args[i] = id
-	}
-	rows, err := records(ctx, db, "SELECT id, title FROM plan_nodes WHERE id IN ("+inPlaceholders(len(ids))+")", args...)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]string, len(rows))
-	for _, row := range rows {
-		out[row.text("id")] = row.text("title")
-	}
-	return out, nil
-}
-
 func (reader Reader) ListGalleryArtifacts(ctx context.Context, q GalleryArtifactsQuery) (result GalleryArtifactPage, err error) {
 	switch q.Kind {
 	case "", "document", "whiteboard", "dashboard":
@@ -332,7 +316,7 @@ func (reader Reader) ListGalleryArtifacts(ctx context.Context, q GalleryArtifact
 			orderBy = "a.updated_at DESC, a.id DESC"
 		}
 
-		sqlQuery := "SELECT " + galleryArtifactColumns + " FROM artifacts a"
+		sqlQuery := galleryArtifactSelect
 		if len(where) > 0 {
 			sqlQuery += " WHERE " + strings.Join(where, " AND ")
 		}
@@ -356,8 +340,6 @@ func (reader Reader) ListGalleryArtifacts(ctx context.Context, q GalleryArtifact
 
 		threadIDs := make([]string, 0, len(rows))
 		threadSeen := make(map[string]struct{}, len(rows))
-		nodeIDs := make([]string, 0, len(rows))
-		nodeSeen := make(map[string]struct{}, len(rows))
 		for _, row := range rows {
 			author := row.text("updated_by")
 			proj := projects[row.text("project_id")]
@@ -367,18 +349,8 @@ func (reader Reader) ListGalleryArtifacts(ctx context.Context, q GalleryArtifact
 					threadIDs = append(threadIDs, author)
 				}
 			}
-			if nodeID := row.text("node_id"); nodeID != "" {
-				if _, ok := nodeSeen[nodeID]; !ok {
-					nodeSeen[nodeID] = struct{}{}
-					nodeIDs = append(nodeIDs, nodeID)
-				}
-			}
 		}
 		threadTitles, err := lookupThreadTitles(ctx, tx, "", threadIDs)
-		if err != nil {
-			return err
-		}
-		nodeTitles, err := lookupPlanNodeTitles(ctx, tx, nodeIDs)
 		if err != nil {
 			return err
 		}
@@ -395,10 +367,6 @@ func (reader Reader) ListGalleryArtifacts(ctx context.Context, q GalleryArtifact
 			if !isCoord && summary.UpdatedBy != "user" {
 				authorLabel = threadTitles[summary.UpdatedBy]
 			}
-			nodeTitle := ""
-			if nodeID := row.text("node_id"); nodeID != "" {
-				nodeTitle = nodeTitles[nodeID]
-			}
 			items = append(items, GalleryArtifactSummary{
 				Artifact:             summary,
 				ProjectName:          proj.name,
@@ -407,7 +375,7 @@ func (reader Reader) ListGalleryArtifacts(ctx context.Context, q GalleryArtifact
 				HasPrototype:         row.integer("has_prototype") != 0,
 				PendingActions:       row.integer("pending_actions"),
 				PendingFeedback:      row.integer("pending_feedback"),
-				NodeTitle:            nodeTitle,
+				NodeTitle:            row.text("node_title"),
 			})
 		}
 

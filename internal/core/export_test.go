@@ -135,10 +135,19 @@ func TestExportProjectStreamsExternalBlobsAndInlineFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	inlineData := []byte("legacy-inline-export-bytes")
+	sum := sha256.Sum256(inlineData)
+	digest := hex.EncodeToString(sum[:])
+	path := files.BlobPath(repo.Store.BlobsDir(), digest)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, bytes.Repeat([]byte("!"), len(inlineData)), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := repo.Store.DB().ExecContext(
 		ctx,
-		"INSERT INTO files (id, project_id, mime, size, sha256, data, created_at) VALUES ('fil_inline_export', ?, 'text/plain', ?, 'legacy_hash', ?, 1800000000000)",
-		project.ID, len(inlineData), inlineData,
+		"INSERT INTO files (id, project_id, mime, size, sha256, data, created_at) VALUES ('fil_inline_export', ?, 'text/plain', ?, ?, ?, 1800000000000)",
+		project.ID, len(inlineData), digest, inlineData,
 	); err != nil {
 		t.Fatal(err)
 	}

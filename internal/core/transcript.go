@@ -269,11 +269,7 @@ func transcriptEvent(w *projectionWriter, e eventstore.Event, d object) {
 					e.ProjectID, notify, pendingSince, seq)
 				nextSeq := max(prevT.integer("seq"), prevE.integer("seq"))
 				if nextSeq > 0 {
-					w.run(`UPDATE conversations SET pending_seq = ?1, pending_is_user = CASE WHEN (
-						EXISTS (SELECT 1 FROM transcript t JOIN messages m ON m.id = t.ref WHERE t.conversation_id = conversations.id AND t.seq = ?1 AND t.kind = 'message' AND m.author = 'user')
-						OR EXISTS (SELECT 1 FROM transcript t WHERE t.conversation_id = conversations.id AND t.seq = ?1 AND t.kind = 'note' AND json_extract(t.payload, '$.type') IN ('answer', 'artifact-feedback', 'artifact-comment'))
-						OR EXISTS (SELECT 1 FROM events e WHERE e.seq = ?1 AND e.type = 'turn.requested')
-					) THEN 1 ELSE 0 END WHERE id = ?2`, nextSeq, notify)
+					w.run("UPDATE conversations SET pending_seq = ? WHERE id = ?", nextSeq, notify)
 				} else {
 					w.run("UPDATE conversations SET pending_seq = 0, pending_since = 0, pending_is_user = 0 WHERE id = ?", notify)
 				}
@@ -299,6 +295,10 @@ func transcriptEvent(w *projectionWriter, e eventstore.Event, d object) {
 				} else {
 					w.run("UPDATE conversations SET pending_seq = 0, pending_since = 0, pending_is_user = 0 WHERE id = ?", notify)
 				}
+			}
+			// A withdrawn message can be the only user wake anywhere in the window.
+			if pendingSince <= seq && seq <= pendingSeq {
+				w.run("UPDATE conversations SET pending_is_user = "+pendingUserFromSQL("conversations.pending_since")+" WHERE id = ? AND pending_seq > 0", notify)
 			}
 		}
 		touchThread(w, e.Seq, notify)

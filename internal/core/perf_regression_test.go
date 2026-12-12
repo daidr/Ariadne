@@ -92,7 +92,7 @@ func TestQueryPlansAvoidEventsScanAndUseProjectIndexes(t *testing.T) {
 	}
 
 	galleryUpdatedPlan := strings.Join(explain(
-		"SELECT "+galleryArtifactColumns+" FROM artifacts a WHERE (a.updated_at < ? OR (a.updated_at = ? AND a.id < ?)) ORDER BY a.updated_at DESC, a.id DESC LIMIT ?",
+		galleryArtifactSelect+" WHERE (a.updated_at < ? OR (a.updated_at = ? AND a.id < ?)) ORDER BY a.updated_at DESC, a.id DESC LIMIT ?",
 		1800000000000, 1800000000000, "art_z", 49,
 	), "\n")
 	if strings.Contains(galleryUpdatedPlan, "TEMP B-TREE") || !strings.Contains(galleryUpdatedPlan, "artifacts_updated") {
@@ -100,7 +100,7 @@ func TestQueryPlansAvoidEventsScanAndUseProjectIndexes(t *testing.T) {
 	}
 
 	galleryCreatedPlan := strings.Join(explain(
-		"SELECT "+galleryArtifactColumns+" FROM artifacts a ORDER BY a.created_at DESC, a.id DESC LIMIT ?",
+		galleryArtifactSelect+" ORDER BY a.created_at DESC, a.id DESC LIMIT ?",
 		49,
 	), "\n")
 	if strings.Contains(galleryCreatedPlan, "TEMP B-TREE") || !strings.Contains(galleryCreatedPlan, "artifacts_created") {
@@ -843,21 +843,21 @@ func TestSchemaV77QueryPlans(t *testing.T) {
 		},
 		{
 			name:      "gallery project updated_desc uses artifacts_project_updated without correlated feedback subquery",
-			query:     `SELECT ` + galleryArtifactColumns + ` FROM artifacts a WHERE a.project_id = ? AND a.pending_feedback > 0 ORDER BY a.updated_at DESC, a.id DESC LIMIT 49`,
+			query:     galleryArtifactSelect + ` WHERE a.project_id = ? AND a.pending_feedback > 0 ORDER BY a.updated_at DESC, a.id DESC LIMIT 49`,
 			args:      []any{"prj_a"},
 			wantAll:   []string{"artifacts_project_updated"},
 			forbidAny: []string{"TEMP B-TREE", "artifact_feedback"},
 		},
 		{
 			name:      "gallery project created_desc uses artifacts_project_created",
-			query:     `SELECT ` + galleryArtifactColumns + ` FROM artifacts a WHERE a.project_id = ? ORDER BY a.created_at DESC, a.id DESC LIMIT 49`,
+			query:     galleryArtifactSelect + ` WHERE a.project_id = ? ORDER BY a.created_at DESC, a.id DESC LIMIT 49`,
 			args:      []any{"prj_a"},
 			wantAll:   []string{"artifacts_project_created"},
 			forbidAny: []string{"TEMP B-TREE"},
 		},
 		{
 			name:      "gallery title_asc uses artifacts_title",
-			query:     `SELECT ` + galleryArtifactColumns + ` FROM artifacts a ORDER BY lower(a.title) ASC, a.id ASC LIMIT 49`,
+			query:     galleryArtifactSelect + ` ORDER BY lower(a.title) ASC, a.id ASC LIMIT 49`,
 			wantAll:   []string{"artifacts_title"},
 			forbidAny: []string{"TEMP B-TREE"},
 		},
@@ -866,6 +866,13 @@ func TestSchemaV77QueryPlans(t *testing.T) {
 			query:     `SELECT id, aside_until FROM threads WHERE aside_until IS NOT NULL AND aside_due = 0 ORDER BY aside_until`,
 			wantAll:   []string{"threads_aside_pending"},
 			forbidAny: []string{"TEMP B-TREE"},
+		},
+		{
+			name:      "rechecking user input uses indexed ranges for transcript wakes and manual requests",
+			query:     "SELECT " + pendingUserFromSQL("conversations.pending_since") + " FROM conversations WHERE id = ?",
+			args:      []any{"thr_a"},
+			wantAll:   []string{"transcript_wake_seq", "events_project_type_conv_seq"},
+			forbidAny: []string{"SCAN t", "SCAN e"},
 		},
 		{
 			name:      "PendingIsUserMessage uses conversations PK only",
@@ -1038,6 +1045,48 @@ func TestSchemaV76ToV77MigrationBackfillsProjections(t *testing.T) {
 	}
 }
 
+func TestSchemaV78RestoresPriorityOfEarlierPendingInput(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "pending.sqlite")
+	repo, err := Open(ctx, Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	if _, err := repo.Store.Append(ctx, []eventstore.NewEvent{
+		{ProjectID: "p", Type: "project.created", Data: json.RawMessage(`{"name":"P","coordinatorId":"c"}`)},
+		{ProjectID: "p", Type: "thread.created", Data: json.RawMessage(`{"threadId":"user","title":"User"}`)},
+		{ProjectID: "p", Type: "thread.created", Data: json.RawMessage(`{"threadId":"retry","title":"Retry"}`)},
+		{ProjectID: "p", Type: "thread.created", Data: json.RawMessage(`{"threadId":"system","title":"System"}`)},
+		{ProjectID: "p", Type: "thread.nudged", Data: json.RawMessage(`{"threadId":"system"}`)},
+		{ProjectID: "p", Type: "message.posted", Data: json.RawMessage(`{"conversationId":"user","messageId":"m","author":"user","kind":"chat","content":"Hello"}`)},
+		{ProjectID: "p", Type: "turn.requested", Data: json.RawMessage(`{"conversationId":"retry"}`)},
+		{ProjectID: "p", Type: "thread.nudged", Data: json.RawMessage(`{"threadId":"user"}`)},
+		{ProjectID: "p", Type: "thread.nudged", Data: json.RawMessage(`{"threadId":"retry"}`)},
+		{ProjectID: "p", Type: "thread.nudged", Data: json.RawMessage(`{"threadId":"system"}`)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// v78 classified each conversation by its last wake alone.
+	if _, err := repo.DB.ExecContext(ctx, "UPDATE conversations SET pending_is_user = 0; PRAGMA user_version = 78"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Close(); err != nil {
+		t.Fatal(err)
+	}
+	migrated, err := Open(ctx, Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer migrated.Close()
+	for id, want := range map[string]bool{"user": true, "retry": true, "system": false} {
+		if got, err := migrated.PendingIsUserMessage(ctx, id); err != nil || got != want {
+			t.Errorf("%s priority = %v, want %v, err=%v", id, got, want, err)
+		}
+	}
+}
+
 func TestConversationProjectionAndNeedsMeTransitions(t *testing.T) {
 	t.Parallel()
 	now := int64(1800000000000)
@@ -1080,6 +1129,16 @@ func TestConversationProjectionAndNeedsMeTransitions(t *testing.T) {
 	appendOne("artifact.feedback_withdrawn", fmt.Sprintf(`{"artifactId":"art_1","round":1,"notify":"thr_1","eventSeq":%d}`, fbSeq))
 	if ok, err := repo.PendingIsUserMessage(ctx, "thr_1"); err != nil || ok {
 		t.Fatalf("after withdraw rollback to nudge: ok=%v err=%v", ok, err)
+	}
+	// Withdrawing a middle entry leaves both wake boundaries unchanged.
+	fbSeq = appendOne("artifact.feedback", `{"artifactId":"art_1","round":2,"version":1,"notify":"thr_1","items":[],"images":[]}`)
+	appendOne("thread.nudged", `{"threadId":"thr_1"}`)
+	if ok, err := repo.PendingIsUserMessage(ctx, "thr_1"); err != nil || !ok {
+		t.Fatalf("nudge displaced unread feedback: ok=%v err=%v", ok, err)
+	}
+	appendOne("artifact.feedback_withdrawn", fmt.Sprintf(`{"artifactId":"art_1","round":2,"notify":"thr_1","eventSeq":%d}`, fbSeq))
+	if ok, err := repo.PendingIsUserMessage(ctx, "thr_1"); err != nil || ok {
+		t.Fatalf("withdrawn feedback still has priority: ok=%v err=%v", ok, err)
 	}
 	page, err := repo.ListGalleryArtifacts(ctx, GalleryArtifactsQuery{ProjectID: "prj_p", Status: "feedback_pending", IncludeCounts: true})
 	if err != nil || len(page.Items) != 0 || page.Counts.FeedbackPending != 0 {

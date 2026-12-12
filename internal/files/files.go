@@ -385,9 +385,28 @@ func (store Store) Info(ctx context.Context, project, id string) (*Info, error) 
 	return &info, nil
 }
 
-// Open streams an attachment from its external content-addressed blob file when
-// available, falling back to inline SQLite BLOBs for in-memory stores and
-// unmigrated legacy rows.
+func openSizedBlob(blobsDir, digest, id string, size int64) (*os.File, error) {
+	f, ok, err := OpenBlob(blobsDir, digest)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("files: attachment blob %s missing for %s: %w", digest, id, os.ErrNotExist)
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if info.Size() != size {
+		_ = f.Close()
+		return nil, fmt.Errorf("files: attachment blob %s size mismatch for %s (got %d, want %d)", digest, id, info.Size(), size)
+	}
+	return f, nil
+}
+
+// Open uses the original inline bytes until migration has verified and committed
+// the external copy. Migrated rows stream directly from disk.
 func (store Store) Open(ctx context.Context, id string) (Opened, error) {
 	var (
 		mime      string
@@ -414,39 +433,10 @@ func (store Store) Open(ctx context.Context, id string) (Opened, error) {
 			Reader: io.NopCloser(bytes.NewReader(nil)),
 		}, nil
 	}
-	blobsDir := store.blobsDir()
-	if blobsDir != "" {
-		f, ok, openErr := OpenBlob(blobsDir, digest)
-		if openErr != nil {
-			return Opened{}, openErr
-		}
-		if ok {
-			info, statErr := f.Stat()
-			if statErr != nil {
-				_ = f.Close()
-				return Opened{}, statErr
-			}
-			if info.Size() == size {
-				return Opened{
-					MIME:   mime,
-					Size:   size,
-					Digest: digest,
-					Reader: f,
-				}, nil
-			}
-			_ = f.Close()
-			if inlineLen == 0 {
-				return Opened{}, fmt.Errorf("files: attachment blob %s size mismatch for %s (got %d, want %d)", digest, id, info.Size(), size)
-			}
-		}
-	}
 	if inlineLen > 0 {
-		var (
-			freshDigest string
-			freshSize   int64
-			data        []byte
-		)
-		if err := store.Events.DB().QueryRowContext(ctx, "SELECT sha256, size, data FROM files WHERE id = ?", id).Scan(&freshDigest, &freshSize, &data); err != nil {
+		// If migration committed since the metadata query, use the new digest and size.
+		var data []byte
+		if err := store.Events.DB().QueryRowContext(ctx, "SELECT sha256, size, data FROM files WHERE id = ?", id).Scan(&digest, &size, &data); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return Opened{}, domainerr.NotFound(id)
 			}
@@ -456,38 +446,16 @@ func (store Store) Open(ctx context.Context, id string) (Opened, error) {
 			return Opened{
 				MIME:   mime,
 				Size:   int64(len(data)),
-				Digest: freshDigest,
+				Digest: digest,
 				Reader: io.NopCloser(bytes.NewReader(data)),
 			}, nil
 		}
-		// Background migration may have moved this row's inline BLOB to disk between
-		// the metadata query and the data query; open the migrated blob file.
-		if blobsDir != "" && freshSize > 0 {
-			f, ok, openErr := OpenBlob(blobsDir, freshDigest)
-			if openErr != nil {
-				return Opened{}, openErr
-			}
-			if ok {
-				info, statErr := f.Stat()
-				if statErr != nil {
-					_ = f.Close()
-					return Opened{}, statErr
-				}
-				if info.Size() == freshSize {
-					return Opened{
-						MIME:   mime,
-						Size:   freshSize,
-						Digest: freshDigest,
-						Reader: f,
-					}, nil
-				}
-				_ = f.Close()
-				return Opened{}, fmt.Errorf("files: attachment blob %s size mismatch for %s (got %d, want %d)", freshDigest, id, info.Size(), freshSize)
-			}
-		}
-		digest = freshDigest
 	}
-	return Opened{}, fmt.Errorf("files: attachment blob %s missing for %s: %w", digest, id, os.ErrNotExist)
+	f, err := openSizedBlob(store.blobsDir(), digest, id, size)
+	if err != nil {
+		return Opened{}, err
+	}
+	return Opened{MIME: mime, Size: size, Digest: digest, Reader: f}, nil
 }
 
 func (store Store) Read(ctx context.Context, id string) (Content, error) {
@@ -671,56 +639,28 @@ func (store Store) Serve(writer http.ResponseWriter, request *http.Request) {
 		domainerr.Write(writer, err)
 		return
 	}
-	if size < 0 {
-		size = 0
-	}
-
 	var content io.ReadSeeker
-	if size == 0 {
+	switch {
+	case size <= 0:
 		content = bytes.NewReader(nil)
-	} else {
-		blobsDir := store.blobsDir()
-		if blobsDir != "" {
-			f, ok, openErr := OpenBlob(blobsDir, digest)
-			if openErr != nil {
-				domainerr.Write(writer, openErr)
-				return
-			}
-			if ok {
-				info, statErr := f.Stat()
-				if statErr != nil {
-					_ = f.Close()
-					domainerr.Write(writer, statErr)
-					return
-				}
-				if info.Size() == size {
-					defer f.Close()
-					content = f
-				} else {
-					_ = f.Close()
-					if inlineLen == 0 {
-						domainerr.Write(writer, fmt.Errorf("files: attachment blob %s size mismatch for %s (got %d, want %d)", digest, id, info.Size(), size))
-						return
-					}
-				}
-			}
+	case inlineLen > 0:
+		inline := &sqliteBlobReader{
+			ctx:      request.Context(),
+			db:       store.Events.DB(),
+			blobsDir: store.blobsDir(),
+			id:       id,
+			size:     inlineLen,
 		}
-		if content == nil {
-			if inlineLen > 0 {
-				fallback := &sqliteBlobReader{
-					ctx:      request.Context(),
-					db:       store.Events.DB(),
-					blobsDir: blobsDir,
-					id:       id,
-					size:     inlineLen,
-				}
-				defer fallback.Close()
-				content = fallback
-			} else {
-				domainerr.Write(writer, fmt.Errorf("files: attachment blob %s missing for %s: %w", digest, id, os.ErrNotExist))
-				return
-			}
+		defer inline.Close()
+		content = inline
+	default:
+		f, err := openSizedBlob(store.blobsDir(), digest, id, size)
+		if err != nil {
+			domainerr.Write(writer, err)
+			return
 		}
+		defer f.Close()
+		content = f
 	}
 
 	contentType := mime

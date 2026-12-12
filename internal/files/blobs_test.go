@@ -317,6 +317,98 @@ func TestLegacyInlineBlobFallbackMigrationAndCompaction(t *testing.T) {
 	}
 }
 
+func seedInlineAttachment(t *testing.T, store Store, payload []byte) string {
+	t.Helper()
+	digest := fmt.Sprintf("%x", sha256.Sum256(payload))
+	if _, err := store.Events.DB().ExecContext(t.Context(),
+		"INSERT INTO files (id, project_id, mime, size, sha256, data, created_at) VALUES ('fil_inline', 'p1', 'text/plain', ?, ?, ?, 1)",
+		len(payload), digest, payload); err != nil {
+		t.Fatal(err)
+	}
+	return BlobPath(store.Events.BlobsDir(), digest)
+}
+
+func TestInlineMigrationRepairsSameSizeCorruptBlob(t *testing.T) {
+	t.Parallel()
+	store, _ := newDiskStore(t)
+	ctx := t.Context()
+	payload := []byte("original")
+	other, err := store.Save(ctx, "p2", "text/plain", payload, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := seedInlineAttachment(t, store, payload)
+	if err := os.WriteFile(path, []byte("damaged!"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.Read(ctx, "fil_inline"); err != nil || !bytes.Equal(got.Data, payload) {
+		t.Errorf("before migration: got %q, err=%v", got.Data, err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/files/fil_inline", nil)
+	req.SetPathValue("fileId", "fil_inline")
+	rec := httptest.NewRecorder()
+	store.Serve(rec, req)
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), payload) {
+		t.Errorf("before migration: GET returned %d %q", rec.Code, rec.Body.String())
+	}
+	stats, err := store.MigrateInlineBlobs(ctx)
+	if err != nil || stats.MigratedFiles != 1 {
+		t.Fatalf("migration: %+v, err=%v", stats, err)
+	}
+	for _, id := range []string{"fil_inline", other.ID} {
+		got, err := store.Read(ctx, id)
+		if err != nil || !bytes.Equal(got.Data, payload) {
+			t.Errorf("Read(%s) after migration = %q, err=%v", id, got.Data, err)
+		}
+	}
+}
+
+func TestReuploadRepairsSameSizeCorruptBlob(t *testing.T) {
+	t.Parallel()
+	store, _ := newDiskStore(t)
+	ctx := t.Context()
+	payload := []byte("original")
+	first, err := store.Save(ctx, "p1", "text/plain", payload, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := BlobPath(store.Events.BlobsDir(), fmt.Sprintf("%x", sha256.Sum256(payload)))
+	if err := os.WriteFile(path, []byte("damaged!"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	again, err := store.Save(ctx, "p1", "text/plain", payload, true)
+	if err != nil || again.ID != first.ID {
+		t.Fatalf("reupload: got id=%q, want %q, err=%v", again.ID, first.ID, err)
+	}
+	if got, err := store.Read(ctx, first.ID); err != nil || !bytes.Equal(got.Data, payload) {
+		t.Fatalf("read after reupload: %q, err=%v", got.Data, err)
+	}
+}
+
+func TestInlineMigrationRetainsOriginalOnWriteFailure(t *testing.T) {
+	t.Parallel()
+	store, _ := newDiskStore(t)
+	ctx := t.Context()
+	payload := []byte("original")
+	path := seedInlineAttachment(t, store, payload)
+	// A directory at the destination prevents replacement even as root.
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if stats, err := store.MigrateInlineBlobs(ctx); err == nil || stats.MigratedFiles != 0 {
+		t.Fatalf("migration with blocked destination: %+v, err=%v", stats, err)
+	}
+	if got, err := store.Read(ctx, "fil_inline"); err != nil || !bytes.Equal(got.Data, payload) {
+		t.Fatalf("read after failed migration: %q, err=%v", got.Data, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if stats, err := store.MigrateInlineBlobs(ctx); err != nil || stats.MigratedFiles != 1 {
+		t.Fatalf("retry: %+v, err=%v", stats, err)
+	}
+}
+
 func TestBlobIndexQueryPlans(t *testing.T) {
 	t.Parallel()
 	store, _ := newDiskStore(t)

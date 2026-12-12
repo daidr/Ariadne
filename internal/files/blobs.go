@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -108,10 +109,26 @@ func OpenBlob(blobsDir, digest string) (*os.File, bool, error) {
 }
 
 // WriteBlob atomically persists data to <blobsDir>/<prefix>/<digest>.
-// Existing files with the expected length are reused without rewriting.
+// Only reuse an existing file after verifying its contents. Callers may discard
+// the last inline copy once this function succeeds.
 func WriteBlob(blobsDir, digest string, data []byte) error {
 	_, err := writeBlob(blobsDir, digest, data)
 	return err
+}
+
+func blobMatches(path, digest string, size int64) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != size {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	hash := sha256.New()
+	n, err := io.Copy(hash, f)
+	return err == nil && n == size && hex.EncodeToString(hash.Sum(nil)) == digest
 }
 
 func writeBlob(blobsDir, digest string, data []byte) (created bool, err error) {
@@ -122,7 +139,7 @@ func writeBlob(blobsDir, digest string, data []byte) (created bool, err error) {
 	expectedSize := int64(len(data))
 	releaseWrite := lockBlobWrite(blobsDir, digest)
 	defer releaseWrite()
-	if info, err := os.Stat(finalPath); err == nil && info.Mode().IsRegular() && info.Size() == expectedSize {
+	if blobMatches(finalPath, digest, expectedSize) {
 		return false, nil
 	}
 	shardDir := filepath.Dir(finalPath)
@@ -154,10 +171,8 @@ func writeBlob(blobsDir, digest string, data []byte) (created bool, err error) {
 		return false, err
 	}
 	if err := os.Rename(tmpName, finalPath); err != nil {
-		// On Windows, an open handle or external scanner on the identical immutable
-		// CAS blob can fail Rename with sharing/access errors. If the destination
-		// already exists as a regular file with the exact expected size, treat it as present.
-		if info, statErr := os.Stat(finalPath); statErr == nil && info.Mode().IsRegular() && info.Size() == expectedSize {
+		// Windows may refuse to replace an open file. Only accept a verified copy.
+		if blobMatches(finalPath, digest, expectedSize) {
 			return false, nil
 		}
 		return false, err
@@ -618,11 +633,14 @@ func (store Store) listInlineFileIDs(ctx context.Context, afterID string, limit 
 func (store Store) migrateOneInlineFile(ctx context.Context, blobsDir, id string) (bool, int64, error) {
 	var data []byte
 	err := store.Events.DB().QueryRowContext(ctx, "SELECT data FROM files WHERE id = ?", id).Scan(&data)
-	if errors.Is(err, sql.ErrNoRows) || len(data) == 0 {
+	if errors.Is(err, sql.ErrNoRows) {
 		return false, 0, nil
 	}
 	if err != nil {
 		return false, 0, err
+	}
+	if len(data) == 0 {
+		return false, 0, nil
 	}
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])

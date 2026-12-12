@@ -327,6 +327,33 @@ func cost(usage object, currency string) any {
 	return 0
 }
 
+// A reserved slot is available while ANY user input in the pending window
+// remains unread. Manual retries have no transcript entry.
+// Unary + removes the column's TEXT affinity so SQLite can match the
+// json_extract expression index on conversation IDs.
+func pendingUserFromSQL(firstSeq string) string {
+	return `(EXISTS (
+		SELECT 1 FROM transcript t
+		LEFT JOIN messages m ON t.kind = 'message' AND m.id = t.ref
+		WHERE t.conversation_id = conversations.id AND t.woke = 1
+		  AND t.seq BETWEEN ` + firstSeq + ` AND conversations.pending_seq
+		  AND (m.author = 'user' OR (t.kind = 'note' AND json_extract(t.payload, '$.type')
+		    IN ('answer', 'artifact-feedback', 'artifact-comment')))
+	) OR EXISTS (
+		SELECT 1 FROM events e
+		WHERE e.project_id = conversations.project_id AND e.type = 'turn.requested'
+		  AND json_extract(e.data, '$.conversationId') = +conversations.id
+		  AND e.seq BETWEEN ` + firstSeq + ` AND conversations.pending_seq
+	))`
+}
+
+// Only a partial consumption of a window containing user input needs a lookup.
+func pendingUserAfterSQL(through string) string {
+	return `CASE WHEN pending_seq <= ` + through + ` THEN 0
+		WHEN pending_is_user = 0 OR pending_since > ` + through + ` THEN pending_is_user
+		ELSE ` + pendingUserFromSQL(through+" + 1") + ` END`
+}
+
 func conversationEvent(w *projectionWriter, e eventstore.Event, d object) {
 	id := d["conversationId"]
 	u := d.obj("usage")
@@ -351,7 +378,7 @@ func conversationEvent(w *projectionWriter, e eventstore.Event, d object) {
 		}
 		ctxTokens, hasContext := contextTokens(u)
 		w.run(`UPDATE conversations SET
-		 pending_is_user = CASE WHEN pending_seq <= ?1 THEN 0 ELSE pending_is_user END,
+		 pending_is_user = `+pendingUserAfterSQL("?1")+`,
 		 pending_since = CASE WHEN pending_seq <= ?1 THEN 0 ELSE max(pending_since, ?1 + 1) END,
 		 pending_seq = CASE WHEN pending_seq <= ?1 THEN 0 ELSE pending_seq END,
 		 last_handled_seq = max(last_handled_seq, coalesce(CAST(?1 AS INTEGER), 0)),
@@ -379,11 +406,14 @@ func conversationEvent(w *projectionWriter, e eventstore.Event, d object) {
 		end := "turn_id = NULL, turn_started_at = NULL, activity = NULL, last_outcome = ?, last_error = ?"
 		switch d.str("outcome") {
 		case "interrupted", "suspended":
-			w.run("UPDATE conversations SET "+end+", pending_is_user = 0, pending_seq = ?, pending_since = CASE WHEN pending_since = 0 THEN ? ELSE pending_since END WHERE id = ?", d["outcome"], nullableJSON(d["error"]), e.Seq, e.Seq, id)
+			w.run("UPDATE conversations SET "+end+", pending_seq = ?, pending_since = CASE WHEN pending_since = 0 THEN ? ELSE pending_since END WHERE id = ?", d["outcome"], nullableJSON(d["error"]), e.Seq, e.Seq, id)
 		case "completed":
 			w.run("UPDATE conversations SET "+end+" WHERE id = ?", d["outcome"], nullableJSON(d["error"]), id)
 		default:
-			w.run("UPDATE conversations SET "+end+", pending_is_user = CASE WHEN pending_seq > turn_started_seq THEN pending_is_user ELSE 0 END, pending_since = CASE WHEN pending_seq > turn_started_seq THEN max(pending_since, turn_started_seq + 1) ELSE 0 END, pending_seq = CASE WHEN pending_seq > turn_started_seq THEN pending_seq ELSE 0 END WHERE id = ?", d["outcome"], nullableJSON(d["error"]), id)
+			w.run("UPDATE conversations SET "+end+`,
+			 pending_is_user = `+pendingUserAfterSQL("turn_started_seq")+`,
+			 pending_since = CASE WHEN pending_seq > turn_started_seq THEN max(pending_since, turn_started_seq + 1) ELSE 0 END,
+			 pending_seq = CASE WHEN pending_seq > turn_started_seq THEN pending_seq ELSE 0 END WHERE id = ?`, d["outcome"], nullableJSON(d["error"]), id)
 		}
 		touchThread(w, e.Seq, id)
 	case "turn.requested":
@@ -412,7 +442,7 @@ func addTranscriptEntry(w *projectionWriter, e eventstore.Event, conversationID 
 	w.run("INSERT INTO transcript (project_id, conversation_id, seq, kind, ref, payload, woke) VALUES (?, ?, ?, ?, ?, ?, ?)", e.ProjectID, conversationID, e.Seq, kind, ref, nullableJSON(payload), boolean(wake))
 	if wake {
 		w.run(`UPDATE conversations SET
-		 pending_is_user = CASE WHEN pending_seq = ?1 THEN max(pending_is_user, ?3) ELSE ?3 END,
+		 pending_is_user = max(pending_is_user, ?3),
 		 pending_seq = ?1,
 		 pending_since = CASE WHEN pending_since = 0 THEN ?1 ELSE pending_since END
 		 WHERE id = ?2`, e.Seq, conversationID, boolean(userWoke))

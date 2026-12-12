@@ -48,6 +48,14 @@ type TestResult struct {
 	Failed    int
 }
 
+// Owned by the event loop. Keep only candidates from the current leave grace
+// period, and evaluate their live state at delivery time.
+type deferredNotifications struct {
+	until      time.Time
+	focusEpoch uint64
+	events     []eventstore.Event
+}
+
 type Service struct {
 	options       Options
 	subscriptions *SubscriptionStore
@@ -56,11 +64,12 @@ type Service struct {
 	notifiers     *Registry
 	now           func() time.Time
 
-	mu     sync.Mutex
-	life   context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
-	cursor int64
+	mu       sync.Mutex
+	life     context.Context
+	cancel   context.CancelFunc
+	done     chan struct{}
+	cursor   int64
+	deferred deferredNotifications
 }
 
 func NewService(options Options) (*Service, error) {
@@ -135,13 +144,19 @@ func (service *Service) Start(ctx context.Context) error {
 	go func() {
 		defer close(done)
 		defer unwatch()
+		defer func() { service.deferred = deferredNotifications{} }()
 		for {
 			if err := service.drain(life); err != nil {
 				service.reportError(err)
 			}
+			var graceExpired <-chan time.Time
+			if !service.deferred.until.IsZero() {
+				graceExpired = time.After(service.deferred.until.Sub(service.now()))
+			}
 			select {
 			case <-life.Done():
 				return
+			case <-graceExpired:
 			case _, ok := <-watch:
 				if !ok {
 					return
@@ -183,6 +198,9 @@ func (service *Service) drain(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if len(service.deferred.events) > 0 {
+			service.processNotifications(ctx, nil)
+		}
 		service.mu.Lock()
 		since := service.cursor
 		service.mu.Unlock()
@@ -217,7 +235,9 @@ func (service *Service) drain(ctx context.Context) error {
 				service.cursor = ev.Seq
 			}
 			service.mu.Unlock()
-			service.handleEvent(ctx, ev)
+			if notificationCandidate(ev.Type) {
+				service.processNotifications(ctx, &ev)
+			}
 		}
 		if len(batch) < eventBatchLimit {
 			return nil
@@ -225,16 +245,40 @@ func (service *Service) drain(ctx context.Context) error {
 	}
 }
 
-func (service *Service) handleEvent(ctx context.Context, ev eventstore.Event) {
-	cfg := service.options.Settings.Notifications()
-	if !cfg.Enabled {
+// A nil event rechecks the grace period when the timer fires without a new event.
+func (service *Service) processNotifications(ctx context.Context, ev *eventstore.Event) {
+	state := service.presence.snapshot()
+	if state.focusEpoch != service.deferred.focusEpoch {
+		service.deferred = deferredNotifications{}
+	}
+	if state.focused || !service.options.Settings.Notifications().Enabled {
+		service.deferred = deferredNotifications{}
 		return
 	}
-	// Suppress offline pushes while any client is actively focused (or within leave grace)
-	// so iOS/macOS WebKit never sees silent push drops and the user is not double-notified.
-	if service.presence.IsActive() {
+	if !state.graceUntil.IsZero() {
+		if ev != nil {
+			service.deferred.until = state.graceUntil
+			service.deferred.focusEpoch = state.focusEpoch
+			service.deferred.events = append(service.deferred.events, *ev)
+		}
 		return
 	}
+	pending := service.deferred.events
+	service.deferred = deferredNotifications{}
+	for _, earlier := range pending {
+		service.deliverEvent(ctx, earlier)
+		// Network delivery can block. Recheck before sending another notification,
+		// including the new event that may have triggered this flush.
+		if ctx.Err() != nil || service.presence.snapshot().focusEpoch != state.focusEpoch || !service.options.Settings.Notifications().Enabled {
+			return
+		}
+	}
+	if ev != nil && ctx.Err() == nil {
+		service.deliverEvent(ctx, *ev)
+	}
+}
+
+func (service *Service) deliverEvent(ctx context.Context, ev eventstore.Event) {
 	locale := service.options.Settings.Locale()
 	payload, err := evaluateEvent(ctx, service.options.Repository, ev, locale)
 	if err != nil {

@@ -284,16 +284,20 @@ func totalNeedsMe(ctx context.Context, repo *core.Repository) int {
 	return total
 }
 
+func notificationCandidate(eventType string) bool {
+	switch eventType {
+	case "attention.opened", "thread.reported", "review.submitted",
+		"autopilot.held", "review.abandoned", "turn.finished", "thread.aside_due":
+		return true
+	default:
+		return false
+	}
+}
+
 // evaluateEvent maps a stored event to a NotificationPayload if it matches one of the
 // 6+1 high-signal notification rules and passes post-read state verification.
 func evaluateEvent(ctx context.Context, repo *core.Repository, event eventstore.Event, locale string) (*sdk.NotificationPayload, error) {
-	if repo == nil || event.ProjectID == "" {
-		return nil, nil
-	}
-	switch event.Type {
-	case "attention.opened", "thread.reported", "review.submitted",
-		"autopilot.held", "review.abandoned", "turn.finished", "thread.aside_due":
-	default:
+	if repo == nil || event.ProjectID == "" || !notificationCandidate(event.Type) {
 		return nil, nil
 	}
 

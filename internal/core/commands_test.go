@@ -10,6 +10,73 @@ import (
 	"github.com/daidr/Ariadne/internal/eventstore"
 )
 
+func TestPendingUserPriorityFollowsUnconsumedInput(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo, err := Open(ctx, Options{Path: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	project, err := repo.CreateProject(ctx, new("Priority"), ProjectStart{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, err := repo.CreateThread(ctx, project.ID, NewThread{Title: "Worker"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(author, kind string) int64 {
+		t.Helper()
+		if _, err := repo.PostMessage(ctx, project.ID, MessageInput{
+			ConversationID: thread.ID, Author: author, Kind: kind, Content: "input",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		seq, err := repo.Store.LastSeq(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return seq
+	}
+	check := func(stage string, want bool) {
+		t.Helper()
+		c, err := repo.GetConversation(ctx, thread.ID)
+		if err != nil || c.PendingSeq == 0 || c.PendingIsUser != want {
+			t.Fatalf("%s: pending=%d user=%v, want user=%v, err=%v", stage, c.PendingSeq, c.PendingIsUser, want, err)
+		}
+	}
+	first := post("user", "chat")
+	turn, err := repo.StartTurn(ctx, thread.ID, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := post("user", "chat")
+	post("coordinator", "relay")
+	if err := repo.RecordStep(ctx, thread.ID, turn, Step{Text: "first", SawSeq: first}); err != nil {
+		t.Fatal(err)
+	}
+	check("second user message still pending", true)
+	if err := repo.RecordStep(ctx, thread.ID, turn, Step{Text: "second", SawSeq: second}); err != nil {
+		t.Fatal(err)
+	}
+	check("only the relay remains", false)
+	post("user", "chat")
+	if err := repo.FinishTurn(ctx, thread.ID, turn, "interrupted", nil); err != nil {
+		t.Fatal(err)
+	}
+	check("interrupted before reading the new message", true)
+	turn, err = repo.StartTurn(ctx, thread.ID, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	post("coordinator", "relay")
+	if err := repo.FinishTurn(ctx, thread.ID, turn, "cancelled", nil); err != nil {
+		t.Fatal(err)
+	}
+	check("cancel leaves only the later relay", false)
+}
+
 func TestCreateThreadValidatesProjectAndNodeAtomically(t *testing.T) {
 	t.Parallel()
 	repo, err := Open(t.Context(), Options{Path: ":memory:"})

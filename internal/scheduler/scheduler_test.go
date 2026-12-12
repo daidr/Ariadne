@@ -225,6 +225,25 @@ func TestManualRetryUsesReservedSlot(t *testing.T) {
 	}
 	_ = scheduler
 }
+
+func TestRelayDoesNotDisplacePendingUserFromReservedSlot(t *testing.T) {
+	t.Parallel()
+	repo := testRepository(t)
+	p := project(t, repo, "P")
+	holder := worker(t, repo, p.ID, "coordinator")
+	other := worker(t, repo, p.ID, "coordinator")
+	thread := worker(t, repo, p.ID, "user")
+	post(t, repo, p.ID, thread.ID, "coordinator")
+
+	starts := make(chan started, 4)
+	s := start(t, repo, 1, 1, blockedRunner(repo, starts))
+	// Posting as the user also wakes the coordinator, which has its own capacity.
+	initial := await(t, starts, 3)
+	if initial[holder.ID].id == "" || initial[thread.ID].id == "" || s.IsRunning(other.ID) {
+		t.Fatalf("expected the user thread to get the reserved slot despite the later relay: %+v", initial)
+	}
+}
+
 func TestHeldProjectInterruptsAndResumesCoordinatorWithZeroWorkerSlots(t *testing.T) {
 	t.Parallel()
 	repo := testRepository(t)
@@ -642,7 +661,7 @@ func TestSchedulerNonSchedulingEventsSkipFill(t *testing.T) {
 	}
 }
 
-func TestSchedulerFillBatchesPendingUserCheckAndHonorsReservedSlots(t *testing.T) {
+func TestSchedulerFillHonorsReservedSlotOrder(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	repo := testRepository(t)
@@ -712,12 +731,8 @@ func TestSchedulerFillBatchesPendingUserCheckAndHonorsReservedSlots(t *testing.T
 	}
 	sched.ctx = ctx
 
-	// Verify resolvePendingUserMessages matches PendingIsUserMessage for every candidate and caches by pending_seq.
+	// Dispatch uses the same snapshot of pending work and user priority.
 	pending, err := repo.ListPendingConversations(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resolved, err := sched.resolvePendingUserMessages(ctx, pending)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -726,12 +741,9 @@ func TestSchedulerFillBatchesPendingUserCheckAndHonorsReservedSlots(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		if resolved[conv.ID] != want {
-			t.Fatalf("resolvePendingUserMessages[%s] = %v, want %v", conv.ID, resolved[conv.ID], want)
+		if conv.PendingIsUser != want {
+			t.Fatalf("PendingIsUser[%s] = %v, want %v", conv.ID, conv.PendingIsUser, want)
 		}
-	}
-	if len(sched.pendingUser) != len(pending) {
-		t.Fatalf("pendingUser cache len = %d, want %d", len(sched.pendingUser), len(pending))
 	}
 
 	// Fill dispatches holder into the general slot and userThr into the reserved slot, leaving relays & reqThr queued.

@@ -578,3 +578,5 @@ CREATE INDEX threads_ready_review ON threads (project_id, id)
     AND coalesce(json_extract(pull_request, '$.state'), '') NOT IN ('open', 'closed', 'merged');
 
 CREATE INDEX transcript_conversation ON transcript (conversation_id, id);
+
+CREATE INDEX transcript_wake_seq ON transcript (conversation_id, seq) WHERE woke = 1;

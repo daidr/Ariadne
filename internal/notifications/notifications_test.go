@@ -347,6 +347,173 @@ func TestPresenceTrackerSuppressionGraceAndTTL(t *testing.T) {
 	}
 }
 
+func graceTestService(t *testing.T, now func() time.Time) (*Service, <-chan sdk.NotificationPayload) {
+	t.Helper()
+	repo, err := core.Open(t.Context(), core.Options{Path: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = repo.Close() })
+	if _, err := repo.Store.Append(t.Context(), []eventstore.NewEvent{
+		{Type: "project.created", ProjectID: "p", Data: json.RawMessage(`{"name":"Test","coordinatorId":"c"}`)},
+		{Type: "thread.created", ProjectID: "p", Data: json.RawMessage(`{"threadId":"th","title":"Test thread"}`)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := settings.Open(filepath.Join(t.TempDir(), "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := make(chan sdk.NotificationPayload, 8)
+	reg := NewRegistry()
+	if _, err := reg.Register(sdk.NotifierProvider{
+		Kind: "test", Title: sdk.LocalizedText{"en": "Test"}, Settings: sdk.SettingsSchema{Type: "object"},
+		Send: func(_ context.Context, _ map[string]any, payload sdk.NotificationPayload) error {
+			sent <- payload
+			return nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.UpdateNotifications(settings.Object{
+		"enabled": true, "notifiers": settings.Object{"test": settings.Object{"enabled": true}},
+	}, reg.Kinds(), reg.Validate); err != nil {
+		t.Fatal(err)
+	}
+	service, err := NewService(Options{Repository: repo, Settings: cfg, Notifiers: reg, Now: now, OnError: func(err error) { t.Error(err) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return service, sent
+}
+
+func appendGraceQuestion(t *testing.T, service *Service, id string) {
+	t.Helper()
+	data, err := json.Marshal(eventObject{
+		"attentionId": id, "threadId": "th", "block": eventObject{"type": "choice", "question": id},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.options.Repository.Store.Append(t.Context(), []eventstore.NewEvent{
+		{Type: "attention.opened", ProjectID: "p", Data: data},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLeaveGraceDelaysAndRechecksOpenQuestions(t *testing.T) {
+	t.Parallel()
+	clock := testClock(time.Unix(1800000000, 0))
+	service, sent := graceTestService(t, clock.Now)
+	ctx := t.Context()
+	drain := func() {
+		t.Helper()
+		if err := service.drain(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service.Presence().Report("tab", true, "p", "th")
+	service.Presence().Report("tab", false, "p", "th")
+	clock.Advance(3 * time.Second)
+	appendGraceQuestion(t, service, "answered")
+	appendGraceQuestion(t, service, "open")
+	drain()
+	if len(sent) != 0 {
+		t.Fatal("sent a notification during grace")
+	}
+	if _, err := service.options.Repository.Store.Append(ctx, []eventstore.NewEvent{{
+		Type: "attention.answered", ProjectID: "p", Data: json.RawMessage(`{"attentionId":"answered","answer":true}`),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	drain()
+	clock.Advance(DefaultLeaveGrace)
+	drain()
+	drain()
+	if len(sent) != 1 {
+		t.Fatalf("got %d notifications, want exactly one for the outstanding question", len(sent))
+	}
+	if got := <-sent; got.Body != "open" {
+		t.Fatalf("delivered a stale question: %+v", got)
+	}
+}
+
+func TestLeaveGraceDropsOldQuestionsAfterRefocus(t *testing.T) {
+	t.Parallel()
+	clock := testClock(time.Unix(1800000000, 0))
+	service, sent := graceTestService(t, clock.Now)
+	for _, id := range []string{"before-return", "after-return"} {
+		// The second tab comes and goes without any intervening stored events.
+		service.Presence().Report(id, true, "p", "th")
+		service.Presence().Report(id, false, "p", "th")
+		appendGraceQuestion(t, service, id)
+		if err := service.drain(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		clock.Advance(time.Second)
+	}
+	clock.Advance(DefaultLeaveGrace)
+	if err := service.drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 1 || (<-sent).Body != "after-return" {
+		t.Fatal("expected only the question from the most recent absence")
+	}
+}
+
+func TestLeaveGraceDropsQuestionsWhenNotificationsDisabled(t *testing.T) {
+	t.Parallel()
+	clock := testClock(time.Unix(1800000000, 0))
+	service, sent := graceTestService(t, clock.Now)
+	service.Presence().Report("tab", true, "p", "th")
+	service.Presence().Report("tab", false, "p", "th")
+	appendGraceQuestion(t, service, "pending")
+	if err := service.drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(DefaultLeaveGrace)
+	for _, enabled := range []bool{false, true} {
+		if err := service.options.Settings.UpdateNotifications(settings.Object{"enabled": enabled}, service.Notifiers().Kinds(), service.Notifiers().Validate); err != nil {
+			t.Fatal(err)
+		}
+		if err := service.drain(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(sent) != 0 {
+		t.Fatal("notification sent after disabling or re-enabling notifications")
+	}
+}
+
+func TestLeaveGraceWakesWithoutAnotherEvent(t *testing.T) {
+	t.Parallel()
+	service, sent := graceTestService(t, time.Now)
+	service.Presence().leaveGrace = 200 * time.Millisecond
+	if err := service.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := service.Stop(ctx); err != nil {
+			t.Error(err)
+		}
+	}()
+	service.Presence().Report("tab", true, "p", "th")
+	start := time.Now()
+	service.Presence().Report("tab", false, "p", "th")
+	appendGraceQuestion(t, service, "pending")
+	select {
+	case got := <-sent:
+		if got.Body != "pending" || time.Since(start) < service.Presence().leaveGrace {
+			t.Fatalf("unexpected or premature notification: %+v", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the outstanding question was never delivered after grace")
+	}
+}
+
 func TestServiceEventRulesNoReplayAutoCleanupAndPresence(t *testing.T) {
 	dir := t.TempDir()
 	repo, err := core.Open(t.Context(), core.Options{Path: filepath.Join(dir, "ariadne.sqlite")})

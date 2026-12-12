@@ -145,10 +145,14 @@ func (reader Reader) ExportProject(ctx context.Context, id string, writer io.Wri
 }
 
 func (reader Reader) writeExportFileBytes(fileID string, size int64, digest string, inline []byte, dst io.Writer) error {
-	if size <= 0 && len(inline) == 0 {
+	if len(inline) > 0 {
+		_, err := dst.Write(inline)
+		return err
+	}
+	if size <= 0 {
 		return nil
 	}
-	if reader.blobsDir != "" && size > 0 {
+	if reader.blobsDir != "" {
 		f, ok, err := files.OpenBlob(reader.blobsDir, digest)
 		if err != nil {
 			return err
@@ -163,14 +167,8 @@ func (reader Reader) writeExportFileBytes(fileID string, size int64, digest stri
 				_, copyErr := io.Copy(dst, f)
 				return copyErr
 			}
-			if len(inline) == 0 {
-				return fmt.Errorf("files: attachment blob %s size mismatch for %s (got %d, want %d)", digest, fileID, info.Size(), size)
-			}
+			return fmt.Errorf("files: attachment blob %s size mismatch for %s (got %d, want %d)", digest, fileID, info.Size(), size)
 		}
-	}
-	if len(inline) > 0 {
-		_, err := dst.Write(inline)
-		return err
 	}
 	return fmt.Errorf("files: attachment blob %s missing for %s: %w", digest, fileID, os.ErrNotExist)
 }

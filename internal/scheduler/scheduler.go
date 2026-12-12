@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -16,8 +15,6 @@ import (
 	"github.com/daidr/Ariadne/internal/domainerr"
 	"github.com/daidr/Ariadne/internal/eventstore"
 )
-
-const pendingUserBatchChunk = 256
 
 // nonSchedulingEventTypes lists durable event types verified never to set
 // conversations.pending_seq > 0, clear turn_id, or clear threads.stopped_reason.
@@ -69,11 +66,6 @@ var nonSchedulingEventTypes = map[string]bool{
 	"autopilot.held":                 true,
 	"attention.opened":               true,
 	"attention.withdrawn":            true,
-}
-
-type pendingUserEntry struct {
-	seq    int64
-	isUser bool
 }
 
 const (
@@ -129,7 +121,6 @@ type Scheduler struct {
 	wake                 chan struct{}
 	done                 chan struct{}
 	turns                sync.WaitGroup
-	pendingUser          map[string]pendingUserEntry
 }
 
 func New(options Options) (*Scheduler, error) {
@@ -146,7 +137,7 @@ func New(options Options) (*Scheduler, error) {
 	if slots < 0 || reserved < 0 {
 		return nil, errors.New("scheduler slots must not be negative")
 	}
-	return &Scheduler{options: options, running: map[string]*running{}, held: map[string]int{}, slots: slots, reservedSlots: reserved, changed: make(chan struct{}), wake: make(chan struct{}, 1), done: make(chan struct{}), pendingUser: map[string]pendingUserEntry{}}, nil
+	return &Scheduler{options: options, running: map[string]*running{}, held: map[string]int{}, slots: slots, reservedSlots: reserved, changed: make(chan struct{}), wake: make(chan struct{}, 1), done: make(chan struct{})}, nil
 }
 func (scheduler *Scheduler) broadcastChangeLocked() (func(int), int) {
 	close(scheduler.changed)
@@ -372,112 +363,6 @@ func (scheduler *Scheduler) dispatchLocked(conversation core.ConversationView, r
 	go scheduler.launch(runCtx, conversation, run)
 }
 
-func (scheduler *Scheduler) prunePendingUserCache(pending []core.ConversationView) {
-	if len(scheduler.pendingUser) == 0 {
-		return
-	}
-	if len(pending) == 0 {
-		clear(scheduler.pendingUser)
-		return
-	}
-	live := make(map[string]int64, len(pending))
-	for _, conv := range pending {
-		live[conv.ID] = conv.PendingSeq
-	}
-	for id, entry := range scheduler.pendingUser {
-		seq, ok := live[id]
-		if !ok || seq != entry.seq {
-			delete(scheduler.pendingUser, id)
-		}
-	}
-}
-
-func (scheduler *Scheduler) resolvePendingUserMessages(ctx context.Context, candidates []core.ConversationView) (map[string]bool, error) {
-	result := make(map[string]bool, len(candidates))
-	var uncached []core.ConversationView
-	for _, conv := range candidates {
-		if conv.PendingSeq > 0 {
-			if entry, ok := scheduler.pendingUser[conv.ID]; ok && entry.seq == conv.PendingSeq {
-				result[conv.ID] = entry.isUser
-				continue
-			}
-		}
-		uncached = append(uncached, conv)
-	}
-	if len(uncached) == 0 {
-		return result, nil
-	}
-	repo := scheduler.options.Repository
-	if repo.Store == nil || repo.Store.DB() == nil {
-		for _, conv := range uncached {
-			isUser, err := repo.PendingIsUserMessage(ctx, conv.ID)
-			if err != nil {
-				return nil, err
-			}
-			result[conv.ID] = isUser
-			if conv.PendingSeq > 0 {
-				scheduler.pendingUser[conv.ID] = pendingUserEntry{seq: conv.PendingSeq, isUser: isUser}
-			}
-		}
-		return result, nil
-	}
-	db := repo.Store.DB()
-	for start := 0; start < len(uncached); start += pendingUserBatchChunk {
-		chunk := uncached[start:min(start+pendingUserBatchChunk, len(uncached))]
-		placeholders := strings.Repeat("?,", len(chunk))
-		placeholders = placeholders[:len(placeholders)-1]
-		args := make([]any, len(chunk))
-		for i, conv := range chunk {
-			args[i] = conv.ID
-		}
-		query := `SELECT c.id, c.pending_seq,
-			CASE WHEN c.pending_seq > 0 AND (
-				EXISTS (
-					SELECT 1 FROM transcript t
-					JOIN messages m ON m.id = t.ref
-					WHERE t.conversation_id = c.id AND t.seq = c.pending_seq AND t.kind = 'message' AND m.author = 'user'
-				)
-				OR EXISTS (
-					SELECT 1 FROM transcript t
-					WHERE t.conversation_id = c.id AND t.seq = c.pending_seq AND t.kind = 'note'
-					  AND json_extract(t.payload, '$.type') IN ('answer', 'artifact-feedback', 'artifact-comment')
-				)
-				OR EXISTS (
-					SELECT 1 FROM events e
-					WHERE e.seq = c.pending_seq AND e.type = 'turn.requested'
-				)
-			) THEN 1 ELSE 0 END AS is_user
-		FROM conversations c
-		WHERE c.id IN (` + placeholders + `)`
-		rows, err := db.QueryContext(ctx, query, args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var (
-				id         string
-				pendingSeq int64
-				isUserInt  int
-			)
-			if err := rows.Scan(&id, &pendingSeq, &isUserInt); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			isUser := isUserInt != 0
-			result[id] = isUser
-			if pendingSeq > 0 {
-				scheduler.pendingUser[id] = pendingUserEntry{seq: pendingSeq, isUser: isUser}
-			}
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
-	}
-	return result, nil
-}
-
 func (scheduler *Scheduler) fill() error {
 	repo := scheduler.options.Repository
 	// A running turn may finish between the pending query and dispatch. The
@@ -498,11 +383,6 @@ func (scheduler *Scheduler) fill() error {
 	if err != nil {
 		return err
 	}
-	scheduler.prunePendingUserCache(pending)
-	if len(pending) == 0 {
-		return nil
-	}
-	var reservedCandidates []core.ConversationView
 	for _, conversation := range pending {
 		if active[conversation.ID] {
 			continue
@@ -525,42 +405,11 @@ func (scheduler *Scheduler) fill() error {
 			scheduler.dispatchLocked(conversation, false)
 			continue
 		}
-		canUseReserved := extra < scheduler.reservedSlots
+		if conversation.PendingIsUser && extra < scheduler.reservedSlots {
+			scheduler.dispatchLocked(conversation, true)
+			continue
+		}
 		scheduler.mu.Unlock()
-		if canUseReserved {
-			reservedCandidates = append(reservedCandidates, conversation)
-		}
-	}
-	if len(reservedCandidates) == 0 {
-		return nil
-	}
-	userByID, err := scheduler.resolvePendingUserMessages(scheduler.ctx, reservedCandidates)
-	if err != nil {
-		return err
-	}
-	for _, conversation := range reservedCandidates {
-		if !userByID[conversation.ID] {
-			continue
-		}
-		scheduler.mu.Lock()
-		if scheduler.stopped || scheduler.drainMode != "" || scheduler.ctx.Err() != nil {
-			scheduler.mu.Unlock()
-			return nil
-		}
-		if scheduler.running[conversation.ID] != nil || scheduler.held[conversation.ProjectID] > 0 {
-			scheduler.mu.Unlock()
-			continue
-		}
-		general, extra := scheduler.workerSlotCountsLocked()
-		reserved := false
-		if general >= scheduler.slots {
-			if extra >= scheduler.reservedSlots {
-				scheduler.mu.Unlock()
-				break
-			}
-			reserved = true
-		}
-		scheduler.dispatchLocked(conversation, reserved)
 	}
 	return nil
 }

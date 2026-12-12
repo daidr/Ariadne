@@ -31,6 +31,7 @@ type PresenceTracker struct {
 	heartbeatTTL time.Duration
 	leaveGrace   time.Duration
 	clients      map[string]presenceEntry
+	focusEpoch   uint64
 }
 
 func NewPresenceTracker(now func() time.Time) *PresenceTracker {
@@ -54,6 +55,9 @@ func (tracker *PresenceTracker) Report(clientID string, focused bool, projectID,
 	defer tracker.mu.Unlock()
 	tracker.pruneLocked(now)
 	prev, exists := tracker.clients[clientID]
+	if focused && !prev.focused {
+		tracker.focusEpoch++
+	}
 	entry := presenceEntry{
 		focused:   focused,
 		projectID: projectID,
@@ -90,22 +94,36 @@ func (tracker *PresenceTracker) Report(clientID string, focused bool, projectID,
 // IsActive returns true when at least one client is actively focused (within TTL)
 // or within the brief post-blur leave grace window.
 func (tracker *PresenceTracker) IsActive() bool {
+	state := tracker.snapshot()
+	return state.focused || !state.graceUntil.IsZero()
+}
+
+type presenceState struct {
+	focused    bool
+	graceUntil time.Time
+	focusEpoch uint64
+}
+
+// Distinguish an active viewer from a recently blurred tab. The epoch detects
+// a return to the foreground even if the user leaves again before the timer fires.
+func (tracker *PresenceTracker) snapshot() presenceState {
 	if tracker == nil {
-		return false
+		return presenceState{}
 	}
 	now := tracker.now()
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
 	tracker.pruneLocked(now)
+	state := presenceState{focusEpoch: tracker.focusEpoch}
 	for _, entry := range tracker.clients {
-		if entry.focused && now.Sub(entry.updatedAt) <= tracker.heartbeatTTL {
-			return true
+		if entry.focused {
+			return presenceState{focused: true, focusEpoch: tracker.focusEpoch}
 		}
-		if !entry.focused && !entry.blurredAt.IsZero() && now.Sub(entry.blurredAt) <= tracker.leaveGrace {
-			return true
+		if until := entry.blurredAt.Add(tracker.leaveGrace); until.After(state.graceUntil) {
+			state.graceUntil = until
 		}
 	}
-	return false
+	return state
 }
 
 func (tracker *PresenceTracker) pruneLocked(now time.Time) {
@@ -116,7 +134,7 @@ func (tracker *PresenceTracker) pruneLocked(now time.Time) {
 			}
 			continue
 		}
-		if entry.blurredAt.IsZero() || now.Sub(entry.blurredAt) > tracker.leaveGrace {
+		if entry.blurredAt.IsZero() || now.Sub(entry.blurredAt) >= tracker.leaveGrace {
 			delete(tracker.clients, id)
 		}
 	}
