@@ -378,6 +378,9 @@ func TestEmbeddedBoardEditPreservesDirectionAndWaypoints(t *testing.T) {
 	if err := json.Unmarshal([]byte(markdownParts(updatedHoriz)[0].body), &ebHoriz); err != nil {
 		t.Fatal(err)
 	}
+	if problems := ebHoriz.Board.problems(); len(problems) > 0 {
+		t.Fatalf("expanded text crowded the horizontal branch labels: %v", problems)
+	}
 	for _, edge := range ebHoriz.Board.Edges {
 		if text(objectField(edge, "source"), "port") != "right" || text(objectField(edge, "target"), "port") != "left-in" {
 			t.Fatalf("horizontal edit flipped port on %s: source=%v target=%v", text(edge, "id"), edge["source"], edge["target"])
@@ -603,7 +606,7 @@ func TestBoardEdgeSampleMatchesDouUIV35SidePortsAndLongestRun(t *testing.T) {
 	}
 
 	for _, route := range []string{"curve", "elbow"} {
-		run, labelAt := boardEdgeSample(src, dst, "right", "right-in", route, waypoints)
+		run, labelAt := boardEdgeSample(src, dst, "right", "right-in", args{"route": route}, waypoints)
 		if labelAt.x != 380 || labelAt.y != 350 {
 			t.Fatalf("route=%s: labelAt = %+v, want {380 350}", route, labelAt)
 		}
@@ -628,14 +631,14 @@ func TestBoardEdgeSampleMatchesDouUIV35SidePortsAndLongestRun(t *testing.T) {
 		{x: 380, y: 140},
 		{x: 100, y: 80},
 	}
-	_, mid := boardEdgeSample(boardPoint{x: 100, y: 640}, boardPoint{x: 100, y: 60}, "top", "bottom-in", "curve", ptsWithStubs)
+	_, mid := boardEdgeSample(boardPoint{x: 100, y: 640}, boardPoint{x: 100, y: 60}, "top", "bottom-in", args{"route": "curve"}, ptsWithStubs)
 	if mid.x != 380 || mid.y != 350 {
 		t.Fatalf("expected label at longest straight run midpoint {380 350}, got %+v", mid)
 	}
 
 	// Non-waypoint same-side elbow edge should route via an outward U-bend instead of
 	// falling back to a direct straight line.
-	run, labelAt := boardEdgeSample(boardPoint{x: 200, y: 100}, boardPoint{x: 200, y: 260}, "right", "right-in", "elbow", nil)
+	run, labelAt := boardEdgeSample(boardPoint{x: 200, y: 100}, boardPoint{x: 200, y: 260}, "right", "right-in", args{"route": "elbow"}, nil)
 	if len(run) != 6 || run[1].x <= 200 || labelAt.x != 220 || labelAt.y != 180 {
 		t.Fatalf("same-side elbow without waypoints = run:%+v label:%+v", run, labelAt)
 	}

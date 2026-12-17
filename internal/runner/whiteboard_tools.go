@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/daidr/Ariadne/internal/jsonutil"
 )
@@ -630,6 +629,8 @@ func (board *whiteboard) change(items, connectors []args, removeItems, removeEdg
 	board.Nodes = slices.DeleteFunc(board.Nodes, func(node args) bool { return removed[text(node, "id")] })
 	nodes := boardItems(board.Nodes)
 	seen, moved := map[string]bool{}, map[string]bool{}
+	resized := map[string]bool{}
+	wrapWidth := map[string]float64{}
 	for _, item := range items {
 		id := text(item, "id")
 		if id == "" || seen[id] {
@@ -654,6 +655,14 @@ func (board *whiteboard) change(items, connectors []args, removeItems, removeEdg
 		afterBox := bounds(node)
 		if isNew || !hadPos || afterBox.x != beforeBox.x || afterBox.y != beforeBox.y {
 			moved[id] = true
+		} else if afterBox.w != beforeBox.w || afterBox.h != beforeBox.h {
+			resized[id] = true
+			if !relayout && item["width"] == nil && node["type"] == "shape" && afterBox.w > beforeBox.w && afterBox.h == beforeBox.h {
+				_, h := boardTextSize(boardKind(node), text(objectField(node, "data"), "text"), beforeBox.w, 0, true)
+				if h <= beforeBox.h {
+					wrapWidth[id] = beforeBox.w
+				}
+			}
 		}
 	}
 	board.Edges = slices.DeleteFunc(board.Edges, func(edge args) bool {
@@ -733,6 +742,21 @@ func (board *whiteboard) change(items, connectors []args, removeItems, removeEdg
 		}
 		edge["data"] = data
 	}
+	// Avoid consuming an existing horizontal connector's label space when
+	// the new text already fits wrapped in its old box. Explicit sizes win.
+	if len(wrapWidth) > 0 {
+		for _, edge := range board.Edges {
+			from, to := boardEndpoint(edge, "source"), boardEndpoint(edge, "target")
+			if wrapWidth[from] == 0 || edge["points"] != nil || text(objectField(edge, "source"), "port") != "right" || text(objectField(edge, "target"), "port") != "left-in" {
+				continue
+			}
+			gap := asNumber(nodes[to]["x"]) - asNumber(nodes[from]["x"]) - asNumber(nodes[from]["width"])
+			if gap < boardLabelWidth(text(edge, "label"))+12 {
+				nodes[from]["width"] = wrapWidth[from]
+				delete(resized, from)
+			}
+		}
+	}
 	routes, resolvedDirection, relaid, err := board.layout(nodes, direction, relayout)
 	if err != nil {
 		return err
@@ -740,19 +764,20 @@ func (board *whiteboard) change(items, connectors []args, removeItems, removeEdg
 	for _, edge := range board.Edges {
 		id := text(edge, "id")
 		from, to := boardEndpoint(edge, "source"), boardEndpoint(edge, "target")
-		if relaid || reroute[id] || moved[from] || moved[to] {
-			delete(edge, "points")
-			var fromPort, toPort string
-			if route, ok := routes[id]; ok {
-				fromPort, toPort = route.fromPort, route.toPort
-				if len(route.points) != 0 {
-					edge["points"] = route.points
-				}
-			} else {
-				fromPort, toPort = boardPorts(nodes[from], nodes[to], resolvedDirection)
+		if !relaid {
+			if moved[from] || moved[to] {
+				reroute[id] = true
 			}
-			objectField(edge, "source")["port"], objectField(edge, "target")["port"] = fromPort, toPort
+			continue
 		}
+		route, ok := routes[id]
+		if !ok {
+			route.fromPort, route.toPort = boardPorts(bounds(nodes[from]), bounds(nodes[to]), resolvedDirection)
+		}
+		setBoardRoute(edge, route)
+	}
+	if !relaid && (len(reroute) > 0 || len(resized) > 0) {
+		board.routePlacedEdges(nodes, reroute, resized, resolvedDirection)
 	}
 	return nil
 }
@@ -790,8 +815,7 @@ func (a boardBox) touches(b boardBox) bool {
 	return a.x < b.x+b.w+20 && b.x < a.x+a.w+20 && a.y < b.y+b.h+20 && b.y < a.y+a.h+20
 }
 
-func boardPorts(from, to args, direction string) (string, string) {
-	a, b := bounds(from), bounds(to)
+func boardPorts(a, b boardBox, direction string) (string, string) {
 	dx, dy := b.x+b.w/2-a.x-a.w/2, b.y+b.h/2-a.y-a.h/2
 	switch direction {
 	case "down":
@@ -832,6 +856,17 @@ func inferBoardDirection(edges []args) string {
 			oppRight++
 		case (src == "bottom" && dst == "top") || (src == "top" && dst == "bottom"):
 			oppDown++
+		case src != "" && src == dst:
+			// With only bypasses, the lane runs along the flow, while the
+			// ports face out of it. Opposite-port links still take priority.
+			if pts := boardEdgePoints(edge); len(pts) >= 2 {
+				if boardStepVertical(pts[0], pts[len(pts)-1], boardSideVertical(src)) {
+					fallbackDown++
+				} else {
+					fallbackRight++
+				}
+				continue
+			}
 		}
 		side := src
 		if side == "" {
@@ -914,7 +949,7 @@ func (board *whiteboard) layout(nodes map[string]args, direction string, relayou
 		at.x, at.y = 0, bottom
 		if predecessor != nil {
 			from := bounds(nodes[boardEndpoint(predecessor, "source")])
-			gap := max(72.0, float64(utf8.RuneCountInString(text(predecessor, "label"))*8+28))
+			gap := boardRankGap(text(predecessor, "label"), direction)
 			at.x, at.y = from.x, from.y+from.h+gap
 			if direction == "right" {
 				at.x, at.y = from.x+from.w+gap, from.y

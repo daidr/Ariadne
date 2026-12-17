@@ -460,9 +460,10 @@ func rewriteEmbeddedBoard(stored embeddedBoard, spec boardFenceSpec) (string, er
 	}
 	if spec.Height != 0 {
 		stored.Height = int(math.Round(min(1200, max(160, spec.Height))))
-	}
-	if stored.Height == 0 {
-		stored.Height = 360
+	} else if stored.Height == 0 || spec.Relayout {
+		// A relayout can turn a short horizontal strip into a tall flow.
+		// Keep any extra room the user gave it, but don't squeeze it back
+		// into the old height unless the edit explicitly asks for that.
 		if len(board.Nodes) > 0 {
 			first := bounds(board.Nodes[0])
 			left, right, top, bottom := first.x, first.x+first.w, first.y, first.y+first.h
@@ -485,7 +486,10 @@ func rewriteEmbeddedBoard(stored embeddedBoard, spec boardFenceSpec) (string, er
 			const previewInnerWidth = 688.0 // 48em (~768px) reading column minus 2*40px fit padding
 			const previewPaddingY = 88.0    // 2*40px fit padding plus breathing room for curves/labels
 			scale := min(1.0, previewInnerWidth/max(1.0, right-left))
-			stored.Height = int(math.Round(min(520.0, max(200.0, (bottom-top)*scale+previewPaddingY))))
+			autoHeight := int(math.Round(min(520.0, max(200.0, (bottom-top)*scale+previewPaddingY))))
+			stored.Height = max(stored.Height, autoHeight)
+		} else if stored.Height == 0 {
+			stored.Height = 360
 		}
 	}
 	raw, err := jsonutil.Encode(stored)
