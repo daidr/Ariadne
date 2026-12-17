@@ -2,7 +2,8 @@
 import { DouButton, DouText } from 'dou-ui'
 import { ArrowUpRightIcon } from '@dou-ui/icons'
 import { computed } from 'vue'
-import { cacheHitRate, count, percent, t } from '../i18n'
+import { cacheHitRate, percent, t } from '../i18n'
+import { lifetimeTokens } from '../usage/format'
 import { openThread, openUsage, state } from '../store'
 import UsageBreakdown from './UsageBreakdown.vue'
 import { costText } from '../cost'
@@ -30,10 +31,14 @@ const top = computed(() => {
     id: thread.id as string | null,
     name: thread.title,
     tokens: thread.usage.input + thread.usage.output,
+    partial: thread.usage.incompleteTokens,
   }))
   const own = state.coordinator.conversation?.usage
   const coordinator = own ? own.input + own.output : 0
-  return [{ id: null, name: t('coordinator.title'), tokens: coordinator }, ...used]
+  return [
+    { id: null, name: t('coordinator.title'), tokens: coordinator, partial: own?.incompleteTokens },
+    ...used,
+  ]
     .filter((row) => row.tokens > 0)
     .toSorted((a, b) => b.tokens - a.tokens)
     .slice(0, 5)
@@ -61,7 +66,7 @@ function go(id: string | null) {
       </li>
       <li>
         <span>{{ t('usage.total') }}</span>
-        <span class="usage-value">{{ count(total) }}</span>
+        <span class="usage-value">{{ lifetimeTokens(total, usage.incompleteTokens) }}</span>
       </li>
       <li v-if="cost">
         <span>{{ t('usage.cost') }}</span>
@@ -94,8 +99,10 @@ function go(id: string | null) {
           @keydown.space.prevent="go(row.id)"
         >
           <DouText truncate class="usage-name">{{ row.name }}</DouText>
-          <span class="usage-value">{{ count(row.tokens) }}</span>
-          <span class="usage-share">{{ percent(row.tokens, total) }}</span>
+          <span class="usage-value">{{ lifetimeTokens(row.tokens, row.partial) }}</span>
+          <span v-if="!usage.incompleteTokens" class="usage-share">{{
+            percent(row.tokens, total)
+          }}</span>
         </li>
       </ul>
     </template>

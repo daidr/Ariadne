@@ -67,15 +67,17 @@ func (x *ProjectStringList) GetValues() []string {
 }
 
 type ProjectUsageTotals struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Input         int64                  `protobuf:"varint,1,opt,name=input,proto3" json:"input,omitempty"`
-	Output        int64                  `protobuf:"varint,2,opt,name=output,proto3" json:"output,omitempty"`
-	Cached        int64                  `protobuf:"varint,3,opt,name=cached,proto3" json:"cached,omitempty"`
-	CacheWrite    int64                  `protobuf:"varint,4,opt,name=cache_write,json=cacheWrite,proto3" json:"cache_write,omitempty"`
-	Reasoning     int64                  `protobuf:"varint,5,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
-	Cost          map[string]float64     `protobuf:"bytes,6,rep,name=cost,proto3" json:"cost,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"fixed64,2,opt,name=value"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Input            int64                  `protobuf:"varint,1,opt,name=input,proto3" json:"input,omitempty"`
+	Output           int64                  `protobuf:"varint,2,opt,name=output,proto3" json:"output,omitempty"`
+	Cached           int64                  `protobuf:"varint,3,opt,name=cached,proto3" json:"cached,omitempty"`
+	CacheWrite       int64                  `protobuf:"varint,4,opt,name=cache_write,json=cacheWrite,proto3" json:"cache_write,omitempty"`
+	Reasoning        int64                  `protobuf:"varint,5,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
+	Cost             map[string]float64     `protobuf:"bytes,6,rep,name=cost,proto3" json:"cost,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"fixed64,2,opt,name=value"`
+	IncompleteTokens bool                   `protobuf:"varint,7,opt,name=incomplete_tokens,json=incompleteTokens,proto3" json:"incomplete_tokens,omitempty"`
+	IncompleteCache  bool                   `protobuf:"varint,8,opt,name=incomplete_cache,json=incompleteCache,proto3" json:"incomplete_cache,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *ProjectUsageTotals) Reset() {
@@ -148,6 +150,20 @@ func (x *ProjectUsageTotals) GetCost() map[string]float64 {
 		return x.Cost
 	}
 	return nil
+}
+
+func (x *ProjectUsageTotals) GetIncompleteTokens() bool {
+	if x != nil {
+		return x.IncompleteTokens
+	}
+	return false
+}
+
+func (x *ProjectUsageTotals) GetIncompleteCache() bool {
+	if x != nil {
+		return x.IncompleteCache
+	}
+	return false
 }
 
 type ProjectSourcePart struct {
@@ -6619,7 +6635,7 @@ type UsageStats struct {
 	Trace           *UsageTrace            `protobuf:"bytes,23,opt,name=trace,proto3" json:"trace,omitempty"`
 	FailedAttempts  int64                  `protobuf:"varint,24,opt,name=failed_attempts,json=failedAttempts,proto3" json:"failed_attempts,omitempty"`
 	FailedTurns     int64                  `protobuf:"varint,25,opt,name=failed_turns,json=failedTurns,proto3" json:"failed_turns,omitempty"`
-	// Exactly one of input and output was reported. Neither counts as missing_usage.
+	// Known token totals are a lower bound. No reported counts means missing_usage instead.
 	PartialUsage  int64 `protobuf:"varint,26,opt,name=partial_usage,json=partialUsage,proto3" json:"partial_usage,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7036,7 +7052,7 @@ const file_ariadne_v1_projects_proto_rawDesc = "" +
 	"\x19ariadne/v1/projects.proto\x12\n" +
 	"ariadne.v1\x1a\x1cgoogle/protobuf/struct.proto\"+\n" +
 	"\x11ProjectStringList\x12\x16\n" +
-	"\x06values\x18\x01 \x03(\tR\x06values\"\xa4\x02\n" +
+	"\x06values\x18\x01 \x03(\tR\x06values\"\xfc\x02\n" +
 	"\x12ProjectUsageTotals\x12\x18\n" +
 	"\x05input\x18\x01 \x01(\x03B\x020\x02R\x05input\x12\x1a\n" +
 	"\x06output\x18\x02 \x01(\x03B\x020\x02R\x06output\x12\x1a\n" +
@@ -7044,7 +7060,9 @@ const file_ariadne_v1_projects_proto_rawDesc = "" +
 	"\vcache_write\x18\x04 \x01(\x03B\x020\x02R\n" +
 	"cacheWrite\x12 \n" +
 	"\treasoning\x18\x05 \x01(\x03B\x020\x02R\treasoning\x12<\n" +
-	"\x04cost\x18\x06 \x03(\v2(.ariadne.v1.ProjectUsageTotals.CostEntryR\x04cost\x1a7\n" +
+	"\x04cost\x18\x06 \x03(\v2(.ariadne.v1.ProjectUsageTotals.CostEntryR\x04cost\x12+\n" +
+	"\x11incomplete_tokens\x18\a \x01(\bR\x10incompleteTokens\x12)\n" +
+	"\x10incomplete_cache\x18\b \x01(\bR\x0fincompleteCache\x1a7\n" +
 	"\tCostEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x01R\x05value:\x028\x01\"\\\n" +

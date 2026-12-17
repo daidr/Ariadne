@@ -181,13 +181,36 @@ func (projection DomainProjection) Setup(ctx context.Context, tx *sql.Tx) error 
 				return err
 			}
 		}
+		if version >= 80 && version <= 82 {
+			if err := addColumnIfMissing(ctx, tx, "usage_activity", "partial_usage", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+				return err
+			}
+		}
 		if version < 81 {
 			if version == 80 {
 				if _, err := tx.ExecContext(ctx, "DROP INDEX IF EXISTS usage_step"); err != nil {
 					return err
 				}
 			}
-			return backfillUsage(ctx, tx)
+			if err := backfillUsage(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if version <= 82 {
+			for _, col := range []string{"incomplete_tokens", "incomplete_cache"} {
+				if err := addColumnIfMissing(ctx, tx, "conversations", col, "INTEGER NOT NULL DEFAULT 0"); err != nil {
+					return err
+				}
+			}
+			// Backfill only once from the normalized samples, not on each project load.
+			_, err := tx.ExecContext(ctx, `UPDATE conversations AS c SET
+ incomplete_tokens=g.tokens, incomplete_cache=g.cache
+ FROM (SELECT conversation_id,
+ max(partial_usage OR input IS NULL OR output IS NULL) AS tokens,
+ max(missing_cache OR input IS NULL OR (input>0 AND cached IS NULL) OR coalesce(cached,0)+coalesce(cache_write,0)>input) AS cache
+ FROM usage_activity WHERE kind IN ('step','research','search','summary') GROUP BY conversation_id) g
+ WHERE c.id=g.conversation_id AND (g.tokens OR g.cache)`)
+			return err
 		}
 		return nil
 	}

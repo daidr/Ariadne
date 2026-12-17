@@ -182,8 +182,11 @@ func (s *session) close(root string, suspend bool) error {
 	})
 	return s.closeErr
 }
-func hasBillingUsage(u Usage) bool {
-	return u.Input > 0 || u.Output > 0 ||
+
+// HasBilling keeps explicitly reported zero counts distinct from context-only
+// updates. A zero output without an input is still an incomplete bill.
+func (u Usage) HasBilling() bool {
+	return u.hasInput() || u.hasOutput() ||
 		(u.Cached != nil && *u.Cached > 0) ||
 		(u.CacheWrite != nil && *u.CacheWrite > 0) ||
 		(u.Reasoning != nil && *u.Reasoning > 0) ||
@@ -200,12 +203,34 @@ func addUsageCount(dst **int64, value *int64) {
 	**dst += *value
 }
 
-// AddBilling merges only billing counters. Keep the known hits even when
-// some inputs lacked a cache measurement. Output and context-only updates
-// do not add to the cache denominator.
-func (dst *Usage) AddBilling(src Usage) {
-	dst.InputReported = dst.InputReported || src.InputReported || src.Input != 0
-	dst.OutputReported = dst.OutputReported || src.OutputReported || src.Output != 0
+func (u Usage) hasInput() bool  { return u.InputReported || u.Input != 0 }
+func (u Usage) hasOutput() bool { return u.OutputReported || u.Output != 0 }
+
+// AddSettlement joins independent bills. Check each before summing: a new
+// session's input cannot fill a gap in the previous session's final bill.
+// A context-only update, or an empty accumulator, is not a bill.
+func (dst *Usage) AddSettlement(src Usage) {
+	for _, bill := range []Usage{*dst, src} {
+		if !bill.HasBilling() {
+			continue
+		}
+		input, output := bill.hasInput(), bill.hasOutput()
+		if !input || !output {
+			dst.PartialUsage = true
+		}
+		if !input || bill.Input > 0 && bill.Cached == nil {
+			dst.MissingCache = true
+		}
+	}
+	dst.addDelta(src)
+}
+
+// Deltas from a single request can report input and output separately.
+// Only positive input contributes to the cache denominator.
+func (dst *Usage) addDelta(src Usage) {
+	dst.InputReported = dst.hasInput() || src.hasInput()
+	dst.OutputReported = dst.hasOutput() || src.hasOutput()
+	dst.PartialUsage = dst.PartialUsage || src.PartialUsage
 	dst.MissingCache = dst.MissingCache || src.MissingCache || src.Input > 0 && src.Cached == nil
 	dst.Input += src.Input
 	dst.Output += src.Output
@@ -221,12 +246,12 @@ func (dst *Usage) AddBilling(src Usage) {
 }
 
 func (s *session) recordOrphanedUsage(u Usage) {
-	if !hasBillingUsage(u) {
+	if !u.HasBilling() {
 		return
 	}
 	s.mu.Lock()
 	if s.closed {
-		s.orphanedUsage.AddBilling(u)
+		s.orphanedUsage.addDelta(u)
 	}
 	s.mu.Unlock()
 }
@@ -234,7 +259,7 @@ func (s *session) recordOrphanedUsage(u Usage) {
 func (s *session) takeOrphanedUsage() *Usage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !hasBillingUsage(s.orphanedUsage) {
+	if !s.orphanedUsage.HasBilling() {
 		return nil
 	}
 	u := s.orphanedUsage
@@ -243,7 +268,7 @@ func (s *session) takeOrphanedUsage() *Usage {
 }
 
 func (m *Sessions) addPendingUsage(s *session, u Usage) {
-	if s == nil || s.key == "" || !hasBillingUsage(u) {
+	if s == nil || s.key == "" || !u.HasBilling() {
 		return
 	}
 	m.mu.Lock()
@@ -252,7 +277,7 @@ func (m *Sessions) addPendingUsage(s *session, u Usage) {
 		return
 	}
 	acc := m.pendingUsage[s.key]
-	acc.AddBilling(u)
+	acc.AddSettlement(u)
 	m.pendingUsage[s.key] = acc
 }
 
@@ -804,7 +829,7 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 			// this step's own output so TPS does not count prior-session totals.
 			hasStepOutputOverride = true
 			counted = true
-			usage.AddBilling(*pending)
+			usage.AddSettlement(*pending)
 		}
 		if !counted {
 			return true
@@ -818,7 +843,7 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 		part := sdk.Part{
 			Type: "usage", ContextInput: usage.ContextInput, StepOutput: usage.StepOutput,
 			Cached: usage.Cached, CacheWrite: usage.CacheWrite, MissingCache: usage.MissingCache,
-			Reasoning: usage.Reasoning, CostUSD: usage.CostUSD,
+			Reasoning: usage.Reasoning, CostUSD: usage.CostUSD, PartialUsage: usage.PartialUsage,
 		}
 		if usage.InputReported {
 			part.Input = &usage.Input
@@ -936,7 +961,7 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 		case "usage":
 			counted = true
 			u := event.Usage
-			usage.AddBilling(u)
+			usage.addDelta(u)
 			if u.StepOutput != nil {
 				stepOutput += *u.StepOutput
 				hasStepOutputOverride = true

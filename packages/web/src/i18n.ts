@@ -145,9 +145,9 @@ export function percent(part: number, whole: number): string {
     : '—'
 }
 
-export function cacheHitRate({ input, cached, cacheWrite }: UsageTotals): string {
+export function cacheHitRate({ input, cached, cacheWrite, incompleteCache }: UsageTotals): string {
   // Older usage can contain cache counts without the corresponding total input.
-  if (cached + cacheWrite > input) return '—'
+  if (incompleteCache || cached + cacheWrite > input) return '—'
   return percent(cached, input)
 }
 

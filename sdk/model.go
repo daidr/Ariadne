@@ -63,6 +63,8 @@ type Part struct {
 	Output       *int64 `json:"output,omitempty"`
 	StepOutput   *int64 `json:"stepOutput,omitempty"`
 	ContextInput *int64 `json:"contextInput,omitempty"`
+	// A merged bill can have known counts on both sides but still be incomplete.
+	PartialUsage bool `json:"partialUsage,omitempty"`
 	// An aggregate can have known cache hits but incomplete coverage.
 	MissingCache bool        `json:"missingCache,omitempty"`
 	Cached       *int64      `json:"cached,omitempty"`

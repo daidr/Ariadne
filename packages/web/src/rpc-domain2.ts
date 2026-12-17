@@ -278,6 +278,8 @@ function fromProtoUsageTotals(usage?: ProjectUsageTotals): UsageTotals {
     cached: usage ? Number(usage.cached) : 0,
     cacheWrite: usage ? Number(usage.cacheWrite) : 0,
     reasoning: usage ? Number(usage.reasoning) : 0,
+    ...(usage?.incompleteTokens && { incompleteTokens: true }),
+    ...(usage?.incompleteCache && { incompleteCache: true }),
     cost,
   }
 }

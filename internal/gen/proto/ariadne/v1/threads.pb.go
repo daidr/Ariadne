@@ -23,15 +23,17 @@ const (
 )
 
 type TokenUsageTotals struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Input         int64                  `protobuf:"varint,1,opt,name=input,proto3" json:"input,omitempty"`
-	Output        int64                  `protobuf:"varint,2,opt,name=output,proto3" json:"output,omitempty"`
-	Cached        int64                  `protobuf:"varint,3,opt,name=cached,proto3" json:"cached,omitempty"`
-	CacheWrite    int64                  `protobuf:"varint,4,opt,name=cache_write,json=cacheWrite,proto3" json:"cache_write,omitempty"`
-	Reasoning     int64                  `protobuf:"varint,5,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
-	Cost          map[string]float64     `protobuf:"bytes,6,rep,name=cost,proto3" json:"cost,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"fixed64,2,opt,name=value"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Input            int64                  `protobuf:"varint,1,opt,name=input,proto3" json:"input,omitempty"`
+	Output           int64                  `protobuf:"varint,2,opt,name=output,proto3" json:"output,omitempty"`
+	Cached           int64                  `protobuf:"varint,3,opt,name=cached,proto3" json:"cached,omitempty"`
+	CacheWrite       int64                  `protobuf:"varint,4,opt,name=cache_write,json=cacheWrite,proto3" json:"cache_write,omitempty"`
+	Reasoning        int64                  `protobuf:"varint,5,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
+	Cost             map[string]float64     `protobuf:"bytes,6,rep,name=cost,proto3" json:"cost,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"fixed64,2,opt,name=value"`
+	IncompleteTokens bool                   `protobuf:"varint,7,opt,name=incomplete_tokens,json=incompleteTokens,proto3" json:"incomplete_tokens,omitempty"`
+	IncompleteCache  bool                   `protobuf:"varint,8,opt,name=incomplete_cache,json=incompleteCache,proto3" json:"incomplete_cache,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *TokenUsageTotals) Reset() {
@@ -104,6 +106,20 @@ func (x *TokenUsageTotals) GetCost() map[string]float64 {
 		return x.Cost
 	}
 	return nil
+}
+
+func (x *TokenUsageTotals) GetIncompleteTokens() bool {
+	if x != nil {
+		return x.IncompleteTokens
+	}
+	return false
+}
+
+func (x *TokenUsageTotals) GetIncompleteCache() bool {
+	if x != nil {
+		return x.IncompleteCache
+	}
+	return false
 }
 
 type TodoProgress struct {
@@ -3237,7 +3253,7 @@ var File_ariadne_v1_threads_proto protoreflect.FileDescriptor
 const file_ariadne_v1_threads_proto_rawDesc = "" +
 	"\n" +
 	"\x18ariadne/v1/threads.proto\x12\n" +
-	"ariadne.v1\x1a\x1cgoogle/protobuf/struct.proto\"\xa0\x02\n" +
+	"ariadne.v1\x1a\x1cgoogle/protobuf/struct.proto\"\xf8\x02\n" +
 	"\x10TokenUsageTotals\x12\x18\n" +
 	"\x05input\x18\x01 \x01(\x03B\x020\x02R\x05input\x12\x1a\n" +
 	"\x06output\x18\x02 \x01(\x03B\x020\x02R\x06output\x12\x1a\n" +
@@ -3245,7 +3261,9 @@ const file_ariadne_v1_threads_proto_rawDesc = "" +
 	"\vcache_write\x18\x04 \x01(\x03B\x020\x02R\n" +
 	"cacheWrite\x12 \n" +
 	"\treasoning\x18\x05 \x01(\x03B\x020\x02R\treasoning\x12:\n" +
-	"\x04cost\x18\x06 \x03(\v2&.ariadne.v1.TokenUsageTotals.CostEntryR\x04cost\x1a7\n" +
+	"\x04cost\x18\x06 \x03(\v2&.ariadne.v1.TokenUsageTotals.CostEntryR\x04cost\x12+\n" +
+	"\x11incomplete_tokens\x18\a \x01(\bR\x10incompleteTokens\x12)\n" +
+	"\x10incomplete_cache\x18\b \x01(\bR\x0fincompleteCache\x1a7\n" +
 	"\tCostEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x01R\x05value:\x028\x01\"8\n" +

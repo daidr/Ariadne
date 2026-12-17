@@ -24,6 +24,7 @@ type TokenUsage struct {
 	MissingInput  bool   `json:"missingInput,omitempty"`
 	MissingOutput bool   `json:"missingOutput,omitempty"`
 	MissingCache  bool   `json:"missingCache,omitempty"`
+	PartialUsage  bool   `json:"partialUsage,omitempty"`
 	Input         int64  `json:"input"`
 	Output        int64  `json:"output"`
 	StepOutput    *int64 `json:"stepOutput,omitempty"`

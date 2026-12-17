@@ -155,9 +155,10 @@ func usageEvent(w *projectionWriter, e eventstore.Event, d object) {
 	}
 	price := u.obj("cost")
 	w.run(`INSERT INTO usage_activity(seq,project_id,conversation_id,turn_seq,at,kind,model,
- input,output,cached,cache_write,reasoning,currency,amount,duration_ms,tool,failed,trace_key,missing_cache)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, e.Seq, e.ProjectID, id, start, e.At, kind, model,
-		input, output, u["cached"], u["cacheWrite"], u["reasoning"], price["currency"], price["amount"], ms, tool, failed, key, boolean(u.yes("missingCache")))
+ input,output,cached,cache_write,reasoning,currency,amount,duration_ms,tool,failed,trace_key,missing_cache,partial_usage)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, e.Seq, e.ProjectID, id, start, e.At, kind, model,
+		input, output, u["cached"], u["cacheWrite"], u["reasoning"], price["currency"], price["amount"], ms, tool, failed, key,
+		boolean(u.yes("missingCache")), boolean(u.yes("partialUsage")))
 	if kind == "step" && start != nil {
 		// Use the step already decoded by the projection. Insert just the IDs in a
 		// single statement. A reused ID belongs to the most recent initiating step.

@@ -631,13 +631,13 @@ func (d *acpDriver) recordSettledUsageLocked(u *TurnUsage) {
 		return
 	}
 	usage := d.billingUsage(u)
-	if usage.Input <= 0 && usage.Output <= 0 && u.CacheTokens() <= 0 && u.Thought <= 0 {
+	if !usage.HasBilling() {
 		return
 	}
 	if d.settledUsage == nil {
 		d.settledUsage = &agentruntime.Usage{}
 	}
-	d.settledUsage.AddBilling(usage)
+	d.settledUsage.AddSettlement(usage)
 }
 
 func (d *acpDriver) DrainUsage() *agentruntime.Usage {

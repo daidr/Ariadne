@@ -35,6 +35,8 @@ message ProjectUsageTotals {
   int64 cache_write = 4 [jstype = JS_NUMBER];
   int64 reasoning = 5 [jstype = JS_NUMBER];
   map<string, double> cost = 6;
+  bool incomplete_tokens = 7;
+  bool incomplete_cache = 8;
 }
 
 message ProjectSourcePart {
@@ -725,7 +727,7 @@ message UsageStats {
   UsageTrace trace = 23;
   int64 failed_attempts = 24 [jstype = JS_NUMBER];
   int64 failed_turns = 25 [jstype = JS_NUMBER];
-  // Exactly one of input and output was reported. Neither counts as missing_usage.
+  // Known token totals are a lower bound. No reported counts means missing_usage instead.
   int64 partial_usage = 26 [jstype = JS_NUMBER];
 }
 

@@ -104,15 +104,19 @@ func TestUsageHistoryAndTrace(t *testing.T) {
 		t.Fatalf("tools: %+v", tools)
 	}
 	q = UsageQuery{Group: "conversation", Bounds: []int64{1000, 2000, 3000}}
-	for _, version := range []int{81, 80, 79, 66} {
+	for _, version := range []int{82, 81, 80, 79, 66} {
 		reset := "DROP TABLE usage_tool_calls; DROP TABLE usage_activity; DROP TABLE usage_turns;"
+		if version >= 80 {
+			reset = "ALTER TABLE usage_activity DROP COLUMN partial_usage;"
+		}
 		if version == 81 {
-			reset = "ALTER TABLE usage_activity DROP COLUMN missing_cache;"
+			reset += "ALTER TABLE usage_activity DROP COLUMN missing_cache;"
 		}
 		if version == 80 {
-			reset = `DROP TABLE usage_tool_calls; ALTER TABLE usage_activity DROP COLUMN missing_cache; CREATE INDEX usage_step ON usage_activity (turn_seq, seq) WHERE kind = 'step';
+			reset += `DROP TABLE usage_tool_calls; ALTER TABLE usage_activity DROP COLUMN missing_cache; CREATE INDEX usage_step ON usage_activity (turn_seq, seq) WHERE kind = 'step';
  UPDATE usage_activity SET model='OpenAI / search',cached=0 WHERE kind='search';`
 		}
+		reset += "ALTER TABLE conversations DROP COLUMN incomplete_tokens; ALTER TABLE conversations DROP COLUMN incomplete_cache;"
 		if _, err := r.Store.DB().ExecContext(ctx, fmt.Sprintf("%s PRAGMA user_version=%d", reset, version)); err != nil {
 			t.Fatal(err)
 		}
@@ -122,6 +126,10 @@ func TestUsageHistoryAndTrace(t *testing.T) {
 		r = open()
 		if got := get(q); !reflect.DeepEqual(got, first) {
 			t.Fatalf("v%d replay changed projection: %+v", version, got)
+		}
+		thread, err := r.GetThread(ctx, "t")
+		if err != nil || thread.Usage["incompleteTokens"] == true || thread.Usage["incompleteCache"] != true {
+			t.Fatalf("v%d lost historical cache gap: %v %+v", version, err, thread.Usage)
 		}
 		if got := get(UsageQuery{Group: "tool", Metric: "tools", Bounds: q.Bounds}); !reflect.DeepEqual(got, tools) {
 			t.Fatalf("v%d replay changed tool traces: %+v", version, got)
@@ -133,6 +141,10 @@ func TestUsageHistoryAndTrace(t *testing.T) {
 	partial := get(q)
 	if len(partial.Groups) != 2 || partial.Groups[0].Stats.Input != 42 || partial.Groups[0].Stats.MissingUsage != 0 || partial.Groups[0].Stats.PartialUsage != 1 || partial.Summary.Input != s.Input+42 || partial.Summary.PartialUsage != 1 {
 		t.Fatalf("known input was dropped or marked complete: %+v", partial)
+	}
+	projects, err := r.ListProjects(ctx)
+	if err != nil || len(projects) != 1 || projects[0].Usage["incompleteTokens"] != true || projects[0].Usage["incompleteCache"] != true {
+		t.Fatalf("project list lost incomplete counters: %v %+v", err, projects)
 	}
 	q.Through = first.Through
 	if !reflect.DeepEqual(get(q), first) {

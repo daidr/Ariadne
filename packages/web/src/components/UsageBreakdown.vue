@@ -8,7 +8,12 @@ import { count, t } from '../i18n'
 const props = defineProps<{ usage: UsageTotals; inputLabel?: string }>()
 
 const parts = computed<(ProgressGroupItem & { label: string; tone: string })[]>(() => {
-  const { input, output, cached, cacheWrite } = props.usage
+  const { input, output, cached, cacheWrite, incompleteCache } = props.usage
+  if (incompleteCache)
+    return [
+      { label: t('usage.input'), value: input, tone: 'primary' },
+      { label: t('usage.output'), value: output, tone: 'danger' },
+    ]
   return [
     {
       label: props.inputLabel ?? t('usage.input'),

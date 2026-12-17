@@ -65,6 +65,7 @@ func TestUsageCoverageThroughStep(t *testing.T) {
 		{"output only", streamUsage(t, "anthropic", `"output_tokens":42`), 0, 42, 0, 1, 1, 0},
 		{"context only", modelstep.UsageOf(sdk.Part{ContextInput: new(int64(42000))}), 0, 0, 1, 0, 1, 0},
 		{"reported zeros", streamUsage(t, "openai", `"prompt_tokens":0,"completion_tokens":0`), 0, 0, 0, 0, 0, 0},
+		{"incomplete settlement", modelstep.UsageOf(sdk.Part{Input: new(int64(100)), Output: new(int64(25)), Cached: new(int64(40)), PartialUsage: true, MissingCache: true}), 100, 25, 0, 1, 1, 40},
 		{"merged hits", modelstep.UsageOf(sdk.Part{Input: new(int64(15)), Output: new(int64(5)), Cached: new(int64(7)), MissingCache: true}), 15, 5, 0, 0, 1, 7},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -90,6 +91,19 @@ func TestUsageCoverageThroughStep(t *testing.T) {
 				s.MissingCache != tt.missingCache || s.Cached != tt.cached ||
 				s.USDCount != 1-tt.missing-tt.partial {
 				t.Fatalf("unexpected report: %+v", s)
+			}
+			project, err := r.GetProject(ctx, p.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conversation, err := r.GetConversation(ctx, p.CoordinatorID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, totals := range []map[string]any{project.Usage, conversation.Usage} {
+				if (totals["incompleteTokens"] == true) != (tt.missing+tt.partial > 0) || (totals["incompleteCache"] == true) != (tt.missingCache > 0) {
+					t.Fatalf("lifetime and analysis disagree: %+v / %+v", totals, s)
+				}
 			}
 		})
 	}

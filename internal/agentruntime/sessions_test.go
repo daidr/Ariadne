@@ -408,6 +408,33 @@ func TestSessionCacheCoverage(t *testing.T) {
 	}
 }
 
+func TestBillingDeltasAndSettlements(t *testing.T) {
+	input := Usage{Input: 100, Cached: new(int64(40))}
+	output := Usage{Output: 20}
+	var step Usage
+	step.addDelta(input)
+	step.addDelta(output)
+	if step.PartialUsage || step.MissingCache || !step.InputReported || !step.OutputReported {
+		t.Fatalf("a split update should be complete: %+v", step)
+	}
+	var pending Usage
+	pending.AddSettlement(input)
+	pending.AddSettlement(output)
+	pending.AddSettlement(step)
+	if !pending.PartialUsage || !pending.MissingCache || pending.Input != 200 || pending.Output != 40 || pending.Cached == nil || *pending.Cached != 80 {
+		t.Fatalf("incomplete bills lost after aggregation: %+v", pending)
+	}
+	onlyMissingOutput := Usage{ContextInput: new(int64(1000))}
+	onlyMissingOutput.AddSettlement(step)
+	if onlyMissingOutput.PartialUsage || onlyMissingOutput.MissingCache {
+		t.Fatalf("context-only update counted as an independent bill: %+v", onlyMissingOutput)
+	}
+	onlyMissingOutput.AddSettlement(input)
+	if !onlyMissingOutput.PartialUsage || onlyMissingOutput.MissingCache {
+		t.Fatalf("missing output invalidated known cache coverage: %+v", onlyMissingOutput)
+	}
+}
+
 func TestSessionUsage(t *testing.T) {
 	m := newTestSessions(t, Kind{Name: "fake", Create: func(ctx DriverContext) (Driver, error) {
 		return &fakeDriver{ctx: ctx, onPrompt: func(f *fakeDriver, _ Input) {
@@ -628,6 +655,9 @@ func TestPendingUsageDrainedOnSessionRebuildDoesNotPolluteContextInput(t *testin
 				// Third session reports its own ContextInput and billing totals.
 				f.ctx.Emit(Event{Type: "usage", Usage: Usage{Input: 10000, Output: 50, Cached: new(int64(350)), ContextInput: new(int64(18000))}})
 				f.ctx.Emit(Event{Type: "done"})
+			case 4:
+				f.ctx.Emit(Event{Type: "usage", Usage: Usage{Input: 100, Output: 5, Cached: new(int64(40))}})
+				f.ctx.Emit(Event{Type: "done"})
 			}
 		}}
 		var drained *Usage
@@ -635,6 +665,8 @@ func TestPendingUsageDrainedOnSessionRebuildDoesNotPolluteContextInput(t *testin
 			drained = &Usage{Input: 120000, Output: 300, Cached: new(int64(90000))}
 		} else if id == 2 {
 			drained = &Usage{Input: 50000, Output: 120, Reasoning: new(int64(15))}
+		} else if id == 3 {
+			drained = &Usage{Output: 20}
 		}
 		return &budgetedDrainingDriver{fakeDriver: fd, budget: DefaultHistoryReplayBytes, drained: drained}, nil
 	}}, SessionOptions{})
@@ -682,12 +714,27 @@ func TestPendingUsageDrainedOnSessionRebuildDoesNotPolluteContextInput(t *testin
 	if u3 == nil {
 		t.Fatal("expected merged usage part on step 3")
 	}
-	if *u3.Input != 60000 || *u3.Output != 170 || !u3.MissingCache || u3.Cached == nil || *u3.Cached != 350 || u3.Reasoning == nil || *u3.Reasoning != 15 {
+	if u3.PartialUsage || *u3.Input != 60000 || *u3.Output != 170 || !u3.MissingCache || u3.Cached == nil || *u3.Cached != 350 || u3.Reasoning == nil || *u3.Reasoning != 15 {
 		t.Fatalf("unexpected step 3 billing totals: %#v", u3)
 	}
 	if u3.ContextInput == nil || *u3.ContextInput != 18000 {
 		t.Fatalf("expected step 3 ContextInput to stay 18000, got %#v", u3.ContextInput)
 	}
+	// The old bill has no input. The new session's input and cache counters
+	// must not make the combined total look fully measured.
+	step4 := parts(m, sdk.Request{Conversation: "conv-drain", Messages: []sdk.Message{user("new session")}})
+	lastPart(t, step4, "stop")
+	for _, u := range step4 {
+		if u.Type != "usage" {
+			continue
+		}
+		if u.Input == nil || *u.Input != 100 || u.Output == nil || *u.Output != 25 || u.Cached == nil || *u.Cached != 40 || !u.MissingCache || !u.PartialUsage ||
+			u.ContextInput == nil || *u.ContextInput != 100 || u.StepOutput == nil || *u.StepOutput != 5 {
+			t.Fatalf("incomplete independent settlement lost: %+v", u)
+		}
+		return
+	}
+	t.Fatal("no merged usage on step 4")
 }
 
 func TestSessionForgetActiveDoesNotLeakDrainedUsage(t *testing.T) {

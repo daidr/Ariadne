@@ -69,6 +69,9 @@ describe('usage analysis', () => {
     expect(tokenText({ ...incomplete, input: 1239 })).toBe('≥ 1.23k')
     expect(metricText(full, d)).toBe('50')
     expect(metricText(total, d)).toBe('≥ 92')
+    const combined = { ...incomplete, input: 100, output: 25, cached: 40, missingCache: 1 }
+    expect(metricText(combined, d)).toBe('≥ 125')
+    expect(cache(combined)).toBe('—')
     expect(tokenText({ ...incomplete, input: 0, output: 7 })).toBe('≥ 7')
     expect(compactText(total, d)).toBe('—')
   })

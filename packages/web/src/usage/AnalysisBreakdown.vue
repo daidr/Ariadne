@@ -5,7 +5,6 @@ import {
   DouDescriptions,
   DouDescriptionsItem,
   DouDivider,
-  DouProgressGroup,
   DouSpace,
   DouText,
 } from 'dou-ui'
@@ -83,20 +82,13 @@ const title = computed(() =>
         </DouDescriptions>
       </template>
       <UsageBreakdown
-        v-else-if="!stats.missingCache"
-        :input-label="t('insights.fresh')"
-        :usage="{ ...stats, cost: { USD: stats.usd, CNY: stats.cny } }"
-      />
-      <DouProgressGroup
         v-else
-        :items="[
-          { label: t('usage.input'), value: stats.input, tone: 'primary' },
-          { label: t('usage.output'), value: stats.output, tone: 'danger' },
-        ]"
-        :label="title"
-        :format="count"
-        legend
-        legend-direction="vertical"
+        :input-label="t('insights.fresh')"
+        :usage="{
+          ...stats,
+          incompleteCache: !!stats.missingCache,
+          cost: { USD: stats.usd, CNY: stats.cny },
+        }"
       />
       <DouDivider class="divider" />
       <DouSpace

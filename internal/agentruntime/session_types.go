@@ -18,7 +18,7 @@ type Usage struct {
 	// Non-zero deltas always count. These bits distinguish reported zero from
 	// an update that only carried context size, cost or the other counter.
 	InputReported, OutputReported               bool
-	MissingCache                                bool
+	MissingCache, PartialUsage                  bool
 	StepOutput                                  *int64
 	ContextInput, Cached, CacheWrite, Reasoning *int64
 	CostUSD                                     *float64

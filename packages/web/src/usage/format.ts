@@ -85,6 +85,10 @@ const lowerBound = new Intl.NumberFormat('en', { ...compactOptions, roundingMode
 function usageCount(value: number, partial = false) {
   return (partial ? lowerBound : compactNumber).format(value).replace('K', 'k')
 }
+export function lifetimeTokens(value: number, partial = false) {
+  if (!partial) return count(value)
+  return value ? '≥ ' + usageCount(value, true) : '—'
+}
 export function originals(s: Stats) {
   return (
     [s.usdCount ? money(s.usd, 'USD') : '', s.cnyCount ? money(s.cny, 'CNY') : '']

@@ -198,6 +198,8 @@ export interface TokenUsage {
   /** Keep numeric totals usable while distinguishing absent counters from zero. */
   missingInput?: boolean
   missingOutput?: boolean
+  /** Independent bills can be incomplete even with known counts on both sides. */
+  partialUsage?: boolean
   /** A combined request can report only a subset of cache hits. */
   missingCache?: boolean
   /** Latest inference input; total input may sum several upstream requests. */

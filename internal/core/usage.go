@@ -58,7 +58,7 @@ type usageSample struct {
 	project, conversation, title, kind, model, tool, key, currency string
 	at, turnSeq, turnNumber, before                                int64
 	input, output, cached, write, reasoning, ms                    sql.NullInt64
-	failed, missingCache                                           bool
+	failed, missingCache, partialUsage                             bool
 	amount                                                         sql.NullFloat64
 }
 
@@ -108,7 +108,7 @@ func (a *usageAccumulator) add(s *usageSample, timing bool) {
 		v.Reasoning += s.reasoning.Int64
 		if !s.input.Valid && !s.output.Valid {
 			v.MissingUsage++
-		} else if !s.input.Valid || !s.output.Valid {
+		} else if s.partialUsage || !s.input.Valid || !s.output.Valid {
 			v.PartialUsage++
 		}
 		if s.missingCache || !s.input.Valid || s.input.Int64 > 0 && !s.cached.Valid || s.cached.Int64+s.write.Int64 > s.input.Int64 {
@@ -205,7 +205,7 @@ func (q UsageQuery) query(through int64) (string, []any) {
 	query := `SELECT a.project_id,a.conversation_id,coalesce(t.title,''),a.at,a.kind,a.model,
  coalesce(a.turn_seq,0),coalesce(u.ordinal,0),min(coalesce(u.end_seq,?1),?1)+1,
  a.input,a.output,a.cached,a.cache_write,a.reasoning,coalesce(a.currency,''),a.amount,
- a.duration_ms,a.missing_cache,coalesce(a.tool,''),coalesce(a.failed,0),coalesce(a.trace_key,'')
+ a.duration_ms,a.missing_cache,a.partial_usage,coalesce(a.tool,''),coalesce(a.failed,0),coalesce(a.trace_key,'')
  FROM usage_activity a LEFT JOIN threads t ON t.id=a.conversation_id AND t.project_id=a.project_id
  LEFT JOIN usage_turns u ON u.seq=a.turn_seq WHERE a.seq<=?1 AND a.at>=?2 AND a.at<?3`
 	args := []any{through, q.Bounds[0], q.Bounds[len(q.Bounds)-1]}
@@ -260,7 +260,9 @@ func (reader Reader) GetUsage(ctx context.Context, q UsageQuery) (report UsageRe
 		defer rows.Close()
 		var s usageSample
 		for rows.Next() {
-			if err := rows.Scan(&s.project, &s.conversation, &s.title, &s.at, &s.kind, &s.model, &s.turnSeq, &s.turnNumber, &s.before, &s.input, &s.output, &s.cached, &s.write, &s.reasoning, &s.currency, &s.amount, &s.ms, &s.missingCache, &s.tool, &s.failed, &s.key); err != nil {
+			if err := rows.Scan(&s.project, &s.conversation, &s.title, &s.at, &s.kind, &s.model, &s.turnSeq, &s.turnNumber, &s.before,
+				&s.input, &s.output, &s.cached, &s.write, &s.reasoning, &s.currency, &s.amount,
+				&s.ms, &s.missingCache, &s.partialUsage, &s.tool, &s.failed, &s.key); err != nil {
 				return err
 			}
 			unassigned := s.kind == "retry" || s.kind == "turn_failed"

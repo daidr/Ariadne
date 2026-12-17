@@ -373,6 +373,30 @@ func TestACPStatelessSummaryStaysWithinSinglePromptBudget(t *testing.T) {
 	}
 }
 
+func TestACPIndependentSettlements(t *testing.T) {
+	for _, tt := range []struct {
+		name                  string
+		old                   TurnUsage
+		output                int64
+		partial, missingCache bool
+	}{
+		{"output only", TurnUsage{Output: new(int64(20))}, 25, true, true},
+		{"zero output only", TurnUsage{Output: new(int64(0))}, 5, true, true},
+		{"zero input only", TurnUsage{Input: new(int64(0))}, 5, true, false},
+		{"reported zeros", TurnUsage{Input: new(int64(0)), Output: new(int64(0))}, 5, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := &acpDriver{}
+			d.recordSettledUsageLocked(&tt.old)
+			d.recordSettledUsageLocked(&TurnUsage{Input: new(int64(100)), Output: new(int64(5)), Cached: new(int64(40))})
+			u := d.DrainUsage()
+			if u == nil || u.Input != 100 || u.Output != tt.output || tokenValue(u.Cached) != 40 || u.PartialUsage != tt.partial || u.MissingCache != tt.missingCache {
+				t.Fatalf("unexpected merged bill: %+v", u)
+			}
+		})
+	}
+}
+
 func TestACPRebuildAfterCancelDrainsSettledTurnUsage(t *testing.T) {
 	t.Parallel()
 	command, _ := acpChildCommand(t, "cancel-usage")

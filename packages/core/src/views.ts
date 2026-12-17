@@ -93,9 +93,11 @@ export interface ProjectActivity {
 /**
  * Tokens used, summed over requests: `input` is everything read, of it `cached` from the
  * provider's cache and `cacheWrite` written to it; `reasoning` is the part of `output`
- * spent thinking. A part the provider did not report counts as 0.
+ * spent thinking. Missing measurements leave the sums as known lower bounds.
  */
 export interface UsageTotals {
+  incompleteTokens?: boolean
+  incompleteCache?: boolean
   input: number
   output: number
   cached: number

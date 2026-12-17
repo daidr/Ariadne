@@ -116,6 +116,8 @@ CREATE TABLE conversations (
       cached_tokens INTEGER NOT NULL DEFAULT 0,
       cache_write_tokens INTEGER NOT NULL DEFAULT 0,
       reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+      incomplete_tokens INTEGER NOT NULL DEFAULT 0,
+      incomplete_cache INTEGER NOT NULL DEFAULT 0,
       cost_usd REAL NOT NULL DEFAULT 0,
       cost_cny REAL NOT NULL DEFAULT 0,
       context_tokens INTEGER NOT NULL DEFAULT 0,
@@ -332,7 +334,8 @@ CREATE TABLE usage_activity (
       tool TEXT,
       failed INTEGER,
       trace_key TEXT,
-      missing_cache INTEGER NOT NULL DEFAULT 0
+      missing_cache INTEGER NOT NULL DEFAULT 0,
+      partial_usage INTEGER NOT NULL DEFAULT 0
     );
 
 CREATE INDEX usage_time ON usage_activity (at);
