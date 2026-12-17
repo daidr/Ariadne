@@ -126,8 +126,8 @@ const boardPreview = computed<BoardPreview | null>(() => {
     const data = (opt.data ?? {}) as OptionNodeData
     const groupNode = opt.parent ? byId.get(opt.parent) : undefined
     const groupLabel = (groupNode?.data as DecisionGroupData | undefined)?.label
-    const statusText = data.chosen ? t('artifact.ref.chosen') : t('artifact.ref.unpicked')
-    const statusTone: BoardPreview['statusTone'] = data.chosen ? 'primary' : 'neutral'
+    const statusText = data.chosen === true ? t('artifact.ref.chosen') : t('artifact.ref.unpicked')
+    const statusTone: BoardPreview['statusTone'] = data.chosen === true ? 'primary' : 'neutral'
     return {
       title: data.title || r.label || art.title,
       subtitle: [art.title, groupLabel, data.note].filter(Boolean).join(' · '),
@@ -143,7 +143,7 @@ const boardPreview = computed<BoardPreview | null>(() => {
     const data = (group.data ?? {}) as DecisionGroupData
     const options = optionsByGroup.get(group.id) ?? []
     const chosenTitles = options
-      .filter((opt) => (opt.data as OptionNodeData | undefined)?.chosen)
+      .filter((opt) => (opt.data as OptionNodeData | undefined)?.chosen === true)
       .map((opt) => (opt.data as OptionNodeData | undefined)?.title)
       .filter((title): title is string => !!title)
     const subtitleDetail = chosenTitles.length > 0 ? list(chosenTitles) : ''

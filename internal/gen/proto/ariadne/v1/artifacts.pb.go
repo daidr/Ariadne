@@ -2389,6 +2389,7 @@ type GetArtifactResponse struct {
 	NextVersionPageToken string                       `protobuf:"bytes,4,opt,name=next_version_page_token,json=nextVersionPageToken,proto3" json:"next_version_page_token,omitempty"`
 	HasMoreVersions      bool                         `protobuf:"varint,5,opt,name=has_more_versions,json=hasMoreVersions,proto3" json:"has_more_versions,omitempty"`
 	AskBaseline          *DocumentAskBaseline         `protobuf:"bytes,6,opt,name=ask_baseline,json=askBaseline,proto3,oneof" json:"ask_baseline,omitempty"`
+	WhiteboardBaseline   *WhiteboardFeedbackBaseline  `protobuf:"bytes,7,opt,name=whiteboard_baseline,json=whiteboardBaseline,proto3,oneof" json:"whiteboard_baseline,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -2461,6 +2462,13 @@ func (x *GetArtifactResponse) GetHasMoreVersions() bool {
 func (x *GetArtifactResponse) GetAskBaseline() *DocumentAskBaseline {
 	if x != nil {
 		return x.AskBaseline
+	}
+	return nil
+}
+
+func (x *GetArtifactResponse) GetWhiteboardBaseline() *WhiteboardFeedbackBaseline {
+	if x != nil {
+		return x.WhiteboardBaseline
 	}
 	return nil
 }
@@ -2826,11 +2834,12 @@ func (x *RefreshDashboardResponse) GetArtifact() *ArtifactView {
 }
 
 type SendArtifactFeedbackRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ArtifactId    string                 `protobuf:"bytes,1,opt,name=artifact_id,json=artifactId,proto3" json:"artifact_id,omitempty"`
-	Images        []string               `protobuf:"bytes,2,rep,name=images,proto3" json:"images,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	ArtifactId        string                 `protobuf:"bytes,1,opt,name=artifact_id,json=artifactId,proto3" json:"artifact_id,omitempty"`
+	Images            []string               `protobuf:"bytes,2,rep,name=images,proto3" json:"images,omitempty"`
+	ExpectedSelection *WhiteboardSelection   `protobuf:"bytes,3,opt,name=expected_selection,json=expectedSelection,proto3,oneof" json:"expected_selection,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *SendArtifactFeedbackRequest) Reset() {
@@ -2873,6 +2882,13 @@ func (x *SendArtifactFeedbackRequest) GetArtifactId() string {
 func (x *SendArtifactFeedbackRequest) GetImages() []string {
 	if x != nil {
 		return x.Images
+	}
+	return nil
+}
+
+func (x *SendArtifactFeedbackRequest) GetExpectedSelection() *WhiteboardSelection {
+	if x != nil {
+		return x.ExpectedSelection
 	}
 	return nil
 }
@@ -3761,6 +3777,104 @@ func (x *RemoveArtifactCommentThreadResponse) GetComments() []*ArtifactCommentTh
 	return nil
 }
 
+// The same comparison point used by SendArtifactFeedback, not the latest autosave.
+type WhiteboardFeedbackBaseline struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Version         int64                  `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
+	PendingComments int32                  `protobuf:"varint,2,opt,name=pending_comments,json=pendingComments,proto3" json:"pending_comments,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *WhiteboardFeedbackBaseline) Reset() {
+	*x = WhiteboardFeedbackBaseline{}
+	mi := &file_ariadne_v1_artifacts_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WhiteboardFeedbackBaseline) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WhiteboardFeedbackBaseline) ProtoMessage() {}
+
+func (x *WhiteboardFeedbackBaseline) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_artifacts_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WhiteboardFeedbackBaseline.ProtoReflect.Descriptor instead.
+func (*WhiteboardFeedbackBaseline) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_artifacts_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *WhiteboardFeedbackBaseline) GetVersion() int64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *WhiteboardFeedbackBaseline) GetPendingComments() int32 {
+	if x != nil {
+		return x.PendingComments
+	}
+	return 0
+}
+
+// A precondition, not answers to apply. An empty selection means the user picked nothing.
+type WhiteboardSelection struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OptionIds     []string               `protobuf:"bytes,1,rep,name=option_ids,json=optionIds,proto3" json:"option_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WhiteboardSelection) Reset() {
+	*x = WhiteboardSelection{}
+	mi := &file_ariadne_v1_artifacts_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WhiteboardSelection) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WhiteboardSelection) ProtoMessage() {}
+
+func (x *WhiteboardSelection) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_artifacts_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WhiteboardSelection.ProtoReflect.Descriptor instead.
+func (*WhiteboardSelection) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_artifacts_proto_rawDescGZIP(), []int{55}
+}
+
+func (x *WhiteboardSelection) GetOptionIds() []string {
+	if x != nil {
+		return x.OptionIds
+	}
+	return nil
+}
+
 var File_ariadne_v1_artifacts_proto protoreflect.FileDescriptor
 
 const file_ariadne_v1_artifacts_proto_rawDesc = "" +
@@ -4022,15 +4136,17 @@ const file_ariadne_v1_artifacts_proto_rawDesc = "" +
 	"\x04note\x18\x03 \x01(\tR\x04note\"n\n" +
 	"\x13DocumentAskBaseline\x12\x1c\n" +
 	"\aversion\x18\x01 \x01(\x03B\x020\x02R\aversion\x129\n" +
-	"\x04asks\x18\x02 \x03(\v2%.ariadne.v1.DocumentAskAnswerBaselineR\x04asks\"\x88\x03\n" +
+	"\x04asks\x18\x02 \x03(\v2%.ariadne.v1.DocumentAskAnswerBaselineR\x04asks\"\xfe\x03\n" +
 	"\x13GetArtifactResponse\x124\n" +
 	"\bartifact\x18\x01 \x01(\v2\x18.ariadne.v1.ArtifactViewR\bartifact\x12;\n" +
 	"\bversions\x18\x02 \x03(\v2\x1f.ariadne.v1.ArtifactVersionViewR\bversions\x12A\n" +
 	"\bcomments\x18\x03 \x03(\v2%.ariadne.v1.ArtifactCommentThreadViewR\bcomments\x125\n" +
 	"\x17next_version_page_token\x18\x04 \x01(\tR\x14nextVersionPageToken\x12*\n" +
 	"\x11has_more_versions\x18\x05 \x01(\bR\x0fhasMoreVersions\x12G\n" +
-	"\fask_baseline\x18\x06 \x01(\v2\x1f.ariadne.v1.DocumentAskBaselineH\x00R\vaskBaseline\x88\x01\x01B\x0f\n" +
-	"\r_ask_baseline\"z\n" +
+	"\fask_baseline\x18\x06 \x01(\v2\x1f.ariadne.v1.DocumentAskBaselineH\x00R\vaskBaseline\x88\x01\x01\x12\\\n" +
+	"\x13whiteboard_baseline\x18\a \x01(\v2&.ariadne.v1.WhiteboardFeedbackBaselineH\x01R\x12whiteboardBaseline\x88\x01\x01B\x0f\n" +
+	"\r_ask_baselineB\x16\n" +
+	"\x14_whiteboard_baseline\"z\n" +
 	"\x1bListArtifactVersionsRequest\x12\x1f\n" +
 	"\vartifact_id\x18\x01 \x01(\tR\n" +
 	"artifactId\x12\x1b\n" +
@@ -4064,11 +4180,13 @@ const file_ariadne_v1_artifacts_proto_rawDesc = "" +
 	"\vartifact_id\x18\x01 \x01(\tR\n" +
 	"artifactId\"P\n" +
 	"\x18RefreshDashboardResponse\x124\n" +
-	"\bartifact\x18\x01 \x01(\v2\x18.ariadne.v1.ArtifactViewR\bartifact\"V\n" +
+	"\bartifact\x18\x01 \x01(\v2\x18.ariadne.v1.ArtifactViewR\bartifact\"\xc2\x01\n" +
 	"\x1bSendArtifactFeedbackRequest\x12\x1f\n" +
 	"\vartifact_id\x18\x01 \x01(\tR\n" +
 	"artifactId\x12\x16\n" +
-	"\x06images\x18\x02 \x03(\tR\x06images\"n\n" +
+	"\x06images\x18\x02 \x03(\tR\x06images\x12S\n" +
+	"\x12expected_selection\x18\x03 \x01(\v2\x1f.ariadne.v1.WhiteboardSelectionH\x00R\x11expectedSelection\x88\x01\x01B\x15\n" +
+	"\x13_expected_selection\"n\n" +
 	"\x1cSendArtifactFeedbackResponse\x12A\n" +
 	"\bfeedback\x18\x01 \x01(\v2 .ariadne.v1.ArtifactFeedbackViewH\x00R\bfeedback\x88\x01\x01B\v\n" +
 	"\t_feedback\"\\\n" +
@@ -4133,7 +4251,13 @@ const file_ariadne_v1_artifacts_proto_rawDesc = "" +
 	"artifactId\x12\x1b\n" +
 	"\tthread_id\x18\x02 \x01(\tR\bthreadId\"h\n" +
 	"#RemoveArtifactCommentThreadResponse\x12A\n" +
-	"\bcomments\x18\x01 \x03(\v2%.ariadne.v1.ArtifactCommentThreadViewR\bcomments2\xad\r\n" +
+	"\bcomments\x18\x01 \x03(\v2%.ariadne.v1.ArtifactCommentThreadViewR\bcomments\"e\n" +
+	"\x1aWhiteboardFeedbackBaseline\x12\x1c\n" +
+	"\aversion\x18\x01 \x01(\x03B\x020\x02R\aversion\x12)\n" +
+	"\x10pending_comments\x18\x02 \x01(\x05R\x0fpendingComments\"4\n" +
+	"\x13WhiteboardSelection\x12\x1d\n" +
+	"\n" +
+	"option_ids\x18\x01 \x03(\tR\toptionIds2\xad\r\n" +
 	"\x0fArtifactService\x12T\n" +
 	"\rListArtifacts\x12 .ariadne.v1.ListArtifactsRequest\x1a!.ariadne.v1.ListArtifactsResponse\x12i\n" +
 	"\x14ListGalleryArtifacts\x12'.ariadne.v1.ListGalleryArtifactsRequest\x1a(.ariadne.v1.ListGalleryArtifactsResponse\x12W\n" +
@@ -4167,7 +4291,7 @@ func file_ariadne_v1_artifacts_proto_rawDescGZIP() []byte {
 	return file_ariadne_v1_artifacts_proto_rawDescData
 }
 
-var file_ariadne_v1_artifacts_proto_msgTypes = make([]protoimpl.MessageInfo, 55)
+var file_ariadne_v1_artifacts_proto_msgTypes = make([]protoimpl.MessageInfo, 57)
 var file_ariadne_v1_artifacts_proto_goTypes = []any{
 	(*DocumentArtifactPreview)(nil),              // 0: ariadne.v1.DocumentArtifactPreview
 	(*WhiteboardMinimapBox)(nil),                 // 1: ariadne.v1.WhiteboardMinimapBox
@@ -4223,8 +4347,10 @@ var file_ariadne_v1_artifacts_proto_goTypes = []any{
 	(*ReopenArtifactCommentThreadResponse)(nil),  // 51: ariadne.v1.ReopenArtifactCommentThreadResponse
 	(*RemoveArtifactCommentThreadRequest)(nil),   // 52: ariadne.v1.RemoveArtifactCommentThreadRequest
 	(*RemoveArtifactCommentThreadResponse)(nil),  // 53: ariadne.v1.RemoveArtifactCommentThreadResponse
-	nil,                          // 54: ariadne.v1.SaveArtifactRequest.QuotesEntry
-	(*ArtifactFeedbackItem)(nil), // 55: ariadne.v1.ArtifactFeedbackItem
+	(*WhiteboardFeedbackBaseline)(nil),           // 54: ariadne.v1.WhiteboardFeedbackBaseline
+	(*WhiteboardSelection)(nil),                  // 55: ariadne.v1.WhiteboardSelection
+	nil,                                          // 56: ariadne.v1.SaveArtifactRequest.QuotesEntry
+	(*ArtifactFeedbackItem)(nil),                 // 57: ariadne.v1.ArtifactFeedbackItem
 }
 var file_ariadne_v1_artifacts_proto_depIdxs = []int32{
 	1,  // 0: ariadne.v1.WhiteboardArtifactPreview.minimap:type_name -> ariadne.v1.WhiteboardMinimapBox
@@ -4239,7 +4365,7 @@ var file_ariadne_v1_artifacts_proto_depIdxs = []int32{
 	11, // 9: ariadne.v1.ArtifactCommentThreadView.anchor:type_name -> ariadne.v1.ArtifactCommentAnchor
 	12, // 10: ariadne.v1.ArtifactCommentThreadView.comments:type_name -> ariadne.v1.ArtifactCommentView
 	13, // 11: ariadne.v1.ArtifactCommentThreadView.resolved:type_name -> ariadne.v1.ArtifactCommentResolution
-	55, // 12: ariadne.v1.ArtifactFeedbackView.items:type_name -> ariadne.v1.ArtifactFeedbackItem
+	57, // 12: ariadne.v1.ArtifactFeedbackView.items:type_name -> ariadne.v1.ArtifactFeedbackItem
 	15, // 13: ariadne.v1.ArtifactFeedbackView.images:type_name -> ariadne.v1.ArtifactAttachment
 	6,  // 14: ariadne.v1.ListArtifactsResponse.artifacts:type_name -> ariadne.v1.ArtifactSummary
 	6,  // 15: ariadne.v1.GalleryArtifactSummary.artifact:type_name -> ariadne.v1.ArtifactSummary
@@ -4254,58 +4380,60 @@ var file_ariadne_v1_artifacts_proto_depIdxs = []int32{
 	8,  // 24: ariadne.v1.GetArtifactResponse.versions:type_name -> ariadne.v1.ArtifactVersionView
 	14, // 25: ariadne.v1.GetArtifactResponse.comments:type_name -> ariadne.v1.ArtifactCommentThreadView
 	28, // 26: ariadne.v1.GetArtifactResponse.ask_baseline:type_name -> ariadne.v1.DocumentAskBaseline
-	8,  // 27: ariadne.v1.ListArtifactVersionsResponse.versions:type_name -> ariadne.v1.ArtifactVersionView
-	54, // 28: ariadne.v1.SaveArtifactRequest.quotes:type_name -> ariadne.v1.SaveArtifactRequest.QuotesEntry
-	7,  // 29: ariadne.v1.SaveArtifactResponse.artifact:type_name -> ariadne.v1.ArtifactView
-	8,  // 30: ariadne.v1.SaveArtifactResponse.versions:type_name -> ariadne.v1.ArtifactVersionView
-	14, // 31: ariadne.v1.SaveArtifactResponse.comments:type_name -> ariadne.v1.ArtifactCommentThreadView
-	7,  // 32: ariadne.v1.RefreshDashboardResponse.artifact:type_name -> ariadne.v1.ArtifactView
-	16, // 33: ariadne.v1.SendArtifactFeedbackResponse.feedback:type_name -> ariadne.v1.ArtifactFeedbackView
-	11, // 34: ariadne.v1.CreateArtifactCommentRequest.anchor:type_name -> ariadne.v1.ArtifactCommentAnchor
-	14, // 35: ariadne.v1.CreateArtifactCommentResponse.comments:type_name -> ariadne.v1.ArtifactCommentThreadView
-	14, // 36: ariadne.v1.ReplyArtifactCommentResponse.comments:type_name -> ariadne.v1.ArtifactCommentThreadView
-	14, // 37: ariadne.v1.EditArtifactCommentResponse.comments:type_name -> ariadne.v1.ArtifactCommentThreadView
-	14, // 38: ariadne.v1.DeleteArtifactCommentResponse.comments:type_name -> ariadne.v1.ArtifactCommentThreadView
-	14, // 39: ariadne.v1.ResolveArtifactCommentThreadResponse.comments:type_name -> ariadne.v1.ArtifactCommentThreadView
-	14, // 40: ariadne.v1.ReopenArtifactCommentThreadResponse.comments:type_name -> ariadne.v1.ArtifactCommentThreadView
-	14, // 41: ariadne.v1.RemoveArtifactCommentThreadResponse.comments:type_name -> ariadne.v1.ArtifactCommentThreadView
-	17, // 42: ariadne.v1.ArtifactService.ListArtifacts:input_type -> ariadne.v1.ListArtifactsRequest
-	22, // 43: ariadne.v1.ArtifactService.ListGalleryArtifacts:input_type -> ariadne.v1.ListGalleryArtifactsRequest
-	24, // 44: ariadne.v1.ArtifactService.CreateArtifact:input_type -> ariadne.v1.CreateArtifactRequest
-	26, // 45: ariadne.v1.ArtifactService.GetArtifact:input_type -> ariadne.v1.GetArtifactRequest
-	30, // 46: ariadne.v1.ArtifactService.ListArtifactVersions:input_type -> ariadne.v1.ListArtifactVersionsRequest
-	32, // 47: ariadne.v1.ArtifactService.SaveArtifact:input_type -> ariadne.v1.SaveArtifactRequest
-	34, // 48: ariadne.v1.ArtifactService.RefreshDashboard:input_type -> ariadne.v1.RefreshDashboardRequest
-	36, // 49: ariadne.v1.ArtifactService.SendArtifactFeedback:input_type -> ariadne.v1.SendArtifactFeedbackRequest
-	38, // 50: ariadne.v1.ArtifactService.WithdrawArtifactFeedback:input_type -> ariadne.v1.WithdrawArtifactFeedbackRequest
-	40, // 51: ariadne.v1.ArtifactService.CreateArtifactComment:input_type -> ariadne.v1.CreateArtifactCommentRequest
-	42, // 52: ariadne.v1.ArtifactService.ReplyArtifactComment:input_type -> ariadne.v1.ReplyArtifactCommentRequest
-	44, // 53: ariadne.v1.ArtifactService.EditArtifactComment:input_type -> ariadne.v1.EditArtifactCommentRequest
-	46, // 54: ariadne.v1.ArtifactService.DeleteArtifactComment:input_type -> ariadne.v1.DeleteArtifactCommentRequest
-	48, // 55: ariadne.v1.ArtifactService.ResolveArtifactCommentThread:input_type -> ariadne.v1.ResolveArtifactCommentThreadRequest
-	50, // 56: ariadne.v1.ArtifactService.ReopenArtifactCommentThread:input_type -> ariadne.v1.ReopenArtifactCommentThreadRequest
-	52, // 57: ariadne.v1.ArtifactService.RemoveArtifactCommentThread:input_type -> ariadne.v1.RemoveArtifactCommentThreadRequest
-	18, // 58: ariadne.v1.ArtifactService.ListArtifacts:output_type -> ariadne.v1.ListArtifactsResponse
-	23, // 59: ariadne.v1.ArtifactService.ListGalleryArtifacts:output_type -> ariadne.v1.ListGalleryArtifactsResponse
-	25, // 60: ariadne.v1.ArtifactService.CreateArtifact:output_type -> ariadne.v1.CreateArtifactResponse
-	29, // 61: ariadne.v1.ArtifactService.GetArtifact:output_type -> ariadne.v1.GetArtifactResponse
-	31, // 62: ariadne.v1.ArtifactService.ListArtifactVersions:output_type -> ariadne.v1.ListArtifactVersionsResponse
-	33, // 63: ariadne.v1.ArtifactService.SaveArtifact:output_type -> ariadne.v1.SaveArtifactResponse
-	35, // 64: ariadne.v1.ArtifactService.RefreshDashboard:output_type -> ariadne.v1.RefreshDashboardResponse
-	37, // 65: ariadne.v1.ArtifactService.SendArtifactFeedback:output_type -> ariadne.v1.SendArtifactFeedbackResponse
-	39, // 66: ariadne.v1.ArtifactService.WithdrawArtifactFeedback:output_type -> ariadne.v1.WithdrawArtifactFeedbackResponse
-	41, // 67: ariadne.v1.ArtifactService.CreateArtifactComment:output_type -> ariadne.v1.CreateArtifactCommentResponse
-	43, // 68: ariadne.v1.ArtifactService.ReplyArtifactComment:output_type -> ariadne.v1.ReplyArtifactCommentResponse
-	45, // 69: ariadne.v1.ArtifactService.EditArtifactComment:output_type -> ariadne.v1.EditArtifactCommentResponse
-	47, // 70: ariadne.v1.ArtifactService.DeleteArtifactComment:output_type -> ariadne.v1.DeleteArtifactCommentResponse
-	49, // 71: ariadne.v1.ArtifactService.ResolveArtifactCommentThread:output_type -> ariadne.v1.ResolveArtifactCommentThreadResponse
-	51, // 72: ariadne.v1.ArtifactService.ReopenArtifactCommentThread:output_type -> ariadne.v1.ReopenArtifactCommentThreadResponse
-	53, // 73: ariadne.v1.ArtifactService.RemoveArtifactCommentThread:output_type -> ariadne.v1.RemoveArtifactCommentThreadResponse
-	58, // [58:74] is the sub-list for method output_type
-	42, // [42:58] is the sub-list for method input_type
-	42, // [42:42] is the sub-list for extension type_name
-	42, // [42:42] is the sub-list for extension extendee
-	0,  // [0:42] is the sub-list for field type_name
+	54, // 27: ariadne.v1.GetArtifactResponse.whiteboard_baseline:type_name -> ariadne.v1.WhiteboardFeedbackBaseline
+	8,  // 28: ariadne.v1.ListArtifactVersionsResponse.versions:type_name -> ariadne.v1.ArtifactVersionView
+	56, // 29: ariadne.v1.SaveArtifactRequest.quotes:type_name -> ariadne.v1.SaveArtifactRequest.QuotesEntry
+	7,  // 30: ariadne.v1.SaveArtifactResponse.artifact:type_name -> ariadne.v1.ArtifactView
+	8,  // 31: ariadne.v1.SaveArtifactResponse.versions:type_name -> ariadne.v1.ArtifactVersionView
+	14, // 32: ariadne.v1.SaveArtifactResponse.comments:type_name -> ariadne.v1.ArtifactCommentThreadView
+	7,  // 33: ariadne.v1.RefreshDashboardResponse.artifact:type_name -> ariadne.v1.ArtifactView
+	55, // 34: ariadne.v1.SendArtifactFeedbackRequest.expected_selection:type_name -> ariadne.v1.WhiteboardSelection
+	16, // 35: ariadne.v1.SendArtifactFeedbackResponse.feedback:type_name -> ariadne.v1.ArtifactFeedbackView
+	11, // 36: ariadne.v1.CreateArtifactCommentRequest.anchor:type_name -> ariadne.v1.ArtifactCommentAnchor
+	14, // 37: ariadne.v1.CreateArtifactCommentResponse.comments:type_name -> ariadne.v1.ArtifactCommentThreadView
+	14, // 38: ariadne.v1.ReplyArtifactCommentResponse.comments:type_name -> ariadne.v1.ArtifactCommentThreadView
+	14, // 39: ariadne.v1.EditArtifactCommentResponse.comments:type_name -> ariadne.v1.ArtifactCommentThreadView
+	14, // 40: ariadne.v1.DeleteArtifactCommentResponse.comments:type_name -> ariadne.v1.ArtifactCommentThreadView
+	14, // 41: ariadne.v1.ResolveArtifactCommentThreadResponse.comments:type_name -> ariadne.v1.ArtifactCommentThreadView
+	14, // 42: ariadne.v1.ReopenArtifactCommentThreadResponse.comments:type_name -> ariadne.v1.ArtifactCommentThreadView
+	14, // 43: ariadne.v1.RemoveArtifactCommentThreadResponse.comments:type_name -> ariadne.v1.ArtifactCommentThreadView
+	17, // 44: ariadne.v1.ArtifactService.ListArtifacts:input_type -> ariadne.v1.ListArtifactsRequest
+	22, // 45: ariadne.v1.ArtifactService.ListGalleryArtifacts:input_type -> ariadne.v1.ListGalleryArtifactsRequest
+	24, // 46: ariadne.v1.ArtifactService.CreateArtifact:input_type -> ariadne.v1.CreateArtifactRequest
+	26, // 47: ariadne.v1.ArtifactService.GetArtifact:input_type -> ariadne.v1.GetArtifactRequest
+	30, // 48: ariadne.v1.ArtifactService.ListArtifactVersions:input_type -> ariadne.v1.ListArtifactVersionsRequest
+	32, // 49: ariadne.v1.ArtifactService.SaveArtifact:input_type -> ariadne.v1.SaveArtifactRequest
+	34, // 50: ariadne.v1.ArtifactService.RefreshDashboard:input_type -> ariadne.v1.RefreshDashboardRequest
+	36, // 51: ariadne.v1.ArtifactService.SendArtifactFeedback:input_type -> ariadne.v1.SendArtifactFeedbackRequest
+	38, // 52: ariadne.v1.ArtifactService.WithdrawArtifactFeedback:input_type -> ariadne.v1.WithdrawArtifactFeedbackRequest
+	40, // 53: ariadne.v1.ArtifactService.CreateArtifactComment:input_type -> ariadne.v1.CreateArtifactCommentRequest
+	42, // 54: ariadne.v1.ArtifactService.ReplyArtifactComment:input_type -> ariadne.v1.ReplyArtifactCommentRequest
+	44, // 55: ariadne.v1.ArtifactService.EditArtifactComment:input_type -> ariadne.v1.EditArtifactCommentRequest
+	46, // 56: ariadne.v1.ArtifactService.DeleteArtifactComment:input_type -> ariadne.v1.DeleteArtifactCommentRequest
+	48, // 57: ariadne.v1.ArtifactService.ResolveArtifactCommentThread:input_type -> ariadne.v1.ResolveArtifactCommentThreadRequest
+	50, // 58: ariadne.v1.ArtifactService.ReopenArtifactCommentThread:input_type -> ariadne.v1.ReopenArtifactCommentThreadRequest
+	52, // 59: ariadne.v1.ArtifactService.RemoveArtifactCommentThread:input_type -> ariadne.v1.RemoveArtifactCommentThreadRequest
+	18, // 60: ariadne.v1.ArtifactService.ListArtifacts:output_type -> ariadne.v1.ListArtifactsResponse
+	23, // 61: ariadne.v1.ArtifactService.ListGalleryArtifacts:output_type -> ariadne.v1.ListGalleryArtifactsResponse
+	25, // 62: ariadne.v1.ArtifactService.CreateArtifact:output_type -> ariadne.v1.CreateArtifactResponse
+	29, // 63: ariadne.v1.ArtifactService.GetArtifact:output_type -> ariadne.v1.GetArtifactResponse
+	31, // 64: ariadne.v1.ArtifactService.ListArtifactVersions:output_type -> ariadne.v1.ListArtifactVersionsResponse
+	33, // 65: ariadne.v1.ArtifactService.SaveArtifact:output_type -> ariadne.v1.SaveArtifactResponse
+	35, // 66: ariadne.v1.ArtifactService.RefreshDashboard:output_type -> ariadne.v1.RefreshDashboardResponse
+	37, // 67: ariadne.v1.ArtifactService.SendArtifactFeedback:output_type -> ariadne.v1.SendArtifactFeedbackResponse
+	39, // 68: ariadne.v1.ArtifactService.WithdrawArtifactFeedback:output_type -> ariadne.v1.WithdrawArtifactFeedbackResponse
+	41, // 69: ariadne.v1.ArtifactService.CreateArtifactComment:output_type -> ariadne.v1.CreateArtifactCommentResponse
+	43, // 70: ariadne.v1.ArtifactService.ReplyArtifactComment:output_type -> ariadne.v1.ReplyArtifactCommentResponse
+	45, // 71: ariadne.v1.ArtifactService.EditArtifactComment:output_type -> ariadne.v1.EditArtifactCommentResponse
+	47, // 72: ariadne.v1.ArtifactService.DeleteArtifactComment:output_type -> ariadne.v1.DeleteArtifactCommentResponse
+	49, // 73: ariadne.v1.ArtifactService.ResolveArtifactCommentThread:output_type -> ariadne.v1.ResolveArtifactCommentThreadResponse
+	51, // 74: ariadne.v1.ArtifactService.ReopenArtifactCommentThread:output_type -> ariadne.v1.ReopenArtifactCommentThreadResponse
+	53, // 75: ariadne.v1.ArtifactService.RemoveArtifactCommentThread:output_type -> ariadne.v1.RemoveArtifactCommentThreadResponse
+	60, // [60:76] is the sub-list for method output_type
+	44, // [44:60] is the sub-list for method input_type
+	44, // [44:44] is the sub-list for extension type_name
+	44, // [44:44] is the sub-list for extension extendee
+	0,  // [0:44] is the sub-list for field type_name
 }
 
 func init() { file_ariadne_v1_artifacts_proto_init() }
@@ -4337,6 +4465,7 @@ func file_ariadne_v1_artifacts_proto_init() {
 	file_ariadne_v1_artifacts_proto_msgTypes[26].OneofWrappers = []any{}
 	file_ariadne_v1_artifacts_proto_msgTypes[29].OneofWrappers = []any{}
 	file_ariadne_v1_artifacts_proto_msgTypes[32].OneofWrappers = []any{}
+	file_ariadne_v1_artifacts_proto_msgTypes[36].OneofWrappers = []any{}
 	file_ariadne_v1_artifacts_proto_msgTypes[37].OneofWrappers = []any{}
 	file_ariadne_v1_artifacts_proto_msgTypes[40].OneofWrappers = []any{}
 	type x struct{}
@@ -4345,7 +4474,7 @@ func file_ariadne_v1_artifacts_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ariadne_v1_artifacts_proto_rawDesc), len(file_ariadne_v1_artifacts_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   55,
+			NumMessages:   57,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -24,16 +24,13 @@ const groupState = computed(() => {
   const decision = isDecisionGroupNode(props.node, optionsByGroup)
   const options = optionsByGroup.get(props.node.id) ?? []
   let picked = 0
-  let recommended = 0
   for (const opt of options) {
     const data = opt.data as OptionNodeData | undefined
-    if (data?.chosen) picked++
-    if (data?.recommended) recommended++
+    if (data?.chosen === true) picked++
   }
   return {
     decision,
     picked,
-    recommended,
     total: options.length,
   }
 })
@@ -140,9 +137,6 @@ function onKeydown(event: KeyboardEvent) {
             {{ t('artifact.group.pickedCount', { count: groupState.picked }) }}
           </DouText>
         </template>
-        <DouText v-else-if="groupState.recommended > 0" variant="tertiary" size="sm">
-          {{ t('artifact.group.defaultRecommended') }}
-        </DouText>
         <DouText v-else-if="groupState.total > 0" variant="tertiary" size="sm">
           {{ t('artifact.group.unpicked') }}
         </DouText>

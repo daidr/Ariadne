@@ -129,19 +129,24 @@ func (s *artifactService) GetArtifact(
 		int(req.Msg.VersionPageSize),
 		req.Msg.VersionPageToken,
 	)
-		if err != nil {
-			return nil, err
-		}
-		if req.Msg.Lightweight {
-			detail.Artifact.Content = core.LightweightArtifactContent(detail.Artifact.Kind, detail.Artifact.Content)
-		}
-		return connect.NewResponse(&ariadnev1.GetArtifactResponse{
+	if err != nil {
+		return nil, err
+	}
+	if req.Msg.Lightweight {
+		detail.Artifact.Content = core.LightweightArtifactContent(detail.Artifact.Kind, detail.Artifact.Content)
+	}
+	var baseline *ariadnev1.WhiteboardFeedbackBaseline
+	if b := detail.WhiteboardBaseline; b != nil {
+		baseline = &ariadnev1.WhiteboardFeedbackBaseline{Version: b.Version, PendingComments: int32(b.PendingComments)}
+	}
+	return connect.NewResponse(&ariadnev1.GetArtifactResponse{
 		Artifact:             toProtoArtifactView(detail.Artifact),
 		Versions:             toProtoArtifactVersions(detail.Versions),
 		Comments:             toProtoArtifactCommentThreads(detail.Comments),
 		NextVersionPageToken: detail.NextVersionPageToken,
 		HasMoreVersions:      detail.HasMoreVersions,
 		AskBaseline:          toProtoDocumentAskBaseline(detail.AskBaseline),
+		WhiteboardBaseline:   baseline,
 	}), nil
 }
 
@@ -285,7 +290,12 @@ func (s *artifactService) SendArtifactFeedback(
 	if images == nil {
 		images = []string{}
 	}
-	feedback, err := repo.SendPendingArtifactFeedback(ctx, id, images)
+	var expected []string
+	if selection := req.Msg.ExpectedSelection; selection != nil {
+		// A present empty message represents an explicitly empty selection.
+		expected = append([]string{}, selection.OptionIds...)
+	}
+	feedback, err := repo.SendPendingArtifactFeedbackForSelection(ctx, id, images, expected)
 	if err != nil {
 		return nil, err
 	}

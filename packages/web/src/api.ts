@@ -1878,7 +1878,7 @@ export const api = {
    * agent, with pictures of the options they marked. `leaving` lets it go out as the page
    * closes, without the pictures.
    */
-  sendFeedback: (id: string, images: string[], leaving = false) =>
+  sendFeedback: (id: string, images: string[], leaving = false, expectedSelection?: string[]) =>
     leaving
       ? void fetch('/api/rpc/ariadne.v1.ArtifactService/SendArtifactFeedback', {
           method: 'POST',
@@ -1886,7 +1886,7 @@ export const api = {
           headers: { authorization: authorizationHeader(), 'content-type': 'application/json' },
           body: JSON.stringify({ artifactId: id, images: [] }),
         }).catch(() => {})
-      : domain2Api.sendArtifactFeedback(id, images),
+      : domain2Api.sendArtifactFeedback(id, images, expectedSelection),
   withdrawFeedback: (id: string, round: number) => domain2Api.withdrawArtifactFeedback(id, round),
   /** Where a page joins an artifact's room, and the query that lets it in. */
   sharedRoom: (id: string) => ({

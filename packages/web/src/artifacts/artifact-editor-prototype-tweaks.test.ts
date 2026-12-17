@@ -598,8 +598,9 @@ describe('ArtifactEditor prototype tweaks local preview & explicit send', () => 
       hasActiveDecisionGroups: true,
       totalGroups: 1,
       pickedGroups: 0,
-      recommendedFallbackGroups: 1,
-      remainingGroups: 0,
+      selectedOptionIds: [],
+      choicesChanged: false,
+      editsChanged: false,
     }
     const doc = seedBoardDoc()
     const { wrapper, sendFeedback } = await mountBoardEditor(doc)

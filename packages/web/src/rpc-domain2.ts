@@ -176,6 +176,7 @@ export interface ArtifactDetailResult {
   nextVersionPageToken?: string
   hasMoreVersions?: boolean
   askBaseline?: DocumentAskBaseline | null
+  whiteboardBaseline?: { version: number; pendingComments: number }
 }
 
 export interface PlanPageResult {
@@ -1888,6 +1889,10 @@ export function createDomain2Api(transport: Transport = rpcTransport) {
         nextVersionPageToken: response.nextVersionPageToken,
         hasMoreVersions: response.hasMoreVersions,
         askBaseline: fromProtoDocumentAskBaseline(response.askBaseline),
+        whiteboardBaseline: response.whiteboardBaseline && {
+          version: Number(response.whiteboardBaseline.version),
+          pendingComments: response.whiteboardBaseline.pendingComments,
+        },
       }
     },
 
@@ -1945,9 +1950,11 @@ export function createDomain2Api(transport: Transport = rpcTransport) {
     async sendArtifactFeedback(
       id: string,
       images: string[],
+      expectedSelection?: string[],
     ): Promise<{ feedback: ArtifactFeedbackView | null }> {
       const response = await clients.artifacts.sendArtifactFeedback({
         artifactId: id,
+        expectedSelection: expectedSelection && { optionIds: expectedSelection },
         images: [...images],
       })
       return { feedback: fromProtoArtifactFeedback(response.feedback) }

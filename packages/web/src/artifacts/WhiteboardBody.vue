@@ -40,7 +40,6 @@ import {
 import { commentAuthor, toCommentThread } from './comment-threads'
 import {
   areNodesOutsideViewport,
-  collectAutoRecommendedOptionIds,
   summarizeDecisionGroups,
   type DecisionGroupData,
   type DecisionGroupSummary,
@@ -75,6 +74,7 @@ const props = defineProps<{
   readonly: boolean
   label?: string
   shared?: SharedArtifact
+  decisionBaseline?: BoardNodeSnapshot
   /** `undefined` turns comments off, as for an older version. */
   comments?: ArtifactCommentThreadView[]
 }>()
@@ -148,7 +148,9 @@ const ready = computed(() => !props.shared || props.shared.ready.value)
 
 // ---- decision groups & offscreen AI additions ----
 
-const decisionSummary = computed<DecisionGroupSummary>(() => summarizeDecisionGroups(board.value))
+const decisionSummary = computed<DecisionGroupSummary>(() =>
+  summarizeDecisionGroups(board.value, props.decisionBaseline),
+)
 watch(decisionSummary, (summary) => emit('decisionSummary', summary), { immediate: true })
 
 interface OffscreenUpdate {
@@ -256,15 +258,6 @@ watch(
   },
   { immediate: true },
 )
-
-function applyRecommendedPicks(): number {
-  const ids = collectAutoRecommendedOptionIds(board.value)
-  if (!ids.length) return 0
-  editor.value?.transact((tr) => {
-    for (const id of ids) tr.updateData(id, { chosen: true })
-  })
-  return ids.length
-}
 
 function setPrototypeTweakValues(
   nodeId: string,
@@ -535,7 +528,6 @@ defineExpose({
   getHeard,
   setHeard,
   currentSnapshot,
-  applyRecommendedPicks,
   setPrototypeTweakValues,
 })
 </script>

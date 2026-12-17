@@ -307,8 +307,24 @@ func (board *whiteboard) placeGroupsAndOptions(groups []boardGroup, options []bo
 		}
 	}
 	if maxNewRound > maxExistingRound && maxExistingRound > 0 {
+		// A comment can start the next iteration without answering every question.
+		answered := map[string]bool{}
 		for _, node := range board.Nodes {
-			if text(node, "type") != "group" || explicitConfirmed[text(node, "id")] {
+			if text(node, "type") != "option" {
+				continue
+			}
+			data := objectField(node, "data")
+			if data["chosen"] == true {
+				group := text(data, "group")
+				if group == "" {
+					group = text(node, "parent")
+				}
+				answered[group] = true
+			}
+		}
+		for _, node := range board.Nodes {
+			id := text(node, "id")
+			if text(node, "type") != "group" || explicitConfirmed[id] || !answered[id] {
 				continue
 			}
 			data := objectField(node, "data")

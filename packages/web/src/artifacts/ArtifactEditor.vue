@@ -7,6 +7,7 @@ import type {
   ArtifactView,
   DocumentAskAnswerBaseline,
 } from '@ariadne/core'
+import type { FlowDocument } from '@dou-ui/flow'
 import type * as Y from 'yjs'
 import { DouButton, DouInput, DouPopover, DouText, DouTooltip, type CommentAction } from 'dou-ui'
 import {
@@ -48,6 +49,7 @@ import {
 import ViewActions from '../full/ViewActions.vue'
 import type { ArtifactNavigationTarget } from './artifact-history'
 import ArtifactHistory from './ArtifactHistory.vue'
+import type { BoardNodeSnapshot } from './board-snapshot'
 import CommentList from './CommentList.vue'
 import type { DecisionGroupSummary } from './decision-groups'
 import {
@@ -195,6 +197,7 @@ async function load(version?: number) {
       askBaseline.value =
         detail.artifact.kind === 'document' ? (detail.askBaseline?.asks ?? null) : null
     }
+    if (version === undefined) whiteboardBaseline.value = detail.whiteboardBaseline
     comments.value = detail.comments
     latest.value = detail.versions[0]?.version ?? detail.artifact.version
     show(detail.artifact)
@@ -314,6 +317,9 @@ const sentRound = ref<{
   rollbackBaseVersion?: number
 } | null>(null)
 const decisionSummary = ref<DecisionGroupSummary | null>(null)
+const whiteboardBaseline = shallowRef<{ version: number; pendingComments: number }>()
+const decisionBaseline = shallowRef<BoardNodeSnapshot>()
+const savingComments = ref(new Map<string, number>())
 const documentAsks = ref<AskBlockProps[]>([])
 const askBaseline = ref<DocumentAskAnswerBaseline[] | null>(null)
 let askBaselineEpoch = 0
@@ -326,6 +332,38 @@ const hasActiveDecisionGroups = computed(
     artifact.value?.kind === 'whiteboard' &&
     !viewingOld.value &&
     !!decisionSummary.value?.hasActiveDecisionGroups,
+)
+
+// The live document includes unsent drafts. Keep comparing it to the last feedback
+// or agent version across autosaves, including when reopening a board after a reload.
+watch(
+  [() => props.id, whiteboardBaseline, hasActiveDecisionGroups],
+  async ([id, baseline, active], [prevId, previous], onCleanup) => {
+    const version = baseline?.version
+    if (active && id === prevId && version === previous?.version && decisionBaseline.value) return
+    decisionBaseline.value = undefined
+    if (!active || !version || !artifact.value || artifact.value.id !== id) return
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    try {
+      const base =
+        version === artifact.value.version
+          ? artifact.value
+          : (
+              await api.getArtifact(id, {
+                version,
+                versions: false,
+                lightweight: true,
+                signal: controller.signal,
+              })
+            ).artifact
+      if (controller.signal.aborted) return
+      const { nodes } = JSON.parse(base.content) as FlowDocument
+      decisionBaseline.value = new Map(nodes.map((node) => [node.id, node]))
+    } catch (error) {
+      if (!controller.signal.aborted) report(error)
+    }
+  },
 )
 
 const hasPendingDocumentAsks = computed(
@@ -382,6 +420,7 @@ watch(
     latest.value = 0
     artifact.value = null
     decisionSummary.value = null
+    whiteboardBaseline.value = undefined
     documentAsks.value = []
     askBaseline.value = null
     askBaselineEpoch++
@@ -425,6 +464,10 @@ watch(
   }),
   async (next, prev) => {
     if (!next.at || next.id !== prev?.id || next.at === prev?.at) return
+    if (hasActiveDecisionGroups.value && !switchingVersion.value) {
+      if (!savingComments.value.has(next.id)) await load()
+      return
+    }
     try {
       const detail = await api.getArtifact(next.id, { versions: false })
       if (props.id === next.id) comments.value = detail.comments
@@ -894,6 +937,8 @@ async function sendFeedback(options: SendFeedbackOptions = {}): Promise<boolean>
   const id = sendRoom.id
   if (sendingArtifacts.value.has(id)) return false
   if (!explicit && (!waiting.value || hasStructuredRound.value)) return false
+  const decision = hasActiveDecisionGroups.value && !prototypeTweaks ? decisionSummary.value : null
+  if (decision && !canSubmitDecision.value) return false
 
   const isDocument = artifact.value?.kind === 'document'
   const projectId = artifact.value?.projectId ?? ''
@@ -926,6 +971,18 @@ async function sendFeedback(options: SendFeedbackOptions = {}): Promise<boolean>
   let clearedPending = false
   let effectiveInitialPending = initialPending
   let effectiveHadNotes = hadNotes
+  const restorePending = () => {
+    if (effectiveInitialPending <= 0) return
+    if (isCurrentLiveArtifact()) {
+      waiting.value = true
+      quietPaused.value = true
+      pendingChanges.value += effectiveInitialPending
+      pendingNotes.value += effectiveHadNotes
+      syncPendingStore(id)
+    } else {
+      mergePendingStore(id, effectiveInitialPending, effectiveHadNotes, true)
+    }
+  }
   const rollbackAppliedTweaks = () => {
     if (!tweaksApplied || !prototypeTweaks) return
     tweaksApplied = false
@@ -963,14 +1020,12 @@ async function sendFeedback(options: SendFeedbackOptions = {}): Promise<boolean>
       })
       if (!updated) return false
       tweaksApplied = true
+    } else if (explicit && isDocument && hasPendingDocumentAsks.value) {
+      applied = runSilently(() => body.value?.applyRecommendedPicks?.() ?? 0)
+    }
+    if (tweaksApplied || applied > 0) {
       await nextTick()
       await new Promise((resolve) => setTimeout(resolve, 120))
-    } else if (explicit && hasStructuredRound.value) {
-      applied = runSilently(() => body.value?.applyRecommendedPicks?.() ?? 0)
-      if (applied > 0) {
-        await nextTick()
-        await new Promise((resolve) => setTimeout(resolve, 120))
-      }
     }
     const activeBeforeSend = isSameRoom()
     const liveBeforeSend = isCurrentLiveArtifact()
@@ -999,16 +1054,28 @@ async function sendFeedback(options: SendFeedbackOptions = {}): Promise<boolean>
     }
     clearPendingArtifactFeedback(id)
     clearedPending = true
-    const pictures = activeBeforeSend ? ((await body.value?.markedPictures?.()) ?? []) : []
+    // A pick or a comment pin is not a drawing. Do not send pictures of unmarked options.
+    const pictures =
+      activeBeforeSend && (!decision || decision.editsChanged)
+        ? ((await body.value?.markedPictures?.()) ?? [])
+        : []
     const images = await Promise.all(
       pictures.map(async (picture) => (await api.uploadFile(projectId, picture)).file.id),
     )
-    let result = await api.sendFeedback(id, images)
-    // If ask answers, recommended picks, or prototype tweaks were just written to Yjs and the
-    // first flush raced WebSocket delivery, wait briefly and try once more before restoring state.
-    if (explicit && (applied > 0 || hadUnsentAsks || tweaksApplied) && !result?.feedback) {
+    // Guard even comment-only sends against an earlier choice still in transit.
+    const send = () =>
+      decision
+        ? api.sendFeedback(id, images, false, decision.selectedOptionIds)
+        : api.sendFeedback(id, images)
+    let result = await send()
+    // If the first flush raced WebSocket delivery, retry with the same selection.
+    if (
+      explicit &&
+      (applied > 0 || hadUnsentAsks || decision || tweaksApplied) &&
+      !result?.feedback
+    ) {
       await new Promise((resolve) => setTimeout(resolve, 250))
-      result = await api.sendFeedback(id, images)
+      result = await send()
     }
     const editedDuringSend =
       mutationRoom !== null && room === mutationRoom && mutationRoom.mutations !== sentMutationSeq
@@ -1054,49 +1121,22 @@ async function sendFeedback(options: SendFeedbackOptions = {}): Promise<boolean>
         askBaselineEpoch++
         void refreshAskBaseline(id)
       }
+      if (isCurrentLiveArtifact() && hasActiveDecisionGroups.value && !switchingVersion.value)
+        await load()
       return true
     }
     rollbackAppliedTweaks()
     if (explicit && !editedDuringSend) {
-      const restorePending =
-        isDocument || prototypeTweaks
-          ? effectiveInitialPending
-          : Math.max(effectiveInitialPending, applied)
-      if (restorePending > 0) {
-        if (isCurrentLiveArtifact()) {
-          waiting.value = true
-          quietPaused.value = true
-          pendingChanges.value += restorePending
-          pendingNotes.value += effectiveHadNotes
-          syncPendingStore(id)
-        } else {
-          mergePendingStore(id, restorePending, effectiveHadNotes, true)
-        }
-      }
+      restorePending()
       if (isDocument && props.id === id && !viewingOld.value) {
         void refreshAskBaseline(id)
       }
+      if (decision && isCurrentLiveArtifact() && !switchingVersion.value) await load()
     }
     return false
   } catch (error) {
     rollbackAppliedTweaks()
-    if (clearedPending) {
-      const restorePending =
-        isDocument || prototypeTweaks
-          ? effectiveInitialPending
-          : Math.max(effectiveInitialPending, applied)
-      if (restorePending > 0) {
-        if (isCurrentLiveArtifact()) {
-          waiting.value = true
-          quietPaused.value = true
-          pendingChanges.value += restorePending
-          pendingNotes.value += effectiveHadNotes
-          syncPendingStore(id)
-        } else {
-          mergePendingStore(id, restorePending, effectiveHadNotes, true)
-        }
-      }
-    }
+    if (clearedPending) restorePending()
     report(error)
     return false
   } finally {
@@ -1152,6 +1192,8 @@ async function withdrawSentFeedback() {
     const { withdrawn } = await api.withdrawFeedback(target.artifactId, target.round)
     if (sentRound.value === target) clearSentRound()
     if (withdrawn) {
+      if (isCurrentLiveArtifact() && hasActiveDecisionGroups.value && !switchingVersion.value)
+        await load()
       if (target.rollbackTweaks) {
         rollbackPrototypeTweaksForTarget(
           target.artifactId,
@@ -1219,36 +1261,34 @@ const feedbackBarState = computed<'sent' | 'decision' | 'ask' | 'pending' | null
 const decisionBarText = computed(() => {
   const s = decisionSummary.value
   if (!s) return ''
-  let base: string
-  if (s.remainingGroups === 0 && s.pickedGroups === s.totalGroups) {
-    base = t('artifact.feedback.decisionAllPicked', {
-      picked: s.pickedGroups,
-      total: s.totalGroups,
-    })
-  } else if (s.remainingGroups === 0 && s.pickedGroups > 0) {
-    base = t('artifact.feedback.decisionWithRecommended', {
-      picked: s.pickedGroups,
-      total: s.totalGroups,
-    })
-  } else if (s.remainingGroups === 0) {
-    base = t('artifact.feedback.decisionAllRecommended', { total: s.totalGroups })
-  } else {
-    base = t('artifact.feedback.decisionRemaining', {
-      picked: s.pickedGroups,
-      total: s.totalGroups,
-      remaining: s.remainingGroups,
-    })
-  }
-  if (pendingNotes.value > 0) {
-    base += t('artifact.feedback.withNotes', { count: pendingNotes.value })
-  }
-  return base
+  const progress = t('artifact.feedback.decisionProgress', {
+    picked: s.pickedGroups,
+    total: s.totalGroups,
+  })
+  const count = whiteboardBaseline.value?.pendingComments ?? 0
+  return count ? progress + t('artifact.feedback.withNotes', { count }) : progress
+})
+
+const decisionAction = computed(() => {
+  const s = decisionSummary.value
+  const notes = whiteboardBaseline.value?.pendingComments
+  if (s?.editsChanged) return t('artifact.feedback.sendFeedback')
+  if (s?.choicesChanged)
+    return notes ? t('artifact.feedback.sendChoicesAndNotes') : t('artifact.feedback.sendChoices')
+  return notes ? t('artifact.feedback.sendNotes') : t('artifact.feedback.sendFeedback')
 })
 
 const canSubmitDecision = computed(() => {
   const s = decisionSummary.value
-  if (!s || sending.value) return false
-  return s.pickedGroups > 0 || s.recommendedFallbackGroups > 0 || waiting.value
+  if (
+    !s ||
+    sending.value ||
+    withdrawing.value ||
+    savingComments.value.has(props.id) ||
+    !decisionBaseline.value
+  )
+    return false
+  return s.choicesChanged || s.editsChanged || !!whiteboardBaseline.value?.pendingComments
 })
 
 const askBarText = computed(() => {
@@ -1332,6 +1372,9 @@ const commentProps = computed(() =>
         activeComment: activeComment.value,
         'onUpdate:activeComment': (id: string | null) => (activeComment.value = id),
         onComment: comment,
+        ...(artifact.value.kind === 'whiteboard'
+          ? { decisionBaseline: decisionBaseline.value }
+          : {}),
       }
     : {},
 )
@@ -1411,6 +1454,9 @@ async function comment(
 ) {
   const sent = toAction(action, quote, label)
   if (!sent) return
+  const id = props.id
+  const decision = hasActiveDecisionGroups.value
+  if (decision) savingComments.value.set(id, (savingComments.value.get(id) ?? 0) + 1)
   if (
     sent.type === 'create' ||
     sent.type === 'reply' ||
@@ -1461,10 +1507,19 @@ async function comment(
         result = await api.removeArtifactCommentThread(props.id, sent.threadId)
         break
     }
-    comments.value = result.comments
+    if (props.id === id) comments.value = result.comments
   } catch (error) {
     report(error)
-    void refreshComments(props.id)
+    if (!decision) void refreshComments(id)
+  } finally {
+    if (decision) {
+      if (props.id === id && !viewingOld.value && !switchingVersion.value) {
+        await load()
+      }
+      const remaining = (savingComments.value.get(id) ?? 1) - 1
+      if (remaining) savingComments.value.set(id, remaining)
+      else savingComments.value.delete(id)
+    }
   }
 }
 
@@ -1735,7 +1790,7 @@ async function rename() {
           @click="sendFeedback({ explicit: true })"
         >
           <template #leading><SendIcon /></template>
-          {{ t('artifact.feedback.submitRound') }}
+          {{ decisionAction }}
         </DouButton>
       </template>
       <template v-else-if="feedbackBarState === 'ask'">

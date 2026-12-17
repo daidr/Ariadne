@@ -280,6 +280,7 @@ message GetArtifactResponse {
   string next_version_page_token = 4;
   bool has_more_versions = 5;
   optional DocumentAskBaseline ask_baseline = 6;
+  optional WhiteboardFeedbackBaseline whiteboard_baseline = 7;
 }
 
 message ListArtifactVersionsRequest {
@@ -321,6 +322,7 @@ message RefreshDashboardResponse {
 message SendArtifactFeedbackRequest {
   string artifact_id = 1;
   repeated string images = 2;
+  optional WhiteboardSelection expected_selection = 3;
 }
 
 message SendArtifactFeedbackResponse {
@@ -406,4 +408,15 @@ message RemoveArtifactCommentThreadRequest {
 
 message RemoveArtifactCommentThreadResponse {
   repeated ArtifactCommentThreadView comments = 1;
+}
+
+// The same comparison point used by SendArtifactFeedback, not the latest autosave.
+message WhiteboardFeedbackBaseline {
+  int64 version = 1 [jstype = JS_NUMBER];
+  int32 pending_comments = 2;
+}
+
+// A precondition, not answers to apply. An empty selection means the user picked nothing.
+message WhiteboardSelection {
+  repeated string option_ids = 1;
 }

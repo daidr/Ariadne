@@ -2,7 +2,6 @@ import type { FlowDocument } from '@dou-ui/flow'
 import { describe, expect, test } from 'vitest'
 import {
   areNodesOutsideViewport,
-  collectAutoRecommendedOptionIds,
   optionGroupId,
   optionPickMode,
   summarizeDecisionGroups,
@@ -122,37 +121,67 @@ describe('decision-groups helpers', () => {
     expect(optionPickMode(byId.get('opt-t1')!, byId)).toBe('many')
   })
 
-  test('summarizes active decision groups while ignoring confirmed rounds', () => {
+  test('recommendations are hints, not answers, even when the last pick is cleared', () => {
     const doc = sampleBoard()
-    expect(summarizeDecisionGroups(doc)).toEqual({
+    const before = new Map(structuredClone(doc.nodes).map((node) => [node.id, node]))
+    const summary = () => summarizeDecisionGroups(doc, before)
+    expect(summary()).toEqual({
       totalGroups: 3,
       pickedGroups: 0,
-      recommendedFallbackGroups: 2,
-      remainingGroups: 1,
       hasActiveDecisionGroups: true,
+      selectedOptionIds: ['opt-r1-a'],
+      choicesChanged: false,
+      editsChanged: false,
     })
-
-    // Picking one option in grp-layout updates pickedGroups and reduces recommendedFallbackGroups.
-    const l2 = doc.nodes.find((n) => n.id === 'opt-l2')!
-    l2.data = { ...l2.data, chosen: true }
-    expect(summarizeDecisionGroups(doc)).toEqual({
-      totalGroups: 3,
-      pickedGroups: 1,
-      recommendedFallbackGroups: 1,
-      remainingGroups: 1,
-      hasActiveDecisionGroups: true,
-    })
+    const layout = doc.nodes.find((n) => n.id === 'opt-l2')!
+    layout.data = { ...layout.data, chosen: true }
+    expect(summary()).toMatchObject({ pickedGroups: 1, choicesChanged: true, editsChanged: false })
+    layout.data = { ...layout.data, chosen: undefined }
+    expect(summary()).toMatchObject({ pickedGroups: 0, choicesChanged: false, editsChanged: false })
   })
 
-  test('collects auto-recommended options for unpicked active groups respecting pick mode', () => {
+  test('compares multi-select IDs, not counts; clearing an already submitted choice is a change', () => {
     const doc = sampleBoard()
-    // Single-select grp-layout takes 1 recommended; multi-select grp-tags takes both; grp-open has none.
-    expect(collectAutoRecommendedOptionIds(doc)).toEqual(['opt-l1', 'opt-t1', 'opt-t2'])
+    const first = doc.nodes.find((n) => n.id === 'opt-t1')!
+    const second = doc.nodes.find((n) => n.id === 'opt-t2')!
+    first.data = { ...first.data, chosen: true }
+    const before = new Map(structuredClone(doc.nodes).map((node) => [node.id, node]))
+    const summary = () => summarizeDecisionGroups(doc, before)
+    expect(summary()).toMatchObject({ pickedGroups: 1, choicesChanged: false })
+    first.data = { ...first.data, chosen: undefined }
+    expect(summary()).toMatchObject({ pickedGroups: 0, choicesChanged: true })
+    second.data = { ...second.data, chosen: true }
+    expect(summary()).toMatchObject({ pickedGroups: 1, choicesChanged: true })
+    first.data = { ...first.data, chosen: true }
+    expect(summary()).toMatchObject({ pickedGroups: 1, choicesChanged: true })
+    expect(first.data?.chosen).toBe(true)
+    expect(second.data?.chosen).toBe(true)
+  })
 
-    // Once grp-layout has a manual pick, only grp-tags recommended options are collected.
-    const l2 = doc.nodes.find((n) => n.id === 'opt-l2')!
-    l2.data = { ...l2.data, chosen: true }
-    expect(collectAutoRecommendedOptionIds(doc)).toEqual(['opt-t1', 'opt-t2'])
+  test('comment pins and layout changes are not edits; added and undone marks are compared', () => {
+    const doc = sampleBoard()
+    const before = new Map(structuredClone(doc.nodes).map((node) => [node.id, node]))
+    const summary = () => summarizeDecisionGroups(doc, before)
+    Object.assign(doc.nodes[0]!, { x: 90, commentPins: { note: { x: 0, y: 1 } } })
+    expect(summary()).toMatchObject({ choicesChanged: false, editsChanged: false })
+    doc.nodes.push({ id: 'mark', type: 'sticky', x: 0, y: 0, data: { text: 'Question' } })
+    expect(summary()).toMatchObject({ choicesChanged: false, editsChanged: true })
+    doc.nodes.pop()
+    expect(summary().editsChanged).toBe(false)
+  })
+
+  test('a previously cleared option stored as {} is not a new answer after reloading', () => {
+    const doc = sampleBoard()
+    const option = doc.nodes.find((node) => node.id === 'opt-l1')!
+    option.data = { ...option.data, chosen: {} }
+    const before = new Map(structuredClone(doc.nodes).map((node) => [node.id, node]))
+    option.data = { ...option.data, chosen: false }
+    expect(summarizeDecisionGroups(doc, before)).toMatchObject({
+      pickedGroups: 0,
+      choicesChanged: false,
+    })
+    option.data = { ...option.data, chosen: {} }
+    expect(summarizeDecisionGroups(doc, before).pickedGroups).toBe(0)
   })
 
   test('detects when newly added nodes fall outside the current viewport', () => {
