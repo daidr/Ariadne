@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { createMemoryHistory } from 'vue-router'
 import App from '../App.vue'
+import FullView from '../full/FullView.vue'
 import { api } from '../api'
 import { createWorkspaceRouter } from '../workspace-route'
 import * as side from '../side/layout'
@@ -433,6 +434,85 @@ describe('conversation draft preservation', () => {
       expect(reveal.mock.calls[2]?.[1]).toBe('msg_original')
     } finally {
       composerFor('thr_1').excerpts.value = []
+      wrapper.unmount()
+    }
+  })
+
+  test('restores a pending selection and note when FullView rebuilds its thread after a narrow layout', async () => {
+    await openView({ kind: 'changes', threadId: 'thr_1' }, { from: 'thr_1' })
+    await flushPromises()
+    state.threads.thr_1!.messages = [makeMessage('msg_a', 'thr_1', '周五下午发布', 'thread')]
+    const composer = composerFor('thr_1')
+    const body = document.body
+    const wrapper = mount(FullView, {
+      attachTo: body,
+      global: { stubs: { OpenedView: true, ThreadTools: true } },
+    })
+    const field = () => body.querySelector<HTMLTextAreaElement>('.excerpt-form textarea')
+    const type = (value: string) => {
+      field()!.value = value
+      field()!.dispatchEvent(new Event('input'))
+    }
+    const click = async (selector: string) => {
+      body.querySelector<HTMLElement>(selector)!.click()
+      await flushPromises()
+    }
+    const rebuild = async () => {
+      const previous = fullTextarea()
+      await wrapper.setProps({ compact: true })
+      await flushPromises()
+      expect(fullTextarea()).toBeNull()
+      expect(field()).toBeNull()
+      await wrapper.setProps({ compact: false })
+      await flushPromises()
+      expect(fullTextarea()).not.toBeNull()
+      expect(fullTextarea()).not.toBe(previous)
+    }
+    try {
+      await flushPromises()
+      const viewport = body.querySelector('.full-conversation [role=log]')!
+      vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 700))
+      vi.spyOn(Range.prototype, 'getClientRects').mockReturnValue([
+        new DOMRect(32, 90, 60, 16),
+      ] as unknown as DOMRectList)
+      const text = viewport.querySelector('.dou-chat-message__text p')!.firstChild!
+      const range = document.createRange()
+      range.setStart(text, 0)
+      range.setEnd(text, 4)
+      window.getSelection()!.addRange(range)
+      document.dispatchEvent(new Event('selectionchange'))
+      await vi.waitFor(() => expect(body.querySelector('.excerpt-marker')).not.toBeNull())
+      await click('.excerpt-marker')
+      type('改到上午')
+      await rebuild()
+      await vi.waitFor(() => expect(field()?.value).toBe('改到上午'))
+      expect(body.querySelector('.excerpt-form .excerpt')?.textContent).toBe('周五下午')
+      expect(composer.excerpts.value).toEqual([])
+      await click('.excerpt-form .actions button:last-child')
+      expect(composer.excerpts.value).toMatchObject([
+        { messageId: 'msg_a', text: '周五下午', note: '改到上午' },
+      ])
+
+      await click('.full-conversation .excerpt-card')
+      type('或下周一')
+      await rebuild()
+      await vi.waitFor(() => expect(field()?.value).toBe('或下周一'))
+      expect(composer.excerpts.value[0]?.note).toBe('改到上午')
+      await click('.excerpt-form .jump')
+      await rebuild()
+      expect(field()).toBeNull()
+      await click('.full-conversation .excerpt-card')
+      expect(field()?.value).toBe('或下周一')
+      await click('.excerpt-form .actions button:first-child')
+      await rebuild()
+      expect(field()).toBeNull()
+      await click('.full-conversation .excerpt-card')
+      expect(field()?.value).toBe('改到上午')
+      await click('.excerpt-form .actions button:first-child')
+      expect(api.postMessage).not.toHaveBeenCalled()
+    } finally {
+      window.getSelection()?.removeAllRanges()
+      composer.excerpts.value = []
       wrapper.unmount()
     }
   })

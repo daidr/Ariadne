@@ -1577,9 +1577,10 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
       :images="preview.images"
     />
     <ExcerptEditor
-      v-if="active && state.detail && !resolved"
+      v-if="active && composer && state.detail && !resolved"
       ref="excerptEditor"
       v-model="excerpts"
+      :draft="composer.excerptDraft"
       :viewport="list?.viewport ?? null"
       :messages="committedMessages"
       :bottom-inset="footerHeight"

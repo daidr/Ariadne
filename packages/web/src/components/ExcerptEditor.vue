@@ -4,9 +4,12 @@ import { MessagePlusIcon } from '@dou-ui/icons'
 import { DouButton, DouDrawer, DouPopover, DouTooltip, toast } from 'dou-ui'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { t } from '../i18n'
-import { openMessage } from '../store'
+import { type Composer, openMessage } from '../store'
 import ExcerptForm from './ExcerptForm.vue'
 import {
+  excerptRange,
+  excerptRow,
+  excerptTarget,
   highlightExcerpt,
   MAX_EXCERPTS,
   MAX_EXCERPT_TEXT,
@@ -15,6 +18,7 @@ import {
 } from './message-excerpts'
 
 const props = defineProps<{
+  draft: Composer['excerptDraft']
   viewport: HTMLElement | null
   messages: ReadonlyMap<string, MessageView>
   bottomInset: number
@@ -25,19 +29,16 @@ const media = window.matchMedia?.('(pointer: coarse), (max-width: 759px)')
 const compact = ref(media?.matches ?? false)
 const candidate = shallowRef<ReturnType<typeof selectedExcerpt>>()
 const point = ref({ left: '', top: '' })
-const editor = shallowRef<{ excerpt: MessageExcerpt; editing: boolean; box: DOMRect }>()
-// The popover and drawer may replace one another during a single edit.
-const annotation = ref('')
+const { selection: editor, annotation, unsaved } = props.draft
+const anchorBox = shallowRef<DOMRect>()
 const overlay = computed(() => props.viewport?.closest<HTMLElement>('[role="dialog"]') ?? 'body')
 const anchor = computed(() => {
-  const box = editor.value?.box
+  const box = anchorBox.value
   const pane = props.viewport?.getBoundingClientRect()
   if (!box || !pane) return undefined
   const center = Math.min(pane.right - 166, Math.max(pane.left + 166, box.left + box.width / 2))
   return { left: `${center}px`, top: `${box.top}px`, height: `${box.height}px` }
 })
-// Looking up the original from an attachment should not discard a note in progress.
-const unsaved = new WeakMap<MessageExcerpt, string>()
 let release: (() => void) | undefined
 let timer: ReturnType<typeof setTimeout> | undefined
 let holding = false
@@ -47,11 +48,38 @@ function clear() {
   candidate.value = undefined
   holding = false
 }
-function close() {
+function detach() {
   clear()
   release?.()
   release = undefined
+  anchorBox.value = undefined
+}
+function close() {
+  detach()
   editor.value = undefined
+  annotation.value = ''
+}
+function mark(range: Range, rect = range.getBoundingClientRect()) {
+  anchorBox.value = rect
+  release = highlightExcerpt(range, 'chat-selection')
+}
+// FullView drops its conversation on narrow screens. Recreate the highlight
+// from this panel's DOM, or anchor by the composer if the row is off screen.
+function restore(viewport: HTMLElement) {
+  if (!editor.value || anchorBox.value) return
+  const { excerpt, editing } = editor.value
+  const pane = viewport.getBoundingClientRect()
+  const bottom = pane.bottom - props.bottomInset
+  const source = props.messages.get(excerpt.messageId)
+  if (!editing && source) {
+    const row = excerptRow(viewport, excerptTarget(source, excerpt))
+    const range = row && excerptRange(row, excerpt, sourceChanged(excerpt, source))
+    if (range) {
+      const rect = range.getBoundingClientRect()
+      if (rect.bottom > pane.top && rect.top < bottom) return mark(range, rect)
+    }
+  }
+  anchorBox.value = new DOMRect(pane.left + pane.width / 2, bottom, 1, 1)
 }
 function position() {
   const range = candidate.value?.range
@@ -116,15 +144,17 @@ watch(
     viewport.addEventListener('scroll', position, { signal, passive: true })
     window.addEventListener('resize', resize, { signal })
     media?.addEventListener('change', resize, { signal })
+    const frame = editor.value ? requestAnimationFrame(() => restore(viewport)) : undefined
     cleanup(() => {
       controller.abort()
-      close()
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      detach()
     })
   },
   { immediate: true, flush: 'post' },
 )
 watch(() => props.bottomInset, position)
-onBeforeUnmount(close)
+onBeforeUnmount(detach)
 
 // A tap can collapse the system selection before its click is delivered.
 function hold() {
@@ -145,14 +175,15 @@ function open() {
   if (excerpt.text.length > MAX_EXCERPT_TEXT)
     return toast.danger(t('error.excerptTooLong', { max: MAX_EXCERPT_TEXT }))
   annotation.value = ''
-  editor.value = { excerpt, editing: false, box: range.getBoundingClientRect() }
-  release = highlightExcerpt(range, 'chat-selection')
+  editor.value = { excerpt, editing: false }
+  mark(range)
   window.getSelection()?.removeAllRanges()
 }
 function edit(excerpt: MessageExcerpt, button: HTMLElement) {
   close()
   annotation.value = unsaved.get(excerpt) ?? excerpt.note
-  editor.value = { excerpt, editing: true, box: button.getBoundingClientRect() }
+  editor.value = { excerpt, editing: true }
+  anchorBox.value = button.getBoundingClientRect()
 }
 function jump() {
   if (!editor.value) return
@@ -218,7 +249,7 @@ defineExpose({
     </DouTooltip>
     <DouPopover
       v-if="!compact"
-      :open="!!editor"
+      :open="!!editor && !!anchorBox"
       :width="322"
       placement="top"
       @update:open="(v) => !v && cancel()"

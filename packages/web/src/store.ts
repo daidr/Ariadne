@@ -955,6 +955,12 @@ export interface Composer {
   draft: Ref<string>
   files: Ref<Draft[]>
   excerpts: Ref<MessageExcerpt[]>
+  // Keep the unconfirmed edit, never a Range or an anchor from a previous panel.
+  excerptDraft: {
+    selection: Ref<{ excerpt: MessageExcerpt; editing: boolean } | undefined>
+    annotation: Ref<string>
+    unsaved: WeakMap<MessageExcerpt, string>
+  }
   mentions: Map<string, MentionInput>
   skills: Set<string>
   askDrafts: Map<string, AskDraft>
@@ -967,6 +973,7 @@ function makeComposer(): Composer {
     draft: ref(''),
     files: ref([]),
     excerpts: ref([]),
+    excerptDraft: { selection: ref(), annotation: ref(''), unsaved: new WeakMap() },
     mentions: new Map(),
     skills: new Set(),
     askDrafts: new Map(),

@@ -17,6 +17,10 @@ export function excerptTarget(message: MessageView, excerpt: MessageExcerpt) {
   return index > 0 ? `${message.id}:${index}` : message.id
 }
 
+export function excerptRow(viewport: HTMLElement, target: string) {
+  return viewport.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(target)}"]`)
+}
+
 export function sourceChanged(excerpt: MessageExcerpt, source: MessageView | undefined) {
   return !!source && (source.editedAt ?? 0) !== excerpt.editedAt
 }
@@ -133,7 +137,7 @@ export function revealExcerpt(
       frame = requestAnimationFrame(reveal)
       return
     }
-    const row = viewport.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(target)}"]`)
+    const row = excerptRow(viewport, target)
     if (!row) {
       if (tries < 12) frame = requestAnimationFrame(reveal)
       return
