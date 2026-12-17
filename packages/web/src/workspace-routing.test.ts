@@ -17,6 +17,7 @@ import {
   closePane,
   navigateArtifactInPlace,
   openGallery,
+  openUsage,
   openMain,
   openProject,
   openProjectArtifact,
@@ -82,6 +83,69 @@ async function enter(path: string, saved = {}) {
 }
 
 describe('workspace routes', () => {
+  test('usage scope is separate from the working project and survives a round trip through trace and thread', async () => {
+    const { router, history } = await enter('/projects/prj_first')
+    openUsage()
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/usage'))
+    expect(state.main).toMatchObject({
+      kind: 'usage',
+      usage: { projectId: '', days: 7, metric: 'tokens' },
+    })
+    openUsage('prj_second')
+    await vi.waitFor(() => expect(router.currentRoute.value.query.project).toBe('prj_second'))
+    expect(state.currentId).toBe('prj_first')
+    if (state.main.kind !== 'usage') throw Error('missing usage view')
+    const view = state.main.usage
+    Object.assign(view, {
+      model: 'custom',
+      selected: 2,
+      scrollTop: 480,
+      through: 20,
+      metric: 'tools',
+      list: { page: 3, selected: thread.id },
+    })
+    await nextTick()
+    expect(history.state.ariadneWorkspace).toContain('custom')
+    view.conversationId = thread.id
+    await vi.waitFor(() => expect(router.currentRoute.value.query.conversation).toBe(thread.id))
+    view.trace = {
+      projectId: 'prj_second',
+      conversationId: thread.id,
+      title: 'Example',
+      tool: 'run_command',
+      from: 12,
+      before: 18,
+      key: '13:command',
+    }
+    await vi.waitFor(() => expect(router.currentRoute.value.query.trace).toBe('12'))
+    await router.push({
+      name: 'workspace',
+      params: { projectId: 'prj_second' },
+      query: { tab: side.threadKey(thread.id), pane: 'side' },
+    })
+    await vi.waitFor(() => expect(state.currentId).toBe('prj_second'))
+    await vi.waitFor(() => expect(history.state.ariadneWorkspace).toBeTypeOf('string'))
+    router.back()
+    await vi.waitFor(() =>
+      expect(state.main).toMatchObject({ kind: 'usage', usage: { trace: { key: '13:command' } } }),
+    )
+    router.back()
+    await vi.waitFor(() => expect(captureWorkspace().snapshot.usage?.trace).toBeUndefined())
+    expect(captureWorkspace().snapshot.usage?.conversationId).toBe(thread.id)
+    router.back()
+    await vi.waitFor(() =>
+      expect(captureWorkspace().snapshot.usage?.conversationId).toBeUndefined(),
+    )
+    expect(captureWorkspace().snapshot.usage).toMatchObject({
+      model: 'custom',
+      selected: 2,
+      metric: 'tools',
+      list: { page: 3, selected: thread.id },
+      scrollTop: 480,
+      through: 20,
+    })
+  })
+
   test('refresh restores the project, dock, a turn diff and a document modal', async () => {
     const { router, history, binding } = await enter('/projects/prj_second')
     await openThread(thread.id, { beside: 'vertical' })

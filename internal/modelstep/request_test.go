@@ -146,6 +146,14 @@ func TestResponseCapsStopProducerAndPanicIsContained(t *testing.T) {
 		t.Fatal("provider panic escaped")
 	}
 }
+func TestUsageCacheCoverage(t *testing.T) {
+	missing := UsageOf(sdk.Part{Input: new(int64(10))})
+	zero := UsageOf(sdk.Part{Input: new(int64(10)), Cached: new(int64(0)), CacheWrite: new(int64(0))})
+	if missing.Cached != nil || missing.CacheWrite != nil || zero.Cached == nil || zero.CacheWrite == nil || *zero.Cached != 0 || *zero.CacheWrite != 0 {
+		t.Fatalf("missing=%+v, zero=%+v", missing, zero)
+	}
+}
+
 func TestUsageAndCostPreserveReportedCostAndCountCachedTokens(t *testing.T) {
 	usage := UsageOf(sdk.Part{Input: new(int64(100)), Output: new(int64(20)), Cached: new(int64(40)), CacheWrite: new(int64(10)), ContextInput: new(int64(0)), Reasoning: new(int64(0))})
 	price := &sdk.ModelPrice{Currency: "CNY", Input: 2, Output: 4, CacheRead: new(.5), CacheWrite: new(float64(3))}

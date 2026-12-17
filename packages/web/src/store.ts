@@ -71,6 +71,7 @@ import {
   type PendingUserMessage,
 } from './optimistic-messages'
 import { currentServerNow } from './server-clock'
+import { usageState, type UsageState } from './usage/report'
 import type { WorkspaceLocation, WorkspaceSnapshot } from './workspace-route'
 
 /** What the middle column shows. */
@@ -82,6 +83,7 @@ export type MainView =
   | { kind: 'pulse' }
   /** Cross-project artifact & knowledge gallery. */
   | { kind: 'gallery' }
+  | { kind: 'usage'; usage: UsageState }
   /** What a conversation's agent did, turn by turn, for finding out what went wrong. */
   | { kind: 'trace'; conversationId: string }
 
@@ -1022,7 +1024,7 @@ export const threadsById = computed(() => {
  * it already is, else in the group last used, or in a new group beside it.
  */
 export async function openPane(key: PaneKey, options: OpenOptions = {}) {
-  if (state.main.kind === 'pulse') openMain({ kind: 'conversation' })
+  if (state.main.kind === 'pulse' || state.main.kind === 'usage') openMain({ kind: 'conversation' })
   showWorkspace('side')
   const threadId = side.threadOf(key)
   const loading = !!threadId && !state.threads[threadId]
@@ -1051,6 +1053,10 @@ export function openThreadFrom(event: MouseEvent | KeyboardEvent | undefined, th
   return openThread(threadId, event?.altKey ? { beside: 'horizontal' } : {})
 }
 
+function standaloneMain() {
+  return ['trace', 'pulse', 'gallery', 'usage'].includes(state.main.kind)
+}
+
 async function ensureProjectOpen(projectId: string): Promise<boolean> {
   if (projectId !== state.currentId || state.starting || !state.detail) {
     await openProject(projectId)
@@ -1065,7 +1071,7 @@ export async function openProjectThread(
   options: OpenOptions = {},
 ) {
   if (!(await ensureProjectOpen(projectId))) return
-  if (state.main.kind === 'trace' || state.main.kind === 'pulse' || state.main.kind === 'gallery') {
+  if (standaloneMain()) {
     openMain({ kind: 'conversation' })
   }
   await openThread(threadId, options)
@@ -1092,7 +1098,7 @@ export async function openProjectChanges(projectId: string, threadId: string) {
     if (!(await ensureProjectOpen(projectId))) return
   }
   if (state.full) setFull(null)
-  if (state.main.kind === 'trace' || state.main.kind === 'pulse' || state.main.kind === 'gallery') {
+  if (standaloneMain()) {
     openMain({ kind: 'conversation' })
   }
   await openView({ kind: 'changes', threadId })
@@ -1109,7 +1115,7 @@ export async function openProjectArtifact(projectId: string, artifactId: string)
     await refreshCurrent().catch(report)
     return
   }
-  if (state.main.kind === 'trace' || state.main.kind === 'pulse' || state.main.kind === 'gallery') {
+  if (standaloneMain()) {
     openMain({ kind: 'conversation' })
   }
   await openView({ kind: 'artifact', id: artifactId })
@@ -1122,7 +1128,7 @@ export async function openProjectMessage(
   messageId: string,
 ) {
   if (!(await ensureProjectOpen(projectId))) return
-  if (state.main.kind === 'trace' || state.main.kind === 'pulse' || state.main.kind === 'gallery') {
+  if (standaloneMain()) {
     openMain({ kind: 'conversation' })
   }
   await openMessage(conversationId, messageId)
@@ -1336,7 +1342,7 @@ export function showWorkspace(level: WorkspaceLevel) {
 export function startNewProject() {
   state.starting = true
   showWorkspace('coordinator')
-  if (state.main.kind === 'trace' || state.main.kind === 'pulse' || state.main.kind === 'gallery') {
+  if (standaloneMain()) {
     resetMain()
   }
 }
@@ -1344,6 +1350,18 @@ export function startNewProject() {
 export function openGallery() {
   setFull(null)
   openMain({ kind: 'gallery' })
+}
+
+/** An analysis scope is independent of the working project. */
+export function openUsage(projectId = '') {
+  setFull(null)
+  state.projectSettingsOpen = false
+  if (state.main.kind === 'usage') {
+    state.main.usage = usageState(projectId)
+    showWorkspace('coordinator')
+  } else {
+    openMain({ kind: 'usage', usage: usageState(projectId) })
+  }
 }
 
 export async function openPulse(projectId?: string) {
@@ -1377,6 +1395,17 @@ export function openMain(view: MainView) {
 
 /** Go back to the view this one was opened from; the coordinator when there is none. */
 export function backMain() {
+  if (state.main.kind === 'usage') {
+    const view = state.main.usage
+    if (view.trace) {
+      view.trace = undefined
+      return
+    }
+    if (view.conversationId) {
+      view.conversationId = undefined
+      return
+    }
+  }
   const { view, level } = mainTrail.pop() ?? {
     view: { kind: 'conversation' },
     level: 'coordinator',
@@ -1403,6 +1432,7 @@ export function captureWorkspace(): { location: WorkspaceLocation; snapshot: Wor
       full: state.full,
       planWide: state.planWide,
       mainTrail,
+      ...(state.main.kind === 'usage' && { usage: state.main.usage }),
       ...(captureArtifactHistory() ? { artifactHistory: captureArtifactHistory() } : {}),
     },
   }
@@ -1410,11 +1440,14 @@ export function captureWorkspace(): { location: WorkspaceLocation; snapshot: Wor
 
 /** Apply a URL before loading its project, so all its open conversations load together. */
 export async function restoreWorkspace(location: WorkspaceLocation, saved?: WorkspaceSnapshot) {
-  if (location.main.kind === 'gallery') {
+  if (location.main.kind === 'gallery' || location.main.kind === 'usage') {
     state.full = null
     state.starting = false
     state.workspaceLevel = location.level === 'projects' ? 'projects' : 'coordinator'
-    state.main = { kind: 'gallery' }
+    state.main =
+      location.main.kind === 'usage' && saved?.usage
+        ? { kind: 'usage', usage: saved.usage }
+        : location.main
     state.planWide = false
     mainTrail = saved ? saved.mainTrail : []
     return

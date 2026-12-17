@@ -21,6 +21,7 @@ service ProjectService {
   rpc SetFileSources(SetFileSourcesRequest) returns (SetFileSourcesResponse);
   rpc AddProjectReference(AddProjectReferenceRequest) returns (AddProjectReferenceResponse);
   rpc RemoveProjectReference(RemoveProjectReferenceRequest) returns (RemoveProjectReferenceResponse);
+  rpc GetUsage(GetUsageRequest) returns (GetUsageResponse);
 }
 
 message ProjectStringList {
@@ -672,4 +673,77 @@ message GetPulseResponse {
   int64 from_ms = 8 [jstype = JS_NUMBER];
   int64 to_ms = 9 [jstype = JS_NUMBER];
   int64 server_now_ms = 10 [jstype = JS_NUMBER];
+}
+
+// Browser-local inclusive starts, then the exclusive end. The optional
+// bucket restricts summary and groups, not the surrounding trend.
+message GetUsageRequest {
+  repeated int64 bounds = 1 [jstype = JS_NUMBER];
+  optional int32 selected = 2;
+  string project_id = 3;
+  optional string model = 4;
+  string conversation_id = 5;
+  string tool = 6;
+  string group = 7;
+  string metric = 8;
+  int64 through = 9 [jstype = JS_NUMBER];
+}
+
+message UsageTrace {
+  string project_id = 1;
+  string conversation_id = 2;
+  string key = 3;
+  int64 from = 4 [jstype = JS_NUMBER];
+  int64 before = 5 [jstype = JS_NUMBER];
+  string title = 6;
+  string tool = 7;
+}
+
+message UsageStats {
+  int64 input = 1 [jstype = JS_NUMBER];
+  int64 output = 2 [jstype = JS_NUMBER];
+  int64 cached = 3 [jstype = JS_NUMBER];
+  int64 cache_write = 4 [jstype = JS_NUMBER];
+  int64 reasoning = 5 [jstype = JS_NUMBER];
+  double usd = 6;
+  double cny = 7;
+  int64 usd_count = 8 [jstype = JS_NUMBER];
+  int64 cny_count = 9 [jstype = JS_NUMBER];
+  int64 count = 10 [jstype = JS_NUMBER];
+  int64 missing_usage = 11 [jstype = JS_NUMBER];
+  int64 missing_cache = 12 [jstype = JS_NUMBER];
+  int64 compactions = 13 [jstype = JS_NUMBER];
+  int64 retries = 14 [jstype = JS_NUMBER];
+  int64 errors = 15 [jstype = JS_NUMBER];
+  int64 compact_tokens = 16 [jstype = JS_NUMBER];
+  double compact_usd = 17;
+  double compact_cny = 18;
+  int64 compact_unpriced = 19 [jstype = JS_NUMBER];
+  int64 samples = 20 [jstype = JS_NUMBER];
+  int64 longest_ms = 21 [jstype = JS_NUMBER];
+  double median_ms = 22;
+  UsageTrace trace = 23;
+  int64 failed_attempts = 24 [jstype = JS_NUMBER];
+  int64 failed_turns = 25 [jstype = JS_NUMBER];
+}
+
+message UsageGroup {
+  string key = 1;
+  string project_id = 2;
+  string title = 3;
+  string model = 4;
+  bool multiple_models = 5;
+  int64 at = 6 [jstype = JS_NUMBER];
+  int64 turn = 7 [jstype = JS_NUMBER];
+  int64 peak_compactions = 8 [jstype = JS_NUMBER];
+  int64 peak_retries = 9 [jstype = JS_NUMBER];
+  UsageStats stats = 10;
+}
+
+message GetUsageResponse {
+  int64 through = 1 [jstype = JS_NUMBER];
+  repeated string models = 2;
+  UsageStats summary = 3;
+  repeated UsageStats buckets = 4;
+  repeated UsageGroup groups = 5;
 }

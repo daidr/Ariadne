@@ -300,6 +300,45 @@ CREATE TABLE prompts (
       PRIMARY KEY (project_id, hash)
     );
 
+-- Stable turn numbers and trace bounds, even when only a slice of a day is shown.
+CREATE TABLE usage_turns (
+      seq INTEGER PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      conversation_id TEXT NOT NULL,
+      turn_id TEXT NOT NULL,
+      ordinal INTEGER NOT NULL,
+      end_seq INTEGER
+    );
+
+CREATE INDEX usage_turns_conversation ON usage_turns (project_id, conversation_id, seq);
+
+-- One row per accounted request, retry or completed tool. Never copy prompts or results.
+CREATE TABLE usage_activity (
+      seq INTEGER PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      conversation_id TEXT NOT NULL,
+      turn_seq INTEGER,
+      at INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      model TEXT NOT NULL,
+      input INTEGER,
+      output INTEGER,
+      cached INTEGER,
+      cache_write INTEGER,
+      reasoning INTEGER,
+      currency TEXT,
+      amount REAL,
+      duration_ms INTEGER,
+      tool TEXT,
+      failed INTEGER,
+      trace_key TEXT
+    );
+
+CREATE INDEX usage_time ON usage_activity (at);
+CREATE INDEX usage_project_time ON usage_activity (project_id, at);
+CREATE INDEX usage_conversation_time ON usage_activity (conversation_id, at);
+CREATE INDEX usage_step ON usage_activity (turn_seq, seq) WHERE kind = 'step';
+
 CREATE TABLE pulse_markers (
       seq INTEGER PRIMARY KEY,
       project_id TEXT NOT NULL,

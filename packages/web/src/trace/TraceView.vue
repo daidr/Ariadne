@@ -23,11 +23,19 @@ import TraceTimeline from './TraceTimeline.vue'
 import { findRow, parentKeys, traceRows, type TraceRow } from './rows'
 import { rowsInRange, timelineModel, type TimeRange, type TimelineMode } from './timeline'
 
-const props = defineProps<{ conversationId: string }>()
+import type { TraceTarget } from '../usage/report'
+
+const props = defineProps<{
+  conversationId: string
+  focus?: TraceTarget
+  conversationTitle?: string
+}>()
+const emit = defineEmits<{ back: []; conversation: []; focusRow: [key: string] }>()
 
 const LIVE_REFRESH_MS = 400
 
 const name = computed(() => {
+  if (props.focus) return props.conversationTitle || t('coordinator.title')
   if (state.detail?.project.coordinatorId === props.conversationId) return t('coordinator.title')
   return threadsById.value.get(props.conversationId)?.title ?? ''
 })
@@ -79,8 +87,25 @@ const load = coalescedRefresh<never, void>(async () => {
   if (signal.aborted) return
   const from = turns.value.at(-1)?.seq
   try {
-    const page = await api.getTrace(id, { from, signal })
+    const target = props.focus
+    const page = await api.getTrace(
+      id,
+      target ? { from: target.from, before: target.before, signal } : { from, signal },
+    )
     if (signal.aborted) return
+    if (target) {
+      // Analysis opens a single, bounded historical turn, never the latest ten.
+      turns.value = page.turns.filter((turn) => turn.seq === target.from)
+      const first = rows.value[0]
+      problem.value = first ? null : t('trace.empty')
+      if (first) {
+        const retry = first.children?.find(
+          (row) => row.kind === 'retry' && 'retry:' + row.start === target.key,
+        )
+        pick(retry?.key ?? findRow(rows.value, target.key)?.key ?? first.key)
+      }
+      return
+    }
     // Reopen pagination if a long disconnect exceeded the bounded live window.
     if (from === undefined || page.more) {
       more.value = page.more
@@ -105,6 +130,7 @@ const load = coalescedRefresh<never, void>(async () => {
 })
 
 function refreshNow() {
+  if (props.focus && !loading.value) return
   clearTimeout(liveTimer)
   liveTimer = undefined
   void load()
@@ -130,7 +156,7 @@ async function loadEarlier() {
 }
 
 watch(
-  () => props.conversationId,
+  [() => props.conversationId, () => props.focus?.from],
   () => {
     controller.abort()
     controller = new AbortController()
@@ -180,6 +206,20 @@ onUnmounted(() => {
 
 const rows = computed(() => traceRows(turns.value))
 const selected = computed(() => findRow(rows.value, current.value))
+watch(current, (key) => {
+  if (props.focus && key != null) emit('focusRow', String(key))
+})
+const retries = computed(() => rows.value[0]?.children?.filter((row) => row.kind === 'retry') ?? [])
+const summaries = computed(
+  () =>
+    rows.value[0]?.children?.filter(
+      (row) => row.request?.purpose === 'summary' && row.kind === 'request',
+    ) ?? [],
+)
+const cycle = computed(() =>
+  selected.value?.kind === 'retry' || !summaries.value.length ? retries.value : summaries.value,
+)
+const cycleIndex = computed(() => cycle.value.findIndex((row) => row.key === current.value))
 const expanded = computed({
   get: () => parentKeys(rows.value).filter((key) => !folded.value.has(key)),
   set: (keys) => {
@@ -301,13 +341,33 @@ function pick(key: string) {
 <template>
   <div ref="root" class="trace" :class="{ 'is-narrow': narrow }">
     <div class="trace-header">
-      <DouButton variant="ghost" size="sm" @click="backMain">
+      <DouButton
+        v-if="!focus || !narrow"
+        variant="ghost"
+        size="sm"
+        @click="focus ? emit('back') : backMain()"
+      >
         <template #leading><ChevronLeftIcon /></template>
         {{ t('view.back') }}
       </DouButton>
       <DouText weight="medium" truncate class="trace-title">
         {{ t('trace.title', { name }) }}
       </DouText>
+      <DouButton v-if="focus" size="sm" variant="outline" @click="emit('conversation')">{{
+        conversationTitle ? t('insights.openConversation') : t('coordinator.title')
+      }}</DouButton>
+      <DouButton
+        v-if="focus && cycle.length > 1 && cycleIndex >= 0"
+        size="sm"
+        variant="ghost"
+        @click="pick(cycle[(cycleIndex + 1) % cycle.length]!.key)"
+        >{{
+          t(cycle === retries ? 'insights.nextRetry' : 'insights.nextSummary', {
+            current: cycleIndex + 1,
+            total: cycle.length,
+          })
+        }}</DouButton
+      >
       <DouSegmentedControl v-if="timeline" v-model="mode" size="sm" :options="modes" />
       <DouButton v-if="more" variant="ghost" size="sm" @click="loadEarlier">
         {{ t('trace.earlier') }}

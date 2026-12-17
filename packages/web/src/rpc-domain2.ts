@@ -1,3 +1,4 @@
+import { usageReport, type UsageQuery } from './usage/report'
 import type {
   AllNeedsMeItem,
   AllNeedsMeResult,
@@ -1512,6 +1513,20 @@ export function createDomain2Api(transport: Transport = rpcTransport) {
             : {}),
         })),
       }
+    },
+
+    async getUsage(query: UsageQuery, signal?: AbortSignal) {
+      const { bounds, through, ...params } = query
+      return usageReport(
+        await clients.projects.getUsage(
+          {
+            ...params,
+            bounds: bounds.map((value) => BigInt(value)),
+            through: BigInt(through ?? 0),
+          },
+          { signal },
+        ),
+      )
     },
 
     async getPulse(params: GetPulseParams = {}): Promise<PulseSnapshot> {

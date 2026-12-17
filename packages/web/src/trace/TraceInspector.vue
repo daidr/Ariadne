@@ -17,6 +17,8 @@ import { DouCodeEditor, json as jsonLanguage } from '@dou-ui/code'
 import '@dou-ui/code/style.css'
 import { CloseIcon } from '@dou-ui/icons'
 import { computed, onMounted, ref } from 'vue'
+import { money } from '../cost'
+import { state } from '../store'
 import { api, ApiError } from '../api'
 import { shownAttachments } from '../components/attachments'
 import { codeEditorWorker } from '../highlighting/code-worker-pool'
@@ -231,6 +233,12 @@ const title = computed(() =>
             </template>
             <DouDescriptionsItem v-if="row.end !== null" :label="t('trace.field.duration')">
               {{ duration(row.end - row.start) }}
+            </DouDescriptionsItem>
+            <DouDescriptionsItem
+              v-if="state.showCost && row.kind === 'request' && row.request?.usage?.cost"
+              :label="t('usage.cost')"
+            >
+              {{ money(row.request.usage.cost.amount, row.request.usage.cost.currency) }}
             </DouDescriptionsItem>
             <template v-if="row.input !== null">
               <DouDescriptionsItem :label="t('trace.field.input')">

@@ -8,6 +8,7 @@ import {
 import { isPaneKey, type PaneKey, type SideLayout } from './side/layout'
 import type { ArtifactHistoryStack } from './artifacts/artifact-history'
 import type { FullView, MainView, TurnChangesRef, WorkspaceLevel } from './store'
+import { usageState, type UsageState } from './usage/report'
 
 export interface WorkspaceLocation {
   projectId: string | null
@@ -25,6 +26,7 @@ export interface WorkspaceSnapshot {
   paneParams: Record<string, { turn?: TurnChangesRef; path?: string }>
   full: FullView | null
   planWide: boolean
+  usage?: UsageState
   mainTrail: { view: MainView; level: WorkspaceLevel }[]
   artifactHistory?: {
     full?: ArtifactHistoryStack
@@ -37,6 +39,7 @@ export function createWorkspaceRouter(history: RouterHistory, workspace: Compone
     history,
     routes: [
       { path: '/gallery', name: 'gallery', component: workspace },
+      { path: '/usage', name: 'usage', component: workspace },
       { path: '/projects/:projectId?', name: 'workspace', component: workspace },
       { path: '/:pathMatch(.*)*', redirect: { name: 'workspace' } },
     ],
@@ -45,6 +48,19 @@ export function createWorkspaceRouter(history: RouterHistory, workspace: Compone
 
 export function workspaceLocation(route: RouteLocationNormalized): WorkspaceLocation {
   const { query, params } = route
+  if (route.name === 'usage' || route.path === '/usage') {
+    const usage = usageState(typeof query.project === 'string' ? query.project : '')
+    if (typeof query.conversation === 'string') usage.conversationId = query.conversation
+    return {
+      projectId: null,
+      level: 'coordinator',
+      main: { kind: 'usage', usage },
+      starting: false,
+      tab: null,
+      modal: null,
+      from: null,
+    }
+  }
   if (route.name === 'gallery' || route.path === '/gallery') {
     return {
       projectId: null,
@@ -86,6 +102,17 @@ export function workspaceLocation(route: RouteLocationNormalized): WorkspaceLoca
 
 export function workspaceAddress(location: WorkspaceLocation): RouteLocationAsRelative {
   const { projectId, level, main, starting, tab, modal, from } = location
+  if (main.kind === 'usage') {
+    const { projectId: scope, conversationId, trace } = main.usage
+    return {
+      name: 'usage',
+      query: {
+        project: scope || undefined,
+        conversation: conversationId,
+        trace: trace ? String(trace.from) : undefined,
+      },
+    }
+  }
   if (main.kind === 'gallery') {
     return {
       name: 'gallery',

@@ -102,12 +102,9 @@ func UsageOf(part sdk.Part) *core.TokenUsage {
 		return new(*pointer)
 	}
 	usage := &core.TokenUsage{Input: value(part.Input), Output: value(part.Output), StepOutput: copyCount(part.StepOutput), ContextInput: copyCount(part.ContextInput)}
-	if value(part.Cached) != 0 {
-		usage.Cached = copyCount(part.Cached)
-	}
-	if value(part.CacheWrite) != 0 {
-		usage.CacheWrite = copyCount(part.CacheWrite)
-	}
+	// An explicitly reported zero is distinct from a missing cache measurement.
+	usage.Cached = copyCount(part.Cached)
+	usage.CacheWrite = copyCount(part.CacheWrite)
 	if value(part.Reasoning) != 0 {
 		usage.Reasoning = copyCount(part.Reasoning)
 	}

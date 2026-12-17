@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { DouText } from 'dou-ui'
+import { DouButton, DouText } from 'dou-ui'
+import { ArrowUpRightIcon } from '@dou-ui/icons'
 import { computed } from 'vue'
 import { cacheHitRate, count, percent, t } from '../i18n'
-import { openThread, state } from '../store'
+import { openThread, openUsage, state } from '../store'
 import UsageBreakdown from './UsageBreakdown.vue'
 import { costText } from '../cost'
 
@@ -47,6 +48,12 @@ function go(id: string | null) {
 
 <template>
   <div v-if="state.detail" class="usage">
+    <div class="usage-heading-row">
+      <DouText weight="medium">{{ t('insights.lifetime') }}</DouText>
+      <DouButton size="sm" variant="outline" @click="openUsage(state.detail.project.id)"
+        >{{ t('insights.open') }}<template #trailing><ArrowUpRightIcon /></template
+      ></DouButton>
+    </div>
     <ul class="usage-rows">
       <li>
         <span>{{ t('usage.threads') }}</span>
@@ -96,6 +103,13 @@ function go(id: string | null) {
 </template>
 
 <style scoped>
+.usage-heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .usage {
   display: flex;
   flex-direction: column;

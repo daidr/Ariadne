@@ -31,7 +31,7 @@ func (LifecycleProjection) Forget(ctx context.Context, tx *sql.Tx, projectID str
 		}
 	}
 	// Only the application's known tables are touched, preserving plugin tables.
-	for _, table := range []string{"artifacts", "artifact_shared", "attentions", "issue_writes", "messages", "notices", "memories", "todos", "conversations", "plan_edges", "plan_node_issues", "plan_nodes", "plan_proposals", "plan_revisions", "pulse_markers", "pulse_spans", "reviews", "search_dirty", "search_docs", "transcript", "prompts", "thread_repo_baselines", "threads", "files"} {
+	for _, table := range []string{"artifacts", "artifact_shared", "attentions", "issue_writes", "messages", "notices", "memories", "todos", "conversations", "plan_edges", "plan_node_issues", "plan_nodes", "plan_proposals", "plan_revisions", "pulse_markers", "pulse_spans", "usage_activity", "usage_turns", "reviews", "search_dirty", "search_docs", "transcript", "prompts", "thread_repo_baselines", "threads", "files"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE project_id = ?", projectID); err != nil {
 			return err
 		}
