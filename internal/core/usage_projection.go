@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strconv"
+	"strings"
 
 	"github.com/daidr/Ariadne/internal/eventstore"
 )
@@ -14,6 +16,7 @@ import (
 // in a temporary B-tree. Both upgrade and live projection consume sequence order.
 func backfillUsage(ctx context.Context, tx *sql.Tx) error {
 	w := &projectionWriter{ctx: ctx, tx: tx}
+	w.run("DELETE FROM usage_tool_calls")
 	w.run("DELETE FROM usage_activity")
 	w.run("DELETE FROM usage_turns")
 	if w.err != nil {
@@ -58,11 +61,14 @@ func usageEvent(w *projectionWriter, e eventstore.Event, d object) {
    VALUES (?1,?2,?3,?4,1+coalesce((SELECT ordinal FROM usage_turns WHERE project_id=?2 AND conversation_id=?3 ORDER BY seq DESC LIMIT 1),0))`, e.Seq, e.ProjectID, id, d.str("turnId"))
 		return
 	case "turn.finished":
-		w.run(`UPDATE usage_turns SET end_seq=? WHERE seq=(SELECT seq FROM usage_turns WHERE project_id=? AND conversation_id=? ORDER BY seq DESC LIMIT 1)
- AND end_seq IS NULL AND (turn_id=?4 OR ?4='')`, e.Seq, e.ProjectID, id, d.str("turnId"))
-		if d.str("outcome") == "failed" {
-			w.run(`INSERT INTO usage_activity(seq,project_id,conversation_id,turn_seq,at,kind,model)
- SELECT ?1,?2,?3,seq,?4,'turn_failed','' FROM usage_turns WHERE project_id=?2 AND conversation_id=?3 AND end_seq=?1`, e.Seq, e.ProjectID, id, e.At)
+		ended := w.one(`UPDATE usage_turns SET end_seq=? WHERE seq=(SELECT seq FROM usage_turns WHERE project_id=? AND conversation_id=? ORDER BY seq DESC LIMIT 1)
+ AND end_seq IS NULL AND (turn_id=?4 OR ?4='') RETURNING seq`, e.Seq, e.ProjectID, id, d.str("turnId"))
+		if ended != nil {
+			w.run("DELETE FROM usage_tool_calls WHERE turn_seq=?", ended["seq"])
+			if d.str("outcome") == "failed" {
+				w.run(`INSERT INTO usage_activity(seq,project_id,conversation_id,turn_seq,at,kind,model)
+ VALUES(?,?,?,?,?,'turn_failed','')`, e.Seq, e.ProjectID, id, ended["seq"], e.At)
+			}
 		}
 		return
 	case "turn.step":
@@ -96,12 +102,8 @@ func usageEvent(w *projectionWriter, e eventstore.Event, d object) {
 	case "tool":
 		u = nil
 		tool, failed = d.str("name"), boolean(d.yes("isError"))
-		// Match the trace's last initiating step by call ID. The partial index
-		// starts with the latest step; parallel research must not replace it.
-		parent := w.one(`SELECT a.seq,a.model FROM usage_activity a JOIN events e ON e.seq=a.seq
- WHERE a.turn_seq=? AND a.kind='step' AND EXISTS (
- SELECT 1 FROM json_each(e.data, '$.toolCalls') call WHERE json_extract(call.value, '$.id')=?)
- ORDER BY a.seq DESC LIMIT 1`, start, d.str("toolCallId"))
+		parent := w.one(`SELECT a.seq,a.model FROM usage_tool_calls c JOIN usage_activity a ON a.seq=c.step_seq
+ WHERE c.turn_seq=? AND c.call_id=?`, start, d.str("toolCallId"))
 		if parent != nil && d.str("toolCallId") != "" {
 			model = parent.text("model")
 			key = strconv.FormatInt(parent.integer("seq"), 10) + ":" + d.str("toolCallId")
@@ -112,7 +114,21 @@ func usageEvent(w *projectionWriter, e eventstore.Event, d object) {
 		// Retry trace items carry their original timestamp but no sequence.
 		key = "retry:" + strconv.FormatInt(e.At, 10)
 	case "search":
-		model = d.str("model") // Not a trace row.
+		model = d.str("modelId") // Search has no separate trace row.
+		if _, current := d["modelId"]; !current {
+			// Legacy searches recorded the display label and always wrote zero for
+			// absent cache counters. Only positive historical counters are conclusive.
+			model = d.str("model")
+			if i := strings.LastIndex(model, " / "); i >= 0 {
+				model = model[i+3:]
+			}
+			u = maps.Clone(u)
+			for _, field := range []string{"cached", "cacheWrite"} {
+				if n, _ := number(u[field]); n == 0 {
+					delete(u, field)
+				}
+			}
+		}
 	default:
 		hash := d.obj("input").str("call")
 		if kind == "summary" {
@@ -135,6 +151,21 @@ func usageEvent(w *projectionWriter, e eventstore.Event, d object) {
  input,output,cached,cache_write,reasoning,currency,amount,duration_ms,tool,failed,trace_key)
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, e.Seq, e.ProjectID, id, start, e.At, kind, model,
 		u["input"], u["output"], u["cached"], u["cacheWrite"], u["reasoning"], price["currency"], price["amount"], ms, tool, failed, key)
+	if kind == "step" && start != nil {
+		// Use the step already decoded by the projection. Insert just the IDs in a
+		// single statement. A reused ID belongs to the most recent initiating step.
+		calls, _ := d["toolCalls"].([]any)
+		ids := make([]string, 0, len(calls))
+		for _, call := range calls {
+			if id := asObject(call).str("id"); id != "" {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) > 0 {
+			w.run(`INSERT OR REPLACE INTO usage_tool_calls(turn_seq,call_id,step_seq)
+ SELECT ?,value,? FROM json_each(?)`, start, e.Seq, encoded(ids))
+		}
+	}
 }
 
 // The trace can draw an inferred interval. Analytics only uses measured samples.

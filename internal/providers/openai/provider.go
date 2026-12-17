@@ -274,9 +274,6 @@ func (provider Provider) readStream(ctx context.Context, response *http.Response
 			if usage.PromptDetails.Cached != nil {
 				cached = usage.PromptDetails.Cached
 			}
-			if cached != nil && *cached == 0 {
-				cached = nil
-			}
 			if !emit(sdk.Part{Type: "usage", Input: &usage.Input, Output: &usage.Output, Cached: cached, Reasoning: nonzero(usage.OutputDetails.Reasoning)}) {
 				return false
 			}

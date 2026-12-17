@@ -976,6 +976,8 @@ export interface EventMap {
     turnId: string
     /** The model asked, as the user sees it named. */
     model: string
+    /** Raw request model. Older search events have only the display label. */
+    modelId?: string
     usage: TokenUsage | null
   }
   /**

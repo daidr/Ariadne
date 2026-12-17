@@ -18,9 +18,9 @@ import { state } from '../store'
 import {
   cache,
   cost,
-  formatValue,
+  metricText,
   elapsed,
-  usageCount,
+  tokenText,
   groupName,
   originals,
   timing,
@@ -57,6 +57,15 @@ const total = computed(() =>
     ? 0
     : props.data.reduce((sum, row) => sum + (valueOf(row.stats, props.display) ?? 0), 0),
 )
+// The trend currency covers all dates. This secondary column instead
+// shows each row in its original currency unless a conversion was requested.
+const costCurrency = computed(() => {
+  if (props.display.rate) return props.display.currency
+  const usd = props.data.some((g) => g.stats.usdCount)
+  const cny = props.data.some((g) => g.stats.cnyCount)
+  if (usd === cny) return null
+  return usd ? 'USD' : 'CNY'
+})
 const size = 20
 const columns = computed<TableColumn<UsageRow>[]>(() => {
   const cols: TableColumn<UsageRow>[] = [
@@ -78,14 +87,7 @@ const columns = computed<TableColumn<UsageRow>[]>(() => {
   )
   if (!props.compact && !time.value) {
     if (props.display.metric === 'tokens' && props.display.fees)
-      add(
-        'cost',
-        t('usage.cost'),
-        160,
-        !!props.display.rate ||
-          !props.data.some((g) => g.stats.cnyCount) ||
-          !props.data.some((g) => g.stats.usdCount),
-      )
+      add('cost', t('usage.cost'), 160, costCurrency.value !== null)
     add('cache', t('usage.hitRate'), 128)
     add('compactions', t('insights.compression'), 98)
   }
@@ -134,7 +136,9 @@ function sortValue(row: UsageRow, key: string) {
     case 'cache':
       return v.input && !v.missingCache ? v.cached / v.input : null
     case 'cost':
-      return valueOf(v, { ...props.display, metric: 'cost' })
+      return costCurrency.value
+        ? valueOf(v, { ...props.display, metric: 'cost', currency: costCurrency.value })
+        : null
     case 'tokens':
       return tokens(v)
     case 'compactions':
@@ -248,7 +252,7 @@ async function open(row: UsageRow) {
         <DouText
           weight="bold"
           :title="display.metric === 'cost' ? originals(row.stats) : undefined"
-          >{{ formatValue(valueOf(row.stats, display), display) }}</DouText
+          >{{ metricText(row.stats, display) }}</DouText
         >
         <DouText v-if="compact && !turns" size="sm" variant="secondary">{{
           time
@@ -259,9 +263,7 @@ async function open(row: UsageRow) {
         }}</DouText>
       </div>
     </template>
-    <template #cell-tokens="{ row }">{{
-      tokens(row.stats) === null ? '—' : usageCount(row.stats.input + row.stats.output)
-    }}</template>
+    <template #cell-tokens="{ row }">{{ tokenText(row.stats) }}</template>
     <template #cell-cost="{ row }"
       ><span :title="originals(row.stats)">{{ cost(row.stats, display) }}</span></template
     >

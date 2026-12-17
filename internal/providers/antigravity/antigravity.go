@@ -123,7 +123,7 @@ func prepareToolProfile(argv []string, directory string, profile string) ([]stri
 func adjustInputTokens(u acp.TurnUsage) int64 {
 	input := u.Input
 	if u.Total == nil || *u.Total-u.Output != u.Input {
-		input += u.Cached + u.Written
+		input += u.CacheTokens()
 	}
 	return input
 }

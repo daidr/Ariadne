@@ -12,6 +12,8 @@ import { api } from './api'
 import * as side from './side/layout'
 import {
   artifactNavigation,
+  backMain,
+  openProjectSettings,
   captureWorkspace,
   closeFull,
   closePane,
@@ -42,6 +44,7 @@ const bindings: ReturnType<typeof connectWorkspaceRouter>[] = []
 
 beforeEach(() => {
   state.projects = projects
+  state.projectSettingsOpen = false
   state.currentId = null
   state.detail = null
   vi.spyOn(api, 'getProject').mockImplementation(async (id) => ({
@@ -85,6 +88,8 @@ async function enter(path: string, saved = {}) {
 describe('workspace routes', () => {
   test('usage scope is separate from the working project and survives a round trip through trace and thread', async () => {
     const { router, history } = await enter('/projects/prj_first')
+    setSide(side.defaultLayout('threads'))
+    const source = JSON.parse(JSON.stringify(state.side))
     openUsage()
     await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/usage'))
     expect(state.main).toMatchObject({
@@ -118,6 +123,7 @@ describe('workspace routes', () => {
       key: '13:command',
     }
     await vi.waitFor(() => expect(router.currentRoute.value.query.trace).toBe('12'))
+    const nonce = state.sideRevealNonce
     await router.push({
       name: 'workspace',
       params: { projectId: 'prj_second' },
@@ -125,6 +131,8 @@ describe('workspace routes', () => {
     })
     await vi.waitFor(() => expect(state.currentId).toBe('prj_second'))
     await vi.waitFor(() => expect(history.state.ariadneWorkspace).toBeTypeOf('string'))
+    expect(state.sideRevealNonce).toBeGreaterThan(nonce)
+    expect(side.focusedThread(state.side)).toBe(thread.id)
     router.back()
     await vi.waitFor(() =>
       expect(state.main).toMatchObject({ kind: 'usage', usage: { trace: { key: '13:command' } } }),
@@ -144,6 +152,62 @@ describe('workspace routes', () => {
       scrollTop: 480,
       through: 20,
     })
+    backMain()
+    await vi.waitFor(() => expect(router.currentRoute.value.params.projectId).toBe('prj_first'))
+    expect(state.currentId).toBe('prj_first')
+    expect(state.detail?.project.id).toBe('prj_first')
+    expect(state.side).toEqual(side.parseLayout(source, true))
+    expect(state.projectSettingsOpen).toBe(false)
+  })
+
+  test('refresh preserves the source project, layout and usage settings independently from filters', async () => {
+    const { router, history, binding } = await enter('/projects/prj_second')
+    await openThread(thread.id, { beside: 'vertical' })
+    await vi.waitFor(() =>
+      expect(router.currentRoute.value.query.tab).toBe(side.threadKey(thread.id)),
+    )
+    openProjectSettings('usage')
+    await nextTick()
+    openUsage('prj_second')
+    expect(state.projectSettingsOpen).toBe(false)
+    if (state.main.kind !== 'usage') throw Error('missing usage view')
+    state.main.usage.projectId = 'prj_first'
+    await vi.waitFor(() =>
+      expect(router.currentRoute.value.fullPath).toBe('/usage?project=prj_first'),
+    )
+    binding.stop()
+    state.currentId = null
+    state.detail = null
+    state.side = side.defaultLayout()
+    const refreshed = await enter(router.currentRoute.value.fullPath, history.state)
+    expect(state.currentId).toBe('prj_second')
+    expect(state.projectSettingsOpen).toBe(false)
+    backMain()
+    await vi.waitFor(() =>
+      expect(refreshed.router.currentRoute.value.params.projectId).toBe('prj_second'),
+    )
+    expect(state.projectSettingsOpen).toBe(true)
+    expect(state.projectSettingsTab).toBe('usage')
+    expect(side.focusedThread(state.side)).toBe(thread.id)
+    expect(state.workspaceLevel).toBe('side')
+  })
+
+  test('browser Back returns to project usage only if it was open at the source', async () => {
+    const { router } = await enter('/projects/prj_first')
+    openProjectSettings('usage')
+    await nextTick()
+    openUsage('prj_first')
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('usage'))
+    router.back()
+    await vi.waitFor(() => expect(state.projectSettingsOpen).toBe(true))
+    expect(state.projectSettingsTab).toBe('usage')
+    state.projectSettingsOpen = false
+    await nextTick()
+    openUsage()
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('usage'))
+    backMain()
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('workspace'))
+    expect(state.projectSettingsOpen).toBe(false)
   })
 
   test('refresh restores the project, dock, a turn diff and a document modal', async () => {

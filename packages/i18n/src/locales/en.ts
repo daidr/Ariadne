@@ -969,7 +969,7 @@ export const en: Record<MessageKey, string> = {
   'insights.samples': 'Timed',
   'insights.errors': 'Errors',
   'insights.priced': 'Priced',
-  'insights.reported': 'Metered',
+  'insights.reported': 'Complete token counts',
   'insights.original': 'Original',
   'insights.currency': 'Currency',
   'insights.rate': 'Exchange rate',

@@ -29,6 +29,8 @@ import {
   cache,
   cost,
   formatValue,
+  metricText,
+  incomplete,
   elapsed,
   metricName,
   originals,
@@ -74,7 +76,7 @@ const rows = computed(() => {
           .formatToParts(at)
           .find((p) => p.type === 'timeZoneName')?.value
     labels.add(label)
-    return { label, value: valueOf(s, props.display) }
+    return { label, value: valueOf(s, props.display), text: metricText(s, props.display) }
   })
 })
 const highlighted = computed(() => {
@@ -85,7 +87,9 @@ const highlighted = computed(() => {
 const hasValues = computed(() =>
   rows.value.some((row, i) => props.data.buckets[i]!.count > 0 && row.value !== null),
 )
-const value = computed(() => valueOf(props.data.summary, props.display))
+const partial = computed(
+  () => props.display.metric === 'tokens' && props.data.buckets.some(incomplete),
+)
 const chooseUnit = computed(
   () =>
     props.display.metric === 'cost' &&
@@ -126,8 +130,7 @@ function trace(target: TraceTarget) {
                     :key="row.label"
                     :checked="view.selected === i"
                     @click="select(i)"
-                    >{{ row.label
-                    }}<template #suffix>{{ format(row.value) }}</template></DouDropdownItem
+                    >{{ row.label }}<template #suffix>{{ row.text }}</template></DouDropdownItem
                   >
                 </template>
               </DouDropdown>
@@ -154,7 +157,7 @@ function trace(target: TraceTarget) {
           </div>
           <div class="total">
             <span class="amount"
-              >{{ format(value)
+              >{{ metricText(data.summary, display)
               }}<span v-if="display.metric === 'tokens'" class="unit"> Token</span></span
             >
             <DouText v-if="time" variant="secondary" size="sm"
@@ -205,7 +208,7 @@ function trace(target: TraceTarget) {
                     ? 'var(--dou-color-primary)'
                     : 'color-mix(in oklab, var(--dou-color-primary) 54%, var(--dou-color-bg-surface))'
               "
-              :labels="!compact && rows.length <= 7"
+              :labels="!compact && rows.length <= 7 ? ({ index }) => rows[index]?.text : false"
               :radius="5"
             />
             <DouChartMarker
@@ -213,7 +216,10 @@ function trace(target: TraceTarget) {
               :x="rows[view.selected]!.label"
               tone="primary"
             />
-            <DouChartTooltip />
+            <DouChartTooltip v-if="partial" v-slot="{ title, items }">
+              {{ title }} · {{ items[0]?.row?.text }} Token
+            </DouChartTooltip>
+            <DouChartTooltip v-else />
           </DouChart>
           <div v-else class="missing">
             <DouText variant="secondary">{{

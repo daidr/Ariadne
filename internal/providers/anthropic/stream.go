@@ -12,10 +12,10 @@ import (
 )
 
 type usage struct {
-	Input      int64 `json:"input_tokens"`
-	Output     int64 `json:"output_tokens"`
-	CacheWrite int64 `json:"cache_creation_input_tokens"`
-	Cached     int64 `json:"cache_read_input_tokens"`
+	Input      int64  `json:"input_tokens"`
+	Output     int64  `json:"output_tokens"`
+	CacheWrite *int64 `json:"cache_creation_input_tokens"`
+	Cached     *int64 `json:"cache_read_input_tokens"`
 }
 type streamEvent struct {
 	Type    string `json:"type"`
@@ -46,11 +46,15 @@ type streamEvent struct {
 	} `json:"error"`
 }
 
-func nonzero(value int64) *int64 {
-	if value == 0 {
-		return nil
+func (u usage) totalInput() int64 {
+	total := u.Input
+	if u.Cached != nil {
+		total += *u.Cached
 	}
-	return &value
+	if u.CacheWrite != nil {
+		total += *u.CacheWrite
+	}
+	return total
 }
 
 type toolBuffer struct {
@@ -68,7 +72,8 @@ func (provider Provider) readStream(ctx context.Context, response *http.Response
 	blocks := map[int]*toolBuffer{}
 	order := map[int]int{}
 	thoughts := map[int]*thoughtBuffer{}
-	var input, cached, cacheWrite, output int64
+	var input, output int64
+	var cached, cacheWrite *int64
 	stop := ""
 	done, stopped := false, false
 	emit := func(part sdk.Part) bool {
@@ -105,7 +110,7 @@ func (provider Provider) readStream(ctx context.Context, response *http.Response
 		switch event.Type {
 		case "message_start":
 			usage := event.Message.Usage
-			input = usage.Input + usage.CacheWrite + usage.Cached
+			input = usage.totalInput()
 			cached = usage.Cached
 			cacheWrite = usage.CacheWrite
 			output = usage.Output
@@ -207,7 +212,7 @@ func (provider Provider) readStream(ctx context.Context, response *http.Response
 		emit(modelhttp.Incomplete())
 		return
 	}
-	if !emit(sdk.Part{Type: "usage", Input: &input, Output: &output, Cached: nonzero(cached), CacheWrite: nonzero(cacheWrite)}) {
+	if !emit(sdk.Part{Type: "usage", Input: &input, Output: &output, Cached: cached, CacheWrite: cacheWrite}) {
 		return
 	}
 	reason := "stop"

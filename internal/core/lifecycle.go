@@ -25,6 +25,7 @@ func (LifecycleProjection) Forget(ctx context.Context, tx *sql.Tx, projectID str
 		"DELETE FROM artifact_feedback WHERE artifact_id IN (SELECT id FROM artifacts WHERE project_id = ?)",
 		"DELETE FROM artifact_versions WHERE artifact_id IN (SELECT id FROM artifacts WHERE project_id = ?)",
 		"DELETE FROM search_text WHERE rowid IN (SELECT id FROM search_docs WHERE project_id = ?)",
+		"DELETE FROM usage_tool_calls WHERE turn_seq IN (SELECT seq FROM usage_turns WHERE project_id = ?)",
 	} {
 		if _, err := tx.ExecContext(ctx, query, projectID); err != nil {
 			return err

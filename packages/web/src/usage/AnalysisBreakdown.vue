@@ -13,7 +13,16 @@ import { ArrowRightIcon } from '@dou-ui/icons'
 import { money } from '../cost'
 import { count, t } from '../i18n'
 import UsageBreakdown from '../components/UsageBreakdown.vue'
-import { cache, cost, metricName, elapsed, priced, timing, type Display } from './format'
+import {
+  cache,
+  cost,
+  metricName,
+  elapsed,
+  priced,
+  timing,
+  incomplete,
+  type Display,
+} from './format'
 import type { Stats, TraceTarget } from './report'
 const props = defineProps<{ stats: Stats; display: Display }>()
 const emit = defineEmits<{ trace: [target: TraceTarget] }>()
@@ -92,11 +101,11 @@ const title = computed(() =>
       <DouDivider class="divider" />
       <DouSpace
         v-for="entry in [
-          ...(stats.missingUsage
+          ...(incomplete(stats)
             ? [
                 {
                   label: t('insights.reported'),
-                  value: `${stats.count - stats.missingUsage} / ${stats.count}`,
+                  value: `${stats.count - incomplete(stats)} / ${stats.count}`,
                 },
               ]
             : []),

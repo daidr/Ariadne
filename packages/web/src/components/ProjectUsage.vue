@@ -162,7 +162,8 @@ function go(id: string | null) {
 }
 
 .usage-share {
-  width: 36px;
+  min-width: 5ch;
+  white-space: nowrap;
   text-align: end;
   color: var(--dou-color-text-tertiary);
 }

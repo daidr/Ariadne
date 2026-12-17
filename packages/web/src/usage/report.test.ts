@@ -1,6 +1,6 @@
 import { GetUsageResponseSchema, UsageStatsSchema } from '@ariadne/proto'
 import { create } from '@bufbuild/protobuf'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import {
   cache,
   compactText,
@@ -9,6 +9,8 @@ import {
   formatValue,
   originals,
   tokens,
+  tokenText,
+  metricText,
   turnWarning,
   validRate,
   valueOf,
@@ -46,6 +48,29 @@ describe('usage analysis', () => {
     expect(usageBounds(1, at).slice(-2)).toEqual([+new Date(2026, 11, 17, 14), at + 1])
     const midnight = +new Date(2026, 11, 18)
     expect(usageBounds(1, midnight)).toEqual([midnight, midnight + 1])
+  })
+  test('a midnight DST gap only affects the date on which it occurs', () => {
+    vi.stubEnv('TZ', 'America/Santiago')
+    try {
+      const starts = usageBounds(7, +new Date(2025, 8, 7, 10))
+      expect(starts[0]).toBe(Date.parse('2025-09-01T04:00Z'))
+      expect(starts.slice(0, 7).map((at) => new Date(at).getHours())).toEqual([0, 0, 0, 0, 0, 0, 1])
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+  test('partial input contributes to the total and is marked in the trend, table and drawer', () => {
+    const incomplete = { ...stats, count: 1, partialUsage: 1, input: 42, output: 0 }
+    const full = { ...stats, count: 1, input: 40, output: 10 }
+    const total = { ...incomplete, count: 2, input: 82, output: 10 }
+    const d = { ...dollars, metric: 'tokens' as const }
+    expect(metricText(incomplete, d)).toBe('≥ 42')
+    expect(tokenText(incomplete, true)).toBe('≥ 42')
+    expect(tokenText({ ...incomplete, input: 1239 })).toBe('≥ 1.23k')
+    expect(metricText(full, d)).toBe('50')
+    expect(metricText(total, d)).toBe('≥ 92')
+    expect(tokenText({ ...incomplete, input: 0, output: 7 })).toBe('≥ 7')
+    expect(compactText(total, d)).toBe('—')
   })
   test('converts only the accumulated raw amounts and respects the display switch', () => {
     const view = { ...usageState(), metric: 'cost' as const }

@@ -934,7 +934,7 @@ export const zhCN = {
   'insights.samples': '有计时',
   'insights.errors': '出错',
   'insights.priced': '已计价',
-  'insights.reported': '已记录用量',
+  'insights.reported': '用量记录完整',
   'insights.original': '原币',
   'insights.currency': '显示币种',
   'insights.rate': '参考汇率',

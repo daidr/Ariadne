@@ -6619,8 +6619,10 @@ type UsageStats struct {
 	Trace           *UsageTrace            `protobuf:"bytes,23,opt,name=trace,proto3" json:"trace,omitempty"`
 	FailedAttempts  int64                  `protobuf:"varint,24,opt,name=failed_attempts,json=failedAttempts,proto3" json:"failed_attempts,omitempty"`
 	FailedTurns     int64                  `protobuf:"varint,25,opt,name=failed_turns,json=failedTurns,proto3" json:"failed_turns,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Exactly one of input and output was reported. Neither counts as missing_usage.
+	PartialUsage  int64 `protobuf:"varint,26,opt,name=partial_usage,json=partialUsage,proto3" json:"partial_usage,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UsageStats) Reset() {
@@ -6824,6 +6826,13 @@ func (x *UsageStats) GetFailedAttempts() int64 {
 func (x *UsageStats) GetFailedTurns() int64 {
 	if x != nil {
 		return x.FailedTurns
+	}
+	return 0
+}
+
+func (x *UsageStats) GetPartialUsage() int64 {
+	if x != nil {
+		return x.PartialUsage
 	}
 	return 0
 }
@@ -7676,7 +7685,7 @@ const file_ariadne_v1_projects_proto_rawDesc = "" +
 	"\x04from\x18\x04 \x01(\x03B\x020\x02R\x04from\x12\x1a\n" +
 	"\x06before\x18\x05 \x01(\x03B\x020\x02R\x06before\x12\x14\n" +
 	"\x05title\x18\x06 \x01(\tR\x05title\x12\x12\n" +
-	"\x04tool\x18\a \x01(\tR\x04tool\"\xd3\x06\n" +
+	"\x04tool\x18\a \x01(\tR\x04tool\"\xfc\x06\n" +
 	"\n" +
 	"UsageStats\x12\x18\n" +
 	"\x05input\x18\x01 \x01(\x03B\x020\x02R\x05input\x12\x1a\n" +
@@ -7708,7 +7717,8 @@ const file_ariadne_v1_projects_proto_rawDesc = "" +
 	"\tmedian_ms\x18\x16 \x01(\x01R\bmedianMs\x12,\n" +
 	"\x05trace\x18\x17 \x01(\v2\x16.ariadne.v1.UsageTraceR\x05trace\x12+\n" +
 	"\x0ffailed_attempts\x18\x18 \x01(\x03B\x020\x02R\x0efailedAttempts\x12%\n" +
-	"\ffailed_turns\x18\x19 \x01(\x03B\x020\x02R\vfailedTurns\"\xc2\x02\n" +
+	"\ffailed_turns\x18\x19 \x01(\x03B\x020\x02R\vfailedTurns\x12'\n" +
+	"\rpartial_usage\x18\x1a \x01(\x03B\x020\x02R\fpartialUsage\"\xc2\x02\n" +
 	"\n" +
 	"UsageGroup\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1d\n" +

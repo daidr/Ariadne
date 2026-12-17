@@ -64,15 +64,17 @@ export function usageState(projectId = ''): UsageState {
 export function usageBounds(days: UsageState['days'], asOf: number) {
   const end = asOf + 1
   const today = new Date(asOf)
-  today.setHours(0, 0, 0, 0)
+  // A local midnight may not exist (e.g. Santiago's spring transition).
+  // Don't carry that day's normalized 01:00 back to other dates.
+  const midnight = (offset: number) =>
+    +new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset)
   const starts: number[] = []
   if (days === 1) {
-    for (let at = +today; at < end; at += 3600000) starts.push(at)
+    for (let at = midnight(0); at < end; at += 3600000) starts.push(at)
   } else {
     for (let i = days - 1; i >= 0; i--) {
-      const at = new Date(today)
-      at.setDate(at.getDate() - i)
-      if (!starts.length || +at > starts.at(-1)!) starts.push(+at)
+      const at = midnight(-i)
+      if (!starts.length || at > starts.at(-1)!) starts.push(at)
     }
   }
   return [...starts, end]
@@ -91,6 +93,7 @@ function fromStats(s: ProtoUsageStats) {
     cnyCount: Number(s.cnyCount),
     count: Number(s.count),
     missingUsage: Number(s.missingUsage),
+    partialUsage: Number(s.partialUsage),
     missingCache: Number(s.missingCache),
     compactions: Number(s.compactions),
     retries: Number(s.retries),

@@ -1327,7 +1327,7 @@ export async function retryTurn(conversationId: string) {
  * Where "back" leads from the view in the middle column: the views opened on the way there,
  * so an artifact opened from a message goes back to the message, not to the artifact list.
  */
-let mainTrail: { view: MainView; level: WorkspaceLevel }[] = []
+let mainTrail: WorkspaceSnapshot['mainTrail'] = []
 const sameView = (a: MainView, b: MainView) => JSON.stringify(a) === JSON.stringify(b)
 
 export function showWorkspace(level: WorkspaceLevel) {
@@ -1352,16 +1352,18 @@ export function openGallery() {
   openMain({ kind: 'gallery' })
 }
 
+const projectUsageOpen = () => state.projectSettingsOpen && state.projectSettingsTab === 'usage'
+
 /** An analysis scope is independent of the working project. */
 export function openUsage(projectId = '') {
-  setFull(null)
-  state.projectSettingsOpen = false
   if (state.main.kind === 'usage') {
     state.main.usage = usageState(projectId)
     showWorkspace('coordinator')
-  } else {
-    openMain({ kind: 'usage', usage: usageState(projectId) })
+    return
   }
+  openMain({ kind: 'usage', usage: usageState(projectId) })
+  setFull(null)
+  state.projectSettingsOpen = false
 }
 
 export async function openPulse(projectId?: string) {
@@ -1385,7 +1387,19 @@ export function openMain(view: MainView) {
   if (view.kind === 'conversation') mainTrail = []
   else if (!sameView(view, state.main)) {
     mainTrail = mainTrail.filter((seen) => !sameView(seen.view, view))
-    mainTrail.push({ view: state.main, level: state.workspaceLevel })
+    const usageOrigin = view.kind === 'usage' && {
+      projectId: state.currentId,
+      projectUsageOpen: projectUsageOpen(),
+      starting: state.starting,
+      planWide: state.planWide,
+      full: state.full,
+      fullHistory: fullArtifactHistory.value,
+    }
+    mainTrail.push({
+      view: state.main,
+      level: state.workspaceLevel,
+      ...(usageOrigin && { usageOrigin }),
+    })
   }
   state.main = view
   state.planWide = view.kind === 'plan'
@@ -1406,13 +1420,19 @@ export function backMain() {
       return
     }
   }
-  const { view, level } = mainTrail.pop() ?? {
+  const { view, level, usageOrigin } = mainTrail.pop() ?? {
     view: { kind: 'conversation' },
     level: 'coordinator',
   }
   state.main = view
   state.planWide = view.kind === 'plan'
   showWorkspace(level)
+  if (usageOrigin && usageOrigin.projectId === state.currentId) {
+    state.starting = usageOrigin.starting
+    state.planWide = usageOrigin.planWide
+    if (usageOrigin.full) setFull(usageOrigin.full, usageOrigin.fullHistory)
+    if (usageOrigin.projectUsageOpen) openProjectSettings('usage')
+  }
 }
 
 export function captureWorkspace(): { location: WorkspaceLocation; snapshot: WorkspaceSnapshot } {
@@ -1433,6 +1453,7 @@ export function captureWorkspace(): { location: WorkspaceLocation; snapshot: Wor
       planWide: state.planWide,
       mainTrail,
       ...(state.main.kind === 'usage' && { usage: state.main.usage }),
+      ...(projectUsageOpen() && { projectUsageOpen: true }),
       ...(captureArtifactHistory() ? { artifactHistory: captureArtifactHistory() } : {}),
     },
   }
@@ -1440,17 +1461,31 @@ export function captureWorkspace(): { location: WorkspaceLocation; snapshot: Wor
 
 /** Apply a URL before loading its project, so all its open conversations load together. */
 export async function restoreWorkspace(location: WorkspaceLocation, saved?: WorkspaceSnapshot) {
-  if (location.main.kind === 'gallery' || location.main.kind === 'usage') {
+  if (location.main.kind === 'gallery') {
     state.full = null
     state.starting = false
     state.workspaceLevel = location.level === 'projects' ? 'projects' : 'coordinator'
-    state.main =
-      location.main.kind === 'usage' && saved?.usage
-        ? { kind: 'usage', usage: saved.usage }
-        : location.main
+    state.main = location.main
     state.planWide = false
     mainTrail = saved ? saved.mainTrail : []
     return
+  }
+  const usage = location.main.kind === 'usage' ? (saved?.usage ?? location.main.usage) : undefined
+  const revealThread =
+    state.main.kind === 'usage' &&
+    location.level === 'side' &&
+    location.tab &&
+    side.threadOf(location.tab)
+  if (usage) {
+    // Rehydrate the source project and its saved dock even on a reload or
+    // after a detour through a different project's thread. Never use the
+    // report's project filter to select a working project.
+    const origin = saved?.mainTrail.at(-1)?.usageOrigin
+    location = {
+      ...location,
+      projectId: origin?.projectId ?? state.currentId ?? state.projects[0]?.id ?? null,
+    }
+    state.projectSettingsOpen = false
   }
   const exists = (id: string | null) => state.projects.some((project) => project.id === id)
   const projectId = exists(location.projectId)
@@ -1493,8 +1528,14 @@ export async function restoreWorkspace(location: WorkspaceLocation, saved?: Work
       : undefined
   restoreSideArtifactHistories(state.side, savedHistory?.side)
   state.starting = location.starting && (useProject || !location.projectId)
-  state.workspaceLevel = state.starting ? 'coordinator' : useProject ? location.level : 'projects'
-  state.main = useProject && projectId ? location.main : { kind: 'conversation' }
+  state.workspaceLevel =
+    usage || state.starting ? 'coordinator' : useProject ? location.level : 'projects'
+  state.main = usage
+    ? { kind: 'usage', usage }
+    : useProject && projectId
+      ? location.main
+      : { kind: 'conversation' }
+  if (useProject && revealThread) showWorkspace('side')
   state.planWide =
     stored && saved ? saved.planWide : state.main.kind === 'plan' && state.workspaceLevel !== 'side'
   mainTrail = stored && saved ? saved.mainTrail : []
@@ -1509,6 +1550,8 @@ export async function restoreWorkspace(location: WorkspaceLocation, saved?: Work
     )
     syncThreads()
   }
+  if (!usage && saved?.projectUsageOpen && useProject && state.detail?.project.id === projectId)
+    openProjectSettings('usage')
 }
 
 /** The tab a view opens in on the right side. */

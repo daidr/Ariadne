@@ -27,10 +27,21 @@ type Settings struct {
 type TurnUsage struct {
 	Input   int64  `json:"inputTokens"`
 	Output  int64  `json:"outputTokens"`
-	Cached  int64  `json:"cachedReadTokens"`
-	Written int64  `json:"cachedWriteTokens"`
+	Cached  *int64 `json:"cachedReadTokens"`
+	Written *int64 `json:"cachedWriteTokens"`
 	Thought int64  `json:"thoughtTokens"`
 	Total   *int64 `json:"totalTokens"`
+}
+
+func (u TurnUsage) CacheTokens() int64 {
+	var total int64
+	if u.Cached != nil {
+		total += *u.Cached
+	}
+	if u.Written != nil {
+		total += *u.Written
+	}
+	return total
 }
 
 // TurnFilter intercepts streaming text chunks and prompt completion for
@@ -607,7 +618,7 @@ func (d *acpDriver) recordSettledUsageLocked(u *TurnUsage) {
 	if d.hooks.AdjustInputTokens != nil {
 		input = d.hooks.AdjustInputTokens(*u)
 	}
-	if input <= 0 && u.Output <= 0 && u.Cached <= 0 && u.Written <= 0 && u.Thought <= 0 {
+	if input <= 0 && u.Output <= 0 && u.CacheTokens() <= 0 && u.Thought <= 0 {
 		return
 	}
 	if d.settledUsage == nil {
@@ -615,17 +626,17 @@ func (d *acpDriver) recordSettledUsageLocked(u *TurnUsage) {
 	}
 	d.settledUsage.Input += input
 	d.settledUsage.Output += u.Output
-	if u.Cached > 0 {
+	if u.Cached != nil {
 		if d.settledUsage.Cached == nil {
 			d.settledUsage.Cached = new(int64)
 		}
-		*d.settledUsage.Cached += u.Cached
+		*d.settledUsage.Cached += *u.Cached
 	}
-	if u.Written > 0 {
+	if u.Written != nil {
 		if d.settledUsage.CacheWrite == nil {
 			d.settledUsage.CacheWrite = new(int64)
 		}
-		*d.settledUsage.CacheWrite += u.Written
+		*d.settledUsage.CacheWrite += *u.Written
 	}
 	if u.Thought > 0 {
 		if d.settledUsage.Reasoning == nil {
@@ -745,8 +756,8 @@ func (d *acpDriver) Prompt(ctx context.Context, input agentruntime.Input, effort
 				Input:        input,
 				Output:       u.Output,
 				StepOutput:   stepOutput,
-				Cached:       &u.Cached,
-				CacheWrite:   &u.Written,
+				Cached:       u.Cached,
+				CacheWrite:   u.Written,
 				Reasoning:    &u.Thought,
 				ContextInput: contextInput,
 			}})

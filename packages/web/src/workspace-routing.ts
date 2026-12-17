@@ -53,13 +53,13 @@ export function connectWorkspaceRouter(router: Router) {
       return
     }
     saveResize()
-    // Closing a usage drawer or trace must not push the same page again:
+    // Leaving usage or closing a layer must not push the same page again:
     // pressing Back next should not reopen the layer just dismissed.
     const from = router.currentRoute.value
     if (
       !replace &&
       from.name === 'usage' &&
-      (from.query.trace || from.query.conversation) &&
+      (from.query.trace || from.query.conversation || address.name !== 'usage') &&
       history.state.back === path
     ) {
       router.back()

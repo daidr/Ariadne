@@ -114,10 +114,11 @@ type SearchRequest struct {
 }
 
 type SearchUsage struct {
-	Input      int64 `json:"input"`
-	Output     int64 `json:"output"`
-	Cached     int64 `json:"cached,omitempty"`
-	CacheWrite int64 `json:"cacheWrite,omitempty"`
+	Input  int64 `json:"input"`
+	Output int64 `json:"output"`
+	// As in Part, a reported zero is distinct from an absent counter.
+	Cached     *int64 `json:"cached,omitempty"`
+	CacheWrite *int64 `json:"cacheWrite,omitempty"`
 }
 
 type SearchAnswer struct {

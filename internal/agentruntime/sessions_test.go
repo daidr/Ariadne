@@ -351,6 +351,30 @@ func TestSessionQueueLimitsAndRelease(t *testing.T) {
 	}
 }
 
+func TestSessionCachePresence(t *testing.T) {
+	for _, cache := range []*int64{nil, new(int64)} {
+		m := newTestSessions(t, Kind{Name: "fake", Create: func(ctx DriverContext) (Driver, error) {
+			return &fakeDriver{ctx: ctx, onPrompt: func(f *fakeDriver, _ Input) {
+				f.ctx.Emit(Event{Type: "usage", Usage: Usage{Input: 20, Cached: cache, CacheWrite: cache}})
+				f.ctx.Emit(Event{Type: "done"})
+			}}, nil
+		}}, SessionOptions{})
+		result := parts(m, sdk.Request{Conversation: "cache", Messages: []sdk.Message{user("start")}})
+		found := false
+		for _, part := range result {
+			if part.Type == "usage" {
+				found = true
+				if (part.Cached == nil) != (cache == nil) || (part.CacheWrite == nil) != (cache == nil) {
+					t.Fatalf("cache presence lost: %+v", part)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("missing usage")
+		}
+	}
+}
+
 func TestSessionUsage(t *testing.T) {
 	m := newTestSessions(t, Kind{Name: "fake", Create: func(ctx DriverContext) (Driver, error) {
 		return &fakeDriver{ctx: ctx, onPrompt: func(f *fakeDriver, _ Input) {

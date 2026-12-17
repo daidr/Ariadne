@@ -28,6 +28,7 @@ type UsageStats struct {
 	Input, Output, Cached, CacheWrite, Reasoning          int64
 	USD, CNY                                              float64
 	USDCount, CNYCount, Count, MissingUsage, MissingCache int64
+	PartialUsage                                          int64
 	Compactions, Retries, Errors                          int64
 	FailedAttempts, FailedTurns                           int64
 	CompactTokens                                         int64
@@ -65,17 +66,22 @@ type usageAccumulator struct {
 	UsageGroup
 	times      []int64
 	firstRetry string
+	hasModel   bool
 }
 
 func (a *usageAccumulator) add(s *usageSample, timing bool) {
 	v := &a.Stats
-	if s.kind != "retry" && s.kind != "attempt_failed" && s.kind != "turn_failed" {
-		if v.Count == 0 {
-			a.Model = s.model
-		} else if a.Model != s.model {
+	if s.kind != "retry" && s.kind != "turn_failed" {
+		if a.hasModel && a.Model != s.model {
 			a.MultipleModels = true
 		}
-		v.Count++
+		if !a.hasModel || a.Model == "" {
+			a.Model = s.model
+		}
+		a.hasModel = true
+		if s.kind != "attempt_failed" {
+			v.Count++
+		}
 	}
 	if a.At == 0 || s.at < a.At {
 		a.At = s.at
@@ -100,8 +106,10 @@ func (a *usageAccumulator) add(s *usageSample, timing bool) {
 		v.Cached += s.cached.Int64
 		v.CacheWrite += s.write.Int64
 		v.Reasoning += s.reasoning.Int64
-		if !s.input.Valid || !s.output.Valid {
+		if !s.input.Valid && !s.output.Valid {
 			v.MissingUsage++
+		} else if !s.input.Valid || !s.output.Valid {
+			v.PartialUsage++
 		}
 		if !s.input.Valid || s.input.Int64 > 0 && !s.cached.Valid || s.cached.Int64+s.write.Int64 > s.input.Int64 {
 			v.MissingCache++

@@ -57,7 +57,7 @@ func TestUsageHistoryAndTrace(t *testing.T) {
 		}
 		add("conversation.model_retry", object{"conversationId": "t", "attempt": i + 1})
 	}
-	add("search.answered", object{"conversationId": "t", "turnId": "turn", "model": "search", "usage": object{"input": 2, "output": 1}})
+	add("search.answered", object{"conversationId": "t", "turnId": "turn", "model": "OpenAI / search", "usage": object{"input": 2, "output": 1, "cached": 0, "cacheWrite": 0, "cost": object{"currency": "USD", "amount": 0.01}}})
 	end := add("turn.finished", object{"conversationId": "t", "turnId": "turn", "outcome": "completed"})
 	get := func(q UsageQuery) UsageReport {
 		t.Helper()
@@ -70,12 +70,17 @@ func TestUsageHistoryAndTrace(t *testing.T) {
 	q := UsageQuery{Bounds: []int64{1000, 2000, 3000}, Group: "conversation"}
 	first := get(q)
 	s := first.Summary
-	if len(first.Groups) != 1 || first.Groups[0].Title != "Thread" || !first.Groups[0].MultipleModels || first.Groups[0].PeakCompactions != 3 || first.Groups[0].PeakRetries != 3 || s.Count != 6 || s.Input != 182 || s.Output != 17 || s.Cached != 46 || s.CacheWrite != 6 || s.MissingCache != 1 || s.USDCount != 1 || s.CNYCount != 3 || s.CNY != 3.75 || s.CompactTokens != 63 || s.CompactCNY != 3.75 || s.Retries != 3 || first.Buckets[0].Count != 1 || first.Buckets[1].Count != 5 {
+	if len(first.Groups) != 1 || first.Groups[0].Title != "Thread" || !first.Groups[0].MultipleModels || first.Groups[0].PeakCompactions != 3 || first.Groups[0].PeakRetries != 3 || s.Count != 6 || s.Input != 182 || s.Output != 17 || s.Cached != 46 || s.CacheWrite != 6 || s.MissingCache != 1 || s.USDCount != 2 || s.CNYCount != 3 || s.CNY != 3.75 || s.CompactTokens != 63 || s.CompactCNY != 3.75 || s.Retries != 3 || first.Buckets[0].Count != 1 || first.Buckets[1].Count != 5 {
 		t.Fatalf("totals: %+v", first)
 	}
 	var input, output int64
 	if err := r.Store.DB().QueryRowContext(ctx, "SELECT input_tokens,output_tokens FROM conversations WHERE id='t'").Scan(&input, &output); err != nil || input != s.Input || output != s.Output {
 		t.Fatalf("lifetime totals: %d %d %v", input, output, err)
+	}
+	q.Model = new("search")
+	legacy := get(q).Summary
+	if legacy.Input != 2 || legacy.USD != 0.01 || legacy.MissingCache != 1 {
+		t.Fatalf("legacy search lost its model, price, or uncertainty: %+v", legacy)
 	}
 	q.Selected = new(int32(1))
 	q.Group = "turn"
@@ -99,8 +104,13 @@ func TestUsageHistoryAndTrace(t *testing.T) {
 		t.Fatalf("tools: %+v", tools)
 	}
 	q = UsageQuery{Group: "conversation", Bounds: []int64{1000, 2000, 3000}}
-	for _, version := range []int{79, 66} {
-		if _, err := r.Store.DB().ExecContext(ctx, fmt.Sprintf("DROP TABLE usage_activity; DROP TABLE usage_turns; PRAGMA user_version=%d", version)); err != nil {
+	for _, version := range []int{80, 79, 66} {
+		reset := "DROP TABLE usage_activity; DROP TABLE usage_turns;"
+		if version == 80 {
+			reset = `CREATE INDEX usage_step ON usage_activity (turn_seq, seq) WHERE kind = 'step';
+ UPDATE usage_activity SET model='OpenAI / search',cached=0 WHERE kind='search';`
+		}
+		if _, err := r.Store.DB().ExecContext(ctx, fmt.Sprintf("DROP TABLE usage_tool_calls; %s PRAGMA user_version=%d", reset, version)); err != nil {
 			t.Fatal(err)
 		}
 		if err := r.Close(); err != nil {
@@ -110,16 +120,33 @@ func TestUsageHistoryAndTrace(t *testing.T) {
 		if got := get(q); !reflect.DeepEqual(got, first) {
 			t.Fatalf("v%d replay changed projection: %+v", version, got)
 		}
+		if got := get(UsageQuery{Group: "tool", Metric: "tools", Bounds: q.Bounds}); !reflect.DeepEqual(got, tools) {
+			t.Fatalf("v%d replay changed tool traces: %+v", version, got)
+		}
 	}
 	add("turn.started", object{"conversationId": "c", "turnId": "two", "model": "a"})
 	add("search.answered", object{"conversationId": "c", "model": "b", "usage": object{"input": 42}})
 	add("turn.finished", object{"conversationId": "c", "turnId": "two", "outcome": "completed"})
-	if len(get(q).Groups) != 2 {
-		t.Fatal("missing new activity")
+	partial := get(q)
+	if len(partial.Groups) != 2 || partial.Groups[0].Stats.Input != 42 || partial.Groups[0].Stats.MissingUsage != 0 || partial.Groups[0].Stats.PartialUsage != 1 || partial.Summary.Input != s.Input+42 || partial.Summary.PartialUsage != 1 {
+		t.Fatalf("known input was dropped or marked complete: %+v", partial)
 	}
 	q.Through = first.Through
 	if !reflect.DeepEqual(get(q), first) {
 		t.Fatal("late writes changed pinned report")
+	}
+	add("turn.started", object{"conversationId": "c", "turnId": "open", "model": "a"})
+	add("turn.step", object{"conversationId": "c", "turnId": "open", "sawSeq": 0, "toolCalls": []any{object{"id": "pending"}}})
+	var pending int
+	if err := r.Store.DB().QueryRowContext(ctx, "SELECT count(*) FROM usage_tool_calls").Scan(&pending); err != nil || pending != 1 {
+		t.Fatalf("only the open turn should keep a tool mapping, got %d: %v", pending, err)
+	}
+	second := add("turn.step", object{"conversationId": "c", "turnId": "open", "input": object{"call": "h"}, "sawSeq": 0, "toolCalls": []any{object{"id": "pending"}}})
+	add("tool.finished", object{"conversationId": "c", "turnId": "open", "toolCallId": "pending", "name": "test", "content": "ok"})
+	add("turn.finished", object{"conversationId": "c", "turnId": "open", "outcome": "completed"})
+	repeated := get(UsageQuery{Bounds: q.Bounds, Metric: "tools", Group: "tool", ConversationID: "c", Model: new("real")})
+	if repeated.Summary.Count != 1 || repeated.Summary.Trace == nil || repeated.Summary.Trace.Key != fmt.Sprintf("%d:pending", second) {
+		t.Fatalf("a reused tool ID did not resolve to the latest step: %+v", repeated)
 	}
 	if err := r.DeleteProject(ctx, "p"); err != nil {
 		t.Fatal(err)
@@ -127,7 +154,7 @@ func TestUsageHistoryAndTrace(t *testing.T) {
 	if len(get(q).Groups) != 0 {
 		t.Fatal("usage leaked after deletion")
 	}
-	for _, table := range []string{"usage_activity", "usage_turns"} {
+	for _, table := range []string{"usage_activity", "usage_turns", "usage_tool_calls"} {
 		var n int
 		if err := r.Store.DB().QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&n); err != nil || n != 0 {
 			t.Fatalf("%s: %v, %d", table, err, n)
@@ -235,7 +262,7 @@ func TestUsageFiltersAndFailures(t *testing.T) {
 	appendEvent("a", "tool.finished", `{"turnId":"two","conversationId":"ca","toolCallId":"old","name":"test","content":"ok","timing":{"startedAt":10,"finishedAt":11}}`)
 	appendEvent("a", "turn.finished", `{"turnId":"two","conversationId":"ca","outcome":"completed"}`)
 	now++
-	appendEvent("b", "search.answered", `{"conversationId":"cb","model":"search","usage":{"input":88,"output":0,"cached":0}}`)
+	appendEvent("b", "search.answered", `{"conversationId":"cb","model":"Search / search","modelId":"search","usage":{"input":88,"output":0,"cached":0}}`)
 	get := func(q UsageQuery) UsageReport {
 		t.Helper()
 		q.Bounds = []int64{10000, 10001, 10002}
@@ -252,6 +279,10 @@ func TestUsageFiltersAndFailures(t *testing.T) {
 	conv := get(UsageQuery{ProjectID: "a", Group: "conversation"})
 	if len(conv.Groups) != 1 || conv.Groups[0].PeakRetries != 2 || conv.Summary.Retries != 3 || conv.Summary.FailedTurns != 1 || conv.Summary.FailedAttempts != 1 || conv.Summary.Input != 45 {
 		t.Fatalf("issue counts: %+v", conv)
+	}
+	turns := get(UsageQuery{ProjectID: "a", ConversationID: "ca", Group: "turn", Model: new("provider")})
+	if len(turns.Groups) != 2 || turns.Groups[0].Stats.Count != 0 || turns.Groups[0].Stats.FailedAttempts != 1 || turns.Groups[0].Model != "provider" {
+		t.Fatalf("failed-only turn lost model: %+v", turns)
 	}
 	byModel := get(UsageQuery{ProjectID: "a", Group: "model"})
 	if len(byModel.Groups) != 2 || byModel.Groups[0].Stats.Retries != 0 || byModel.Groups[1].Key != "provider" || byModel.Groups[1].Stats.FailedAttempts != 1 {
@@ -308,4 +339,49 @@ func BenchmarkUsageReplay(b *testing.B) {
 		b.Fatal(err)
 	}
 	b.ReportMetric(float64((total-first)*size), "additional_bytes")
+}
+
+// One large step followed by many small completions, in reverse order. The
+// projection must never read the arguments again when matching a completion.
+func usageToolBatch(size int) []eventstore.NewEvent {
+	events := make([]eventstore.NewEvent, 0, size+3)
+	appendEvent := func(kind string, data object) {
+		data["conversationId"] = "c"
+		data["turnId"] = "turn"
+		events = append(events, eventstore.NewEvent{ProjectID: "p", Type: kind, Data: json.RawMessage(encoded(data))})
+	}
+	appendEvent("turn.started", object{"model": "configured"})
+	args := strings.Repeat("x", 4096)
+	calls := make([]object, size)
+	for i := range calls {
+		calls[i] = object{"id": fmt.Sprintf("call-%d", i), "name": "test", "arguments": args}
+	}
+	appendEvent("turn.step", object{"input": object{"call": "h"}, "toolCalls": calls, "sawSeq": 0, "finish": "tool-calls"})
+	for i := size - 1; i >= 0; i-- {
+		appendEvent("tool.finished", object{"toolCallId": calls[i]["id"], "name": "test", "content": "ok"})
+	}
+	appendEvent("turn.finished", object{"outcome": "completed"})
+	return events
+}
+
+func BenchmarkUsageToolBatch(b *testing.B) {
+	for _, size := range []int{128, 256, 1024} {
+		b.Run(fmt.Sprint(size), func(b *testing.B) {
+			ctx := b.Context()
+			r, err := Open(ctx, Options{Path: ":memory:"})
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer r.Close()
+			if _, err := r.Store.Append(ctx, []eventstore.NewEvent{{ProjectID: "p", Type: "project.created", Data: json.RawMessage(`{"name":"Test","coordinatorId":"c"}`)}}); err != nil {
+				b.Fatal(err)
+			}
+			batch := usageToolBatch(size)
+			for b.Loop() {
+				if _, err := r.Store.Append(ctx, batch); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }

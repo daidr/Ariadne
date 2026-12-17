@@ -360,6 +360,9 @@ func tokenValue(value *int64) int64 {
 	return *value
 }
 func tokenGrowth(now, before *int64) *int64 {
+	if now == nil {
+		return nil
+	}
 	return new(max(int64(0), tokenValue(now)-tokenValue(before)))
 }
 func (d *codexDriver) notification(method string, raw json.RawMessage) {
@@ -520,7 +523,7 @@ func (d *codexDriver) notification(method string, raw json.RawMessage) {
 			return
 		}
 		now := params.TokenUsage.Total
-		usage := agentruntime.Usage{Input: *tokenGrowth(now.Input, d.total.Input), Output: *tokenGrowth(now.Output, d.total.Output), Cached: tokenGrowth(now.Cached, d.total.Cached), CacheWrite: tokenGrowth(now.CacheWrite, d.total.CacheWrite), Reasoning: tokenGrowth(now.Reasoning, d.total.Reasoning), ContextInput: params.TokenUsage.Last.Input}
+		usage := agentruntime.Usage{Input: tokenValue(tokenGrowth(now.Input, d.total.Input)), Output: tokenValue(tokenGrowth(now.Output, d.total.Output)), Cached: tokenGrowth(now.Cached, d.total.Cached), CacheWrite: tokenGrowth(now.CacheWrite, d.total.CacheWrite), Reasoning: tokenGrowth(now.Reasoning, d.total.Reasoning), ContextInput: params.TokenUsage.Last.Input}
 		d.total = now
 		if d.started && (usage.Input != 0 || usage.Output != 0 || tokenValue(usage.ContextInput) > 0) {
 			if usage.Output > 0 {

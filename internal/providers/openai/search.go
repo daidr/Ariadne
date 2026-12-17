@@ -54,7 +54,7 @@ type searchResponse struct {
 		Input   int64 `json:"input_tokens"`
 		Output  int64 `json:"output_tokens"`
 		Details struct {
-			Cached int64 `json:"cached_tokens"`
+			Cached *int64 `json:"cached_tokens"`
 		} `json:"input_tokens_details"`
 	} `json:"usage"`
 }

@@ -27,7 +27,21 @@ export interface WorkspaceSnapshot {
   full: FullView | null
   planWide: boolean
   usage?: UsageState
-  mainTrail: { view: MainView; level: WorkspaceLevel }[]
+  projectUsageOpen?: boolean
+  mainTrail: {
+    view: MainView
+    level: WorkspaceLevel
+    // The source is independent of the usage filters. The dock and its
+    // pane params are already part of this history entry.
+    usageOrigin?: {
+      projectId: string | null
+      projectUsageOpen: boolean
+      starting: boolean
+      planWide: boolean
+      full: FullView | null
+      fullHistory?: ArtifactHistoryStack
+    }
+  }[]
   artifactHistory?: {
     full?: ArtifactHistoryStack
     side?: Record<string, ArtifactHistoryStack>

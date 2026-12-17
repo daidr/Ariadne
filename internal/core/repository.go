@@ -15,7 +15,7 @@ import (
 	"github.com/daidr/Ariadne/internal/schema"
 )
 
-var projectionTables = []string{"projects", "threads", "thread_repo_baselines", "attentions", "attention_waiters", "messages", "todos", "memories", "notices", "conversations", "transcript", "plan_nodes", "plan_edges", "plan_revisions", "plan_proposals", "plan_node_issues", "issue_writes", "used_approvals", "artifacts", "artifact_versions", "artifact_comments", "artifact_feedback", "reviews", "prompts", "search_dirty", "search_docs", "search_text", "pulse_spans", "pulse_markers", "usage_turns", "usage_activity"}
+var projectionTables = []string{"projects", "threads", "thread_repo_baselines", "attentions", "attention_waiters", "messages", "todos", "memories", "notices", "conversations", "transcript", "plan_nodes", "plan_edges", "plan_revisions", "plan_proposals", "plan_node_issues", "issue_writes", "used_approvals", "artifacts", "artifact_versions", "artifact_comments", "artifact_feedback", "reviews", "prompts", "search_dirty", "search_docs", "search_text", "pulse_spans", "pulse_markers", "usage_tool_calls", "usage_turns", "usage_activity"}
 
 // DomainProjection preserves the dependency order of the original projections.
 type DomainProjection struct {
@@ -176,7 +176,12 @@ func (projection DomainProjection) Setup(ctx context.Context, tx *sql.Tx) error 
 				return err
 			}
 		}
-		if version < 80 {
+		if version < 81 {
+			if version == 80 {
+				if _, err := tx.ExecContext(ctx, "DROP INDEX IF EXISTS usage_step"); err != nil {
+					return err
+				}
+			}
 			return backfillUsage(ctx, tx)
 		}
 		return nil

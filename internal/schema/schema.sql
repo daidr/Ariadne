@@ -337,7 +337,14 @@ CREATE TABLE usage_activity (
 CREATE INDEX usage_time ON usage_activity (at);
 CREATE INDEX usage_project_time ON usage_activity (project_id, at);
 CREATE INDEX usage_conversation_time ON usage_activity (conversation_id, at);
-CREATE INDEX usage_step ON usage_activity (turn_seq, seq) WHERE kind = 'step';
+-- Only open turns need a mapping. A tool completion can then find its
+-- initiating step without reparsing any arguments, prompt or output.
+CREATE TABLE usage_tool_calls (
+      turn_seq INTEGER NOT NULL,
+      call_id TEXT NOT NULL,
+      step_seq INTEGER NOT NULL,
+      PRIMARY KEY (turn_seq, call_id)
+    ) WITHOUT ROWID;
 
 CREATE TABLE pulse_markers (
       seq INTEGER PRIMARY KEY,

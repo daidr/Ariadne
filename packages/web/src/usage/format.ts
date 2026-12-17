@@ -52,6 +52,17 @@ export function timing(metric: Metric) {
 }
 export const tokens = (s: Stats) =>
   s.count === s.missingUsage && s.count > 0 ? null : s.input + s.output
+export const incomplete = (s: Stats) => s.missingUsage + s.partialUsage
+export function tokenText(s: Stats, exact = false) {
+  const value = tokens(s)
+  if (value === null) return '—'
+  const partial = incomplete(s) > 0
+  const text = exact ? value.toLocaleString(locale.value) : usageCount(value, partial)
+  return partial ? '≥ ' + text : text
+}
+export function metricText(s: Stats, d: Display) {
+  return d.metric === 'tokens' ? tokenText(s) : formatValue(valueOf(s, d), d)
+}
 export const priced = (s: Stats) => s.usdCount + s.cnyCount
 export function valueOf(s: Stats, d: Display): number | null {
   if (timing(d.metric)) return s.samples ? s.medianMs : null
@@ -67,8 +78,13 @@ export function valueOf(s: Stats, d: Display): number | null {
 export function elapsed(ms: number) {
   return ms >= 60000 && ms < 600000 ? t('time.s', { value: (ms / 1000).toFixed(1) }) : duration(ms)
 }
-const compactNumber = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 })
-export const usageCount = (value: number) => compactNumber.format(value).replace('K', 'k')
+const compactOptions = { notation: 'compact', maximumFractionDigits: 2 } as const
+const compactNumber = new Intl.NumberFormat('en', compactOptions)
+// A displayed lower bound must not round up past the known token count.
+const lowerBound = new Intl.NumberFormat('en', { ...compactOptions, roundingMode: 'floor' })
+function usageCount(value: number, partial = false) {
+  return (partial ? lowerBound : compactNumber).format(value).replace('K', 'k')
+}
 export function originals(s: Stats) {
   return (
     [s.usdCount ? money(s.usd, 'USD') : '', s.cnyCount ? money(s.cny, 'CNY') : '']
@@ -113,7 +129,7 @@ export function compactText(s: Stats, d: Display) {
   const denominator = fees ? valueOf(s, d) : tokens(s)
   if (
     (fees && (denominator === null || s.compactUnpriced || priced(s) < s.count)) ||
-    (!fees && s.missingUsage)
+    (!fees && incomplete(s))
   )
     return '—'
   const text = fees ? formatValue(numerator, d) : `${count(numerator)} Token`

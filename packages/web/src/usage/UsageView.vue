@@ -40,6 +40,8 @@ import {
   timeLabel,
   timing,
   turnWarning,
+  tokenText,
+  incomplete,
 } from './format'
 import {
   usageBounds,
@@ -273,8 +275,11 @@ const details = computed(() => {
   return [
     {
       name: 'Token',
-      value: s.count && s.missingUsage === s.count ? '—' : (s.input + s.output).toLocaleString(),
+      value: tokenText(s, true),
     },
+    ...(incomplete(s)
+      ? [{ name: t('insights.reported'), value: s.count - incomplete(s) + ' / ' + s.count }]
+      : []),
     ...(d.fees ? [{ name: t('usage.cost'), value: cost(s, d), hint: originals(s) }] : []),
     { name: t('usage.hitRate'), value: cache(s) },
     { name: t('insights.compactions'), value: t('insights.times', { n: s.compactions }) },

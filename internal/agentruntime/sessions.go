@@ -191,7 +191,7 @@ func hasBillingUsage(u Usage) bool {
 }
 
 func addUsageCount(dst **int64, value *int64) {
-	if value == nil || *value == 0 {
+	if value == nil {
 		return
 	}
 	if *dst == nil {
@@ -778,14 +778,6 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 	var stepOutput int64
 	hasStepOutputOverride := false
 	var lastOutputAt int64
-	add := func(dst **int64, value *int64) {
-		if value != nil {
-			if *dst == nil {
-				*dst = new(int64)
-			}
-			**dst += *value
-		}
-	}
 	usagePart := func() bool {
 		if pending := m.takePendingUsage(s.key); pending != nil {
 			if usage.ContextInput == nil {
@@ -808,9 +800,9 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 			counted = true
 			*usage.Input += pending.Input
 			*usage.Output += pending.Output
-			add(&usage.Cached, pending.Cached)
-			add(&usage.CacheWrite, pending.CacheWrite)
-			add(&usage.Reasoning, pending.Reasoning)
+			addUsageCount(&usage.Cached, pending.Cached)
+			addUsageCount(&usage.CacheWrite, pending.CacheWrite)
+			addUsageCount(&usage.Reasoning, pending.Reasoning)
 			if pending.CostUSD != nil {
 				if usage.CostUSD == nil {
 					usage.CostUSD = new(float64)
@@ -823,12 +815,6 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 		}
 		if hasStepOutputOverride {
 			usage.StepOutput = new(stepOutput)
-		}
-		if usage.Cached != nil && *usage.Cached == 0 {
-			usage.Cached = nil
-		}
-		if usage.CacheWrite != nil && *usage.CacheWrite == 0 {
-			usage.CacheWrite = nil
 		}
 		if usage.Reasoning != nil && *usage.Reasoning == 0 {
 			usage.Reasoning = nil
@@ -955,9 +941,9 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 				value := *u.ContextInput
 				usage.ContextInput = &value
 			}
-			add(&usage.Cached, u.Cached)
-			add(&usage.CacheWrite, u.CacheWrite)
-			add(&usage.Reasoning, u.Reasoning)
+			addUsageCount(&usage.Cached, u.Cached)
+			addUsageCount(&usage.CacheWrite, u.CacheWrite)
+			addUsageCount(&usage.Reasoning, u.Reasoning)
 			if u.CostUSD != nil {
 				if usage.CostUSD == nil {
 					usage.CostUSD = new(float64)

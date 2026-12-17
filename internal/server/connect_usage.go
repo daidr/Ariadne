@@ -34,7 +34,7 @@ func (s *projectService) GetUsage(ctx context.Context, req *connect.Request[aria
 
 func toProtoUsageStats(v core.UsageStats) *ariadnev1.UsageStats {
 	stats := &ariadnev1.UsageStats{Input: v.Input, Output: v.Output, Cached: v.Cached, CacheWrite: v.CacheWrite, Reasoning: v.Reasoning,
-		Usd: v.USD, Cny: v.CNY, UsdCount: v.USDCount, CnyCount: v.CNYCount, Count: v.Count, MissingUsage: v.MissingUsage, MissingCache: v.MissingCache,
+		Usd: v.USD, Cny: v.CNY, UsdCount: v.USDCount, CnyCount: v.CNYCount, Count: v.Count, MissingUsage: v.MissingUsage, PartialUsage: v.PartialUsage, MissingCache: v.MissingCache,
 		Compactions: v.Compactions, Retries: v.Retries, Errors: v.Errors, FailedAttempts: v.FailedAttempts, FailedTurns: v.FailedTurns,
 		CompactTokens: v.CompactTokens, CompactUsd: v.CompactUSD, CompactCny: v.CompactCNY, CompactUnpriced: v.CompactUnpriced,
 		Samples: v.Samples, LongestMs: v.LongestMS, MedianMs: v.MedianMS}
