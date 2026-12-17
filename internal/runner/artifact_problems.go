@@ -275,7 +275,13 @@ func boardThroughSegments(first, last boardPoint, srcSide, dstSide string, raw [
 	return segs
 }
 
-func boardEdgeSample(first, last boardPoint, fromPort, toPort, route string, points []boardPoint) ([]boardPoint, boardPoint) {
+func savedBoardEdgeSample(a, b boardBox, edge args, points []boardPoint) ([]boardPoint, boardPoint) {
+	out, in := text(objectField(edge, "source"), "port"), text(objectField(edge, "target"), "port")
+	return boardEdgeSample(a.anchor(out), b.anchor(in), out, in, objectField(edge, "data"), points)
+}
+
+func boardEdgeSample(first, last boardPoint, fromPort, toPort string, data args, points []boardPoint) ([]boardPoint, boardPoint) {
+	route := text(data, "route")
 	srcSide, dstSide := boardPortSide(fromPort), boardPortSide(toPort)
 	if len(points) > 0 {
 		labelAt := boardWaypointsMiddle(points)
@@ -453,7 +459,13 @@ func boardEdgeSample(first, last boardPoint, fromPort, toPort, route string, poi
 		var label boardPoint
 		switch {
 		case ds.x != 0 && dt.x != 0 && ds.x == -dt.x && (t.x-s.x)*ds.x > 0:
-			mid := (s.x + t.x) / 2
+			// DouUI's stepEdge only uses a dragged bend for facing ports
+			// without waypoints. Zero is a saved value, not the default.
+			bend := 0.5
+			if data["bend"] != nil {
+				bend = min(0.95, max(0.05, asNumber(data["bend"])))
+			}
+			mid := s.x + (t.x-s.x)*bend
 			pts = []boardPoint{s, {mid, s.y}, {mid, t.y}, t}
 			label = boardPoint{mid, (s.y + t.y) / 2}
 		case ds.x != 0 && dt.x != 0:
@@ -575,13 +587,12 @@ func (board whiteboard) problems() []string {
 		if !hasStart || !hasEnd || from == to {
 			continue
 		}
-		fromPort, toPort := text(objectField(edge, "source"), "port"), text(objectField(edge, "target"), "port")
-		first, last := start.anchor(fromPort), end.anchor(toPort)
 		points := boardEdgePoints(edge)
-		route := text(objectField(edge, "data"), "route")
-		run, labelAt := boardEdgeSample(first, last, fromPort, toPort, route, points)
+		run, labelAt := savedBoardEdgeSample(start, end, edge, points)
 		for _, item := range ids {
-			if item == from || item == to || inside(item, from) || inside(item, to) {
+			// With saved waypoints a widened endpoint can engulf the path.
+			// crosses uses an inset, so merely touching the port is allowed.
+			if (len(points) == 0 && (item == from || item == to)) || inside(item, from) || inside(item, to) {
 				continue
 			}
 			for i, p := range run[1:] {

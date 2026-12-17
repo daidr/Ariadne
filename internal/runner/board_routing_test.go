@@ -3,6 +3,8 @@ package runner
 import (
 	"encoding/json"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -195,5 +197,166 @@ func TestBoardLongBranchLabels(t *testing.T) {
 				t.Fatal(problems)
 			}
 		})
+	}
+}
+
+func TestEmbeddedBoardReturnAroundBranches(t *testing.T) {
+	t.Parallel()
+	base, err := documentFromView(boardFence("whiteboard", `{
+		"direction":"down", "items":[{"id":"a"},{"id":"b"},{"id":"c"},{"id":"d"},{"id":"e"}],
+		"connectors":[{"from":"a","to":"b"},{"from":"a","to":"c"},{"from":"a","to":"d"},
+			{"from":"b","to":"e"},{"from":"c","to":"e"},{"from":"d","to":"e"}]
+	}`), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := storedBoard(markdownParts(base)[0])
+	spec, err := readBoardSpec(markdownParts(documentView(base))[0].body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Connectors = append(spec.Connectors, args{"from": "e", "to": "a", "label": "退回"})
+	view, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := documentFromView(boardFence("whiteboard", string(view)), base, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, ok := storedBoard(markdownParts(out)[0])
+	if !ok || len(after.Board.Edges) != 7 || !reflect.DeepEqual(before.Board.Nodes, after.Board.Nodes) || !reflect.DeepEqual(before.Board.Edges, after.Board.Edges[:6]) {
+		t.Fatal("adding a return link changed the saved layout")
+	}
+	if problems := after.Board.problems(); len(problems) != 0 {
+		t.Fatal(problems)
+	}
+}
+
+func TestBoardResizeRechecksOnlyBlockedRoutes(t *testing.T) {
+	t.Parallel()
+	var b whiteboard
+	if err := b.change([]args{{"id": "a"}, {"id": "b"}}, []args{{"from": "a", "to": "b"}}, nil, nil, "down", false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.change(nil, []args{{"from": "b", "to": "a", "route": "straight"}}, nil, nil, "", false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	back := b.Edges[1]
+	original := boardEdgePoints(back)
+	if len(original) != 2 {
+		t.Fatalf("missing initial bypass: %v", back)
+	}
+	if err := b.change([]args{{"id": "a", "width": 168.0}}, nil, nil, nil, "", false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(original, boardEdgePoints(back)) {
+		t.Fatal("a valid route was discarded on resize")
+	}
+	b.Nodes[0]["width"] = 244.0
+	if problems := b.problems(); len(problems) == 0 {
+		t.Fatal("saved waypoint engulfed by the endpoint was not reported")
+	}
+	b.Nodes[0]["width"] = 168.0
+	if err := b.change([]args{{"id": "a", "text": strings.Repeat("宽", 15)}}, nil, nil, nil, "", false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	box := bounds(b.Nodes[0])
+	pts := boardEdgePoints(back)
+	if box.w != 244 || len(pts) != 2 || (pts[1].x > box.x && pts[1].x < box.x+box.w) {
+		t.Fatalf("return enters resized endpoint: box=%v points=%v", box, pts)
+	}
+	if problems := b.problems(); len(problems) > 0 {
+		t.Fatal(problems)
+	}
+}
+
+func TestBoardElbowBendLimits(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		bend any
+		mid  float64
+	}{{nil, 360}, {0.0, 180}, {0.25, 260}, {1.0, 540}} {
+		data := args{"route": "elbow", "bend": tc.bend}
+		run, at := boardEdgeSample(boardPoint{160, 45}, boardPoint{560, 245}, "right", "left-in", data, nil)
+		if at != (boardPoint{tc.mid, 145}) || run[1].x != tc.mid || run[2].x != tc.mid {
+			t.Errorf("horizontal bend %v: %v at %v", tc.bend, run, at)
+		}
+		run, at = boardEdgeSample(boardPoint{45, 160}, boardPoint{245, 560}, "bottom", "top-in", data, nil)
+		if at != (boardPoint{145, tc.mid}) || run[1].y != tc.mid || run[2].y != tc.mid {
+			t.Errorf("vertical bend %v: %v at %v", tc.bend, run, at)
+		}
+	}
+}
+
+func TestBoardDraggedElbowLabel(t *testing.T) {
+	t.Parallel()
+	var b whiteboard
+	if err := b.change([]args{
+		{"id": "left", "x": 0.0, "y": 0.0}, {"id": "right", "x": 560.0, "y": 200.0},
+		{"id": "top", "x": 180.0, "y": -90.0}, {"id": "bottom", "x": 180.0, "y": 290.0},
+	}, []args{{"from": "left", "to": "right", "label": "手动", "route": "elbow"}}, nil, nil, "right", false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	link := []args{{"id": "new", "from": "top", "to": "bottom", "label": "新增"}}
+	if err := b.change(nil, link, nil, nil, "down", false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(boardEdgePoints(b.Edges[1])) > 0 {
+		t.Fatal("default bend should leave room for the direct link")
+	}
+	// Drag the horizontal edge's bend from x=360 to x=260, onto the second label.
+	data := objectField(b.Edges[0], "data")
+	data["bend"] = 0.25
+	if problems := b.problems(); len(problems) != 1 || !strings.Contains(problems[0], "labels") {
+		t.Errorf("dragged elbow overlap not detected: %v", problems)
+	}
+	if err := b.change(nil, link, nil, []string{"new"}, "down", false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(boardEdgePoints(b.Edges[1])) == 0 || data["bend"] != 0.25 {
+		t.Fatalf("new label did not clear the saved bend: %v", b.Edges)
+	}
+	if problems := b.problems(); len(problems) > 0 {
+		t.Fatal(problems)
+	}
+}
+
+func TestBoardLabelsSeparatedByUnlabeledBranch(t *testing.T) {
+	t.Parallel()
+	var b whiteboard
+	long := strings.Repeat("长", 15)
+	if err := b.change([]args{{"id": "a"}, {"id": "b", "width": 100.0}, {"id": "c", "width": 100.0}, {"id": "d", "width": 100.0}}, []args{
+		{"from": "a", "to": "b", "label": long}, {"from": "a", "to": "c"}, {"from": "a", "to": "d", "label": long},
+	}, nil, nil, "down", false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if problems := b.problems(); len(problems) > 0 {
+		t.Fatal(problems)
+	}
+	// With midpoint labels, the two outside centers need a span of 2*(200+12).
+	if span := bounds(b.Nodes[3]).x - bounds(b.Nodes[1]).x; span != 424 {
+		t.Fatalf("unexpected branch span: %v", span)
+	}
+	if bounds(b.Nodes[2]).x-bounds(b.Nodes[1]).x != 212 {
+		t.Fatal("the unlabeled branch should run between the two labels")
+	}
+}
+
+func BenchmarkBoardEditSharedText(b *testing.B) {
+	board := whiteboard{Nodes: []args{
+		{"id": "text", "type": "text", "x": 0.0, "y": 0.0, "data": args{"text": strings.Repeat("a", 1<<20)}},
+		{"id": "a", "x": 400.0, "y": 0.0}, {"id": "b", "x": 400.0, "y": 200.0},
+	}}
+	for i := range 100 {
+		id := "target" + strconv.Itoa(i)
+		board.Nodes = append(board.Nodes, args{"id": id, "x": 800.0, "y": float64(i * 140)})
+		board.Edges = append(board.Edges, args{"id": id, "source": args{"node": "text", "port": "right"}, "target": args{"node": id, "port": "left-in"}})
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := board.change(nil, []args{{"id": "extra", "from": "a", "to": "b"}}, nil, []string{"extra"}, "down", false, nil, nil); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
