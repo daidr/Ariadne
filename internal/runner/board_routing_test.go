@@ -343,6 +343,99 @@ func TestBoardLabelsSeparatedByUnlabeledBranch(t *testing.T) {
 	}
 }
 
+func TestBoardResizeIgnoresUnlabeledLaneMarkers(t *testing.T) {
+	t.Parallel()
+	var b whiteboard
+	if err := b.change([]args{
+		{"id": "x", "x": 6.0, "y": -600.0}, {"id": "y", "x": 6.0, "y": 400.0},
+		{"id": "a", "x": 0.0, "y": 0.0}, {"id": "m", "x": 0.0, "y": 120.0}, {"id": "b", "x": 0.0, "y": 240.0},
+	}, []args{
+		{"from": "x", "to": "y", "route": "straight"}, {"from": "a", "to": "b", "route": "straight"},
+	}, nil, nil, "down", false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	outer, inner := boardEdgePoints(b.Edges[0]), boardEdgePoints(b.Edges[1])
+	if len(outer) != 2 || len(inner) != 2 || outer[0].x != 202 || inner[0].x != 196 {
+		t.Fatalf("expected close, separate right lanes: %v and %v", outer, inner)
+	}
+	before, err := json.Marshal(b.Edges)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.change([]args{{"id": "x", "height": 98.0}}, nil, nil, nil, "", false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	after, err := json.Marshal(b.Edges)
+	if err != nil || string(after) != string(before) {
+		t.Fatalf("resize changed valid ports or waypoints: %s -> %s (%v)", before, after, err)
+	}
+	// An actual label in the same position, unlike a lane marker, does
+	// obstruct the outer line and must still trigger a repair on resize.
+	label := []args{{"from": "a", "to": "b", "label": "跳过"}}
+	if err := b.change([]args{{"id": "x", "height": 106.0}}, label, nil, nil, "", false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if pts := boardEdgePoints(b.Edges[0]); len(pts) != 2 || pts[0].x >= 0 {
+		t.Fatalf("outer line did not avoid the visible label: %v", pts)
+	}
+}
+
+func parallelBoardInputs(count int) ([]args, []args) {
+	nodes := []args{{"id": "a", "x": 0.0, "y": 0.0}, {"id": "b", "x": 0.0, "y": 400.0}}
+	edges := make([]args, count)
+	for i := range edges {
+		edges[i] = args{"id": strconv.Itoa(i), "from": "a", "to": "b", "route": "elbow"}
+	}
+	return nodes, edges
+}
+
+func TestBoardParallelElbowsKeepDistinctLanesAcrossEdits(t *testing.T) {
+	t.Parallel()
+	nodes, edges := parallelBoardInputs(16)
+	var b whiteboard
+	if err := b.change(nodes, edges[:8], nil, nil, "down", false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.change(nil, edges[8:], nil, nil, "", false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Edges) != len(edges) || len(boardEdgePoints(b.Edges[0])) != 0 {
+		t.Fatal("expected the original direct link followed by all parallel links")
+	}
+	seen := make(map[float64]bool)
+	left, right := 0, 0
+	for _, edge := range b.Edges[1:] {
+		pts := boardEdgePoints(edge)
+		if len(pts) != 2 || pts[0].x != pts[1].x || seen[pts[0].x] {
+			t.Fatalf("missing or repeated parallel lane: %v", pts)
+		}
+		seen[pts[0].x] = true
+		if pts[0].x < 0 {
+			left++
+		} else {
+			right++
+		}
+	}
+	if left > right+1 || right > left+1 {
+		t.Fatalf("did not choose the closer free side: left=%d, right=%d", left, right)
+	}
+}
+
+func BenchmarkBoardParallelElbows(b *testing.B) {
+	for _, count := range []int{50, 150, 298} {
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
+			nodes, edges := parallelBoardInputs(count)
+			b.ReportAllocs()
+			for b.Loop() {
+				var board whiteboard
+				if err := board.change(nodes, edges, nil, nil, "down", false, nil, nil); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkBoardEditSharedText(b *testing.B) {
 	board := whiteboard{Nodes: []args{
 		{"id": "text", "type": "text", "x": 0.0, "y": 0.0, "data": args{"text": strings.Repeat("a", 1<<20)}},
