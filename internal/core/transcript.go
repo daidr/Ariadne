@@ -119,7 +119,7 @@ func transcriptEvent(w *projectionWriter, e eventstore.Event, d object) {
 			addTranscriptEntry(w, e, id, "message", d["messageId"], nil, true, false)
 		}
 		if c := coordinator(w, e.ProjectID); d.str("author") == "user" && c != nil && c != id && len(array(d, "comments")) == 0 {
-			payload := pick(d, "messageId", "content")
+			payload := pick(d, "messageId", "content", "excerpts")
 			payload["type"] = "user-in-thread"
 			payload["threadId"] = id
 			note(c, payload, true)

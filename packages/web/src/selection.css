@@ -105,3 +105,11 @@ html[data-ariadne-dragging] * {
   user-select: none !important;
   -webkit-user-select: none !important;
 }
+
+::highlight(chat-selection) {
+  background-color: color-mix(in srgb, var(--dou-color-focus) 33%, transparent);
+}
+
+::highlight(chat-source) {
+  background-color: color-mix(in srgb, var(--dou-color-warning) 32%, transparent);
+}

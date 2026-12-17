@@ -133,12 +133,15 @@ type FoldedWords struct {
 	Kept string `json:"kept"`
 }
 
-func wordsOf(content string, files any) string {
+func wordsOf(message map[string]any) string {
 	parts := []string{}
-	if value := textutil.Trim(content); value != "" {
+	if value := textutil.Trim(text(message["content"])); value != "" {
 		parts = append(parts, value)
 	}
-	for _, file := range attachments(files) {
+	if excerpts := ExcerptsText(message["excerpts"]); excerpts != "" {
+		parts = append(parts, excerpts)
+	}
+	for _, file := range attachments(message["attachments"]) {
 		parts = append(parts, "[attached "+file.Name+"]")
 	}
 	return strings.Join(parts, "\n")
@@ -168,11 +171,11 @@ func FoldUserWords(entries []Entry, upTo, budget float64) []FoldedWords {
 					continue
 				}
 				seen[id] = true
-				words = append(words, FoldedWords{At: int64(num(cite["at"])), Text: wordsOf(text(cite["content"]), cite["attachments"]), Kept: "whole"})
+				words = append(words, FoldedWords{At: int64(num(cite["at"])), Text: wordsOf(cite), Kept: "whole"})
 			}
 		} else if message["author"] == "user" && !seen[text(message["id"])] {
 			seen[text(message["id"])] = true
-			words = append(words, FoldedWords{At: int64(num(message["createdAt"])), Text: wordsOf(text(message["content"]), message["attachments"]), Kept: "whole"})
+			words = append(words, FoldedWords{At: int64(num(message["createdAt"])), Text: wordsOf(message), Kept: "whole"})
 		}
 	}
 	most, room, full := budget/4, budget, false

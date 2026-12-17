@@ -12,6 +12,7 @@ import (
 	"github.com/daidr/Ariadne/internal/domainerr"
 	"github.com/daidr/Ariadne/internal/projectsettings"
 	"github.com/daidr/Ariadne/internal/textutil"
+	"github.com/daidr/Ariadne/internal/transcript"
 	"github.com/google/uuid"
 )
 
@@ -35,6 +36,11 @@ func (turn *turn) recentMessages(ctx context.Context, id string, input args) ([]
 		content := textutil.HeadUnits(message.Content, min(16000, budget))
 		budget -= len(content)
 		item := args{"id": message.ID, "author": message.Author, "kind": message.Kind, "content": content, "edited": message.EditedAt != nil}
+		if quotes := transcript.ExcerptsText(message.Excerpts); quotes != "" && budget > 0 {
+			passages := textutil.HeadUnits(quotes, min(16000, budget))
+			item["excerpts"] = passages
+			budget -= len(passages)
+		}
 		if files, _ := message.Attachments.([]any); len(files) > 0 {
 			item["attachments"] = files
 		}

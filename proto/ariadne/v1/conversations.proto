@@ -315,6 +315,7 @@ message CitedMessage {
   int64 at = 4 [jstype = JS_NUMBER];
   repeated MessageAttachment attachments = 5;
   repeated MessageMention mentions = 6;
+  repeated MessageExcerpt excerpts = 7;
 }
 
 message MessageRelay {
@@ -360,6 +361,7 @@ message MessageView {
   optional string edit_reason = 17;
   optional string original_content = 18;
   bool edited_since_read = 19;
+  repeated MessageExcerpt excerpts = 20;
 }
 
 // Notices
@@ -891,6 +893,7 @@ message PostMessageRequest {
   repeated AttachmentInput attachments = 4;
   repeated MentionInput mentions = 5;
   repeated LineComment comments = 6;
+  repeated MessageExcerpt excerpts = 7;
 }
 
 message PostMessageResponse {
@@ -1030,3 +1033,18 @@ message DeleteMemoryRequest {
 }
 
 message DeleteMemoryResponse {}
+
+// Text selected from one earlier message, with an optional user annotation.
+message MessageExcerpt {
+  string message_id = 1;
+  string text = 2;
+  string note = 3;
+  // UTF-16 position in the rendered text, only a hint for jumping back.
+  int32 offset = 4;
+  int64 edited_at = 5 [jstype = JS_NUMBER];
+  // For a user bubble displayed in place of a coordinator relay.
+  string cite_id = 6;
+  // Resolved from the source by the server, not trusted on input.
+  string author = 7;
+  string conversation_id = 8;
+}

@@ -149,6 +149,13 @@ func (h *conversationServiceHandler) PostMessage(
 			comments = append(comments, item)
 		}
 	}
+	var excerpts []core.ExcerptInput
+	for _, e := range req.Msg.Excerpts {
+		excerpts = append(excerpts, core.ExcerptInput{
+			MessageID: e.GetMessageId(), CiteID: e.GetCiteId(), Text: e.GetText(), Note: e.GetNote(),
+			Offset: e.GetOffset(), EditedAt: e.GetEditedAt(),
+		})
+	}
 	message, err := h.api.options.Repository.PostMessage(ctx, req.Msg.GetProjectId(), core.MessageInput{
 		ConversationID: conversationID,
 		Author:         "user",
@@ -156,6 +163,7 @@ func (h *conversationServiceHandler) PostMessage(
 		Attachments:    attachments,
 		Mentions:       mentions,
 		Comments:       comments,
+		Excerpts:       excerpts,
 	})
 	if err != nil {
 		return nil, err

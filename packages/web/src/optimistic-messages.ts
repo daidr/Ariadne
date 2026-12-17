@@ -1,4 +1,4 @@
-import type { Attachment, FileType, LineComment, MessageView } from '@ariadne/core'
+import type { Attachment, FileType, LineComment, MessageExcerpt, MessageView } from '@ariadne/core'
 import type { MessageExtras } from './api'
 
 /** A user message shown immediately while `postMessage` is still in flight. */
@@ -38,6 +38,7 @@ export function buildOptimisticMessage(input: {
   content: string
   attachments?: readonly Attachment[]
   comments?: readonly LineComment[]
+  excerpts?: readonly MessageExcerpt[]
   createdAt: number
 }): MessageView {
   return {
@@ -51,6 +52,7 @@ export function buildOptimisticMessage(input: {
     attachments: input.attachments ? [...input.attachments] : [],
     mentions: [],
     comments: input.comments ? [...input.comments] : [],
+    ...(input.excerpts?.length ? { excerpts: [...input.excerpts] } : {}),
     cites: [],
     relayedTo: [],
     replyTo: null,
@@ -98,6 +100,22 @@ function matchesServerMessage(pending: PendingUserMessage, candidate: MessageVie
   if (pending.baselineIds.includes(candidate.id)) return false
   if (candidate.content !== pending.message.content) return false
   if (!attachmentsMatch(pending.message.attachments, candidate.attachments)) return false
+  const excerpts = pending.message.excerpts ?? []
+  if (excerpts.length !== (candidate.excerpts?.length ?? 0)) return false
+  if (
+    !excerpts.every((e, i) => {
+      const other = candidate.excerpts?.[i]
+      return (
+        e.messageId === other?.messageId &&
+        e.citeId === other.citeId &&
+        e.text === other.text &&
+        e.note === other.note &&
+        e.editedAt === other.editedAt &&
+        e.offset === other.offset
+      )
+    })
+  )
+    return false
   return commentsMatch(pending.message.comments, candidate.comments)
 }
 

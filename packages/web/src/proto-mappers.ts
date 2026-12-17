@@ -20,6 +20,7 @@ import type {
   MessageKind,
   MessageMention,
   MessageView,
+  MessageExcerpt,
   NoticeView,
   ReportKind,
   ReviewComment,
@@ -67,6 +68,7 @@ import type {
   MessageAttachment as ProtoMessageAttachment,
   MessageMention as ProtoMessageMention,
   MessageView as ProtoMessageView,
+  MessageExcerpt as ProtoMessageExcerpt,
   NoticeView as ProtoNoticeView,
   ProjectWorktrees as ProtoProjectWorktrees,
   RepoChanges as ProtoRepoChanges,
@@ -663,6 +665,19 @@ function fromProtoLineComment(c: ProtoLineComment): LineComment {
   return out
 }
 
+function fromProtoExcerpt(e: ProtoMessageExcerpt): MessageExcerpt {
+  return {
+    messageId: e.messageId,
+    conversationId: e.conversationId,
+    citeId: e.citeId,
+    author: e.author as Author,
+    text: e.text,
+    note: e.note,
+    offset: e.offset,
+    editedAt: Number(e.editedAt),
+  }
+}
+
 export function fromProtoMessageView(m: ProtoMessageView): MessageView {
   const blocks: ShowBlock[] = []
   for (const b of m.blocks) {
@@ -689,6 +704,7 @@ export function fromProtoMessageView(m: ProtoMessageView): MessageView {
     attachments: fromProtoAttachments(m.attachments),
     mentions: fromProtoMentions(m.mentions),
     comments: m.comments.map(fromProtoLineComment),
+    ...(m.excerpts?.length ? { excerpts: m.excerpts.map(fromProtoExcerpt) } : {}),
     cites: m.cites.map((c) => ({
       messageId: c.messageId,
       conversationId: c.conversationId,
@@ -696,6 +712,7 @@ export function fromProtoMessageView(m: ProtoMessageView): MessageView {
       at: Number(c.at),
       ...(c.attachments.length > 0 ? { attachments: fromProtoAttachments(c.attachments) } : {}),
       ...(c.mentions.length > 0 ? { mentions: fromProtoMentions(c.mentions) } : {}),
+      ...(c.excerpts?.length ? { excerpts: c.excerpts.map(fromProtoExcerpt) } : {}),
     })),
     relayedTo: m.relayedTo.map((r) => ({ threadId: r.threadId, messageId: r.messageId })),
     replyTo: m.replyTo

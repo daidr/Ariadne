@@ -36,7 +36,7 @@ func obj(raw any) map[string]any {
 	case map[string]any:
 		return value
 	case *core.MessageView:
-		return map[string]any{"id": value.ID, "conversationId": value.ConversationID, "author": value.Author, "kind": value.Kind, "content": value.Content, "attachments": value.Attachments, "mentions": value.Mentions, "comments": value.Comments, "cites": value.Cites, "createdAt": value.CreatedAt}
+		return map[string]any{"id": value.ID, "conversationId": value.ConversationID, "author": value.Author, "kind": value.Kind, "content": value.Content, "attachments": value.Attachments, "mentions": value.Mentions, "comments": value.Comments, "excerpts": value.Excerpts, "cites": value.Cites, "createdAt": value.CreatedAt}
 	}
 	return map[string]any{}
 }

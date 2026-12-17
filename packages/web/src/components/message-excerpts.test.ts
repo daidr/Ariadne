@@ -1,0 +1,108 @@
+// @vitest-environment happy-dom
+import type { MessageExcerpt, MessageView } from '@ariadne/core'
+import { afterEach, expect, test } from 'vitest'
+import { excerptRange, excerptTarget, selectedExcerpt, sourceChanged } from './message-excerpts'
+
+const source = {
+  id: 'msg_a',
+  conversationId: 'thr_a',
+  kind: 'chat',
+  author: 'thread',
+  editedAt: 42,
+} as MessageView
+const messages = new Map([[source.id, source]])
+
+function row(id: string, html: string) {
+  const el = document.createElement('div')
+  el.dataset.messageId = id
+  el.innerHTML = `<div class="dou-chat-message__text">${html}</div>`
+  document.body.append(el)
+  return el
+}
+function select(start: Node, from: number, end: Node, to: number) {
+  const range = new Range()
+  range.setStart(start, from)
+  range.setEnd(end, to)
+  const selection = window.getSelection()!
+  selection.removeAllRanges()
+  selection.addRange(range)
+  return selection
+}
+afterEach(() => {
+  window.getSelection()?.removeAllRanges()
+  document.body.replaceChildren()
+})
+
+test('captures a selection across formatted runs and finds the same occurrence', () => {
+  const el = row(source.id, '🪴开门时间 / <strong>开门</strong>时间 ')
+  const body = el.firstElementChild!
+  const start = body.querySelector('strong')!.firstChild!
+  const selection = select(start, 0, body.lastChild!, 3)
+  const picked = selectedExcerpt(el, messages, selection)!
+  expect(picked.excerpt).toEqual({
+    messageId: source.id,
+    conversationId: 'thr_a',
+    author: 'thread',
+    citeId: '',
+    text: '开门时间',
+    note: '',
+    offset: '🪴开门时间 / '.length,
+    editedAt: 42,
+  })
+  selection.removeAllRanges()
+  const range = excerptRange(el, picked.excerpt, false)!
+  expect(range.startContainer).toBe(start)
+  expect(range.toString()).toBe('开门时间')
+  // Repeated text after an edit cannot be located safely by its old offset.
+  expect(excerptRange(el, picked.excerpt, true)).toBeUndefined()
+  expect(sourceChanged(picked.excerpt, source)).toBe(false)
+  expect(sourceChanged(picked.excerpt, { ...source, editedAt: 51 })).toBe(true)
+  el.firstElementChild!.innerHTML = '改为<em>开门</em>时间'
+  expect(excerptRange(el, picked.excerpt, true)?.toString()).toBe('开门时间')
+  el.firstElementChild!.textContent = '已取消'
+  expect(excerptRange(el, picked.excerpt, true)).toBeUndefined()
+})
+
+test('ignores other panes, uncommitted rows, cross-message ranges, buttons and whitespace', () => {
+  const a = row(source.id, '  你好<button>复制</button>世界')
+  const b = row('msg_b', '新消息')
+  const start = a.firstElementChild!.firstChild!
+  const end = b.firstElementChild!.firstChild!
+  expect(selectedExcerpt(b, messages, select(start, 2, start, 4))).toBeUndefined()
+  expect(selectedExcerpt(a, new Map(), select(start, 2, start, 4))).toBeUndefined()
+  expect(selectedExcerpt(document.body, messages, select(start, 2, end, 1))).toBeUndefined()
+  expect(
+    selectedExcerpt(a, messages, select(start, 2, a.firstElementChild!.lastChild!, 2)),
+  ).toBeUndefined()
+  expect(selectedExcerpt(a, messages, select(start, 0, start, 2))).toBeUndefined()
+  expect(selectedExcerpt(a, messages, select(start, 1, start, 1))).toBeUndefined()
+})
+
+test('a relayed selection uses the real relay and external cite ids, not a synthetic DOM id', () => {
+  const relay: MessageView = {
+    ...source,
+    author: 'coordinator',
+    kind: 'relay',
+    editedAt: null,
+    cites: [
+      { messageId: 'a', conversationId: 'thr_a', at: 1, content: 'already here' },
+      { messageId: 'b', conversationId: 'crd', at: 2, content: 'first' },
+      { messageId: 'c', conversationId: 'crd', at: 3, content: 'second' },
+    ],
+  }
+  const el = row(`${source.id}:1`, 'second')
+  const start = el.firstElementChild!.firstChild!
+  const excerpt: MessageExcerpt = selectedExcerpt(
+    el,
+    new Map([[relay.id, relay]]),
+    select(start, 0, start, 6),
+  )!.excerpt
+  expect(excerpt).toMatchObject({
+    messageId: source.id,
+    citeId: 'c',
+    author: 'user',
+    text: 'second',
+    editedAt: 0,
+  })
+  expect(excerptTarget(relay, excerpt)).toBe(el.dataset.messageId)
+})

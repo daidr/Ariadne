@@ -140,6 +140,45 @@ describe('optimistic message helpers', () => {
     expect(after.matchedKeys.get('msg_003')).toBe('pending:2')
   })
 
+  test('matches only the same ordered excerpts, positions and notes when content is empty', () => {
+    const first = {
+      messageId: 'msg_source',
+      conversationId: 'crd_1',
+      author: 'coordinator' as const,
+      citeId: '',
+      text: 'here',
+      note: '',
+      editedAt: 0,
+      offset: 12,
+    }
+    const second = { ...first, text: 'there', note: 'fix this' }
+    const pending: PendingUserMessage = {
+      clientId: 'pending:1',
+      projectId: 'prj_1',
+      conversationId: 'crd_1',
+      baselineIds: [],
+      message: buildOptimisticMessage({
+        clientId: 'pending:1',
+        conversationId: 'crd_1',
+        content: '',
+        createdAt: 100,
+        excerpts: [first, second],
+      }),
+    }
+    const result = reconcilePendingMessages(
+      [pending],
+      [
+        makeMessage('msg_plain', ''),
+        makeMessage('msg_reordered', '', { excerpts: [second, first] }),
+        makeMessage('msg_position', '', { excerpts: [{ ...first, offset: 24 }, second] }),
+        makeMessage('msg_note', '', { excerpts: [first, { ...second, note: '' }] }),
+        makeMessage('msg_match', '', { excerpts: [first, second] }),
+      ],
+    )
+    expect(result.visible).toEqual([])
+    expect(result.matchedKeys.get('msg_match')).toBe('pending:1')
+  })
+
   test('reconcilePendingMessages matches trimmed line comments', () => {
     const pending: PendingUserMessage = {
       clientId: 'pending:3',

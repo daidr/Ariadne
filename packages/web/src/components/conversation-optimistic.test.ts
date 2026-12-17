@@ -80,6 +80,7 @@ describe('ConversationPanel optimistic user messages', () => {
     state.modelReady = true
     coordinatorComposerFor('prj_1').draft.value = ''
     coordinatorComposerFor('prj_1').files.value = []
+    coordinatorComposerFor('prj_1').excerpts.value = []
   })
 
   afterEach(() => {
@@ -182,6 +183,91 @@ describe('ConversationPanel optimistic user messages', () => {
     expect(nodesAfter[0]!.element).toBe(bubbleEl)
     expect(nodesAfter[0]!.attributes('data-message-id')).toBe('msg_sse_first')
 
+    wrapper.unmount()
+  })
+
+  test('selecting, attaching without a note and editing keep the draft and file without sending', async () => {
+    const composer = coordinatorComposerFor('prj_1')
+    composer.draft.value = '还没写完'
+    composer.files.value = [{ uid: 'a', name: 'doc.txt', fileId: 'file_1' }]
+    state.coordinator.messages = [makeMessage('msg_a', '活动时间待定', { author: 'coordinator' })]
+    const post = vi.spyOn(api, 'postMessage')
+    const wrapper = mount(ConversationPanel, { attachTo: document.body })
+    try {
+      await nextTick()
+      const viewport = wrapper.get('[role="log"]').element
+      vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 540, 800))
+      vi.spyOn(Range.prototype, 'getClientRects').mockReturnValue([
+        new DOMRect(32, 90, 60, 16),
+      ] as unknown as DOMRectList)
+      const text = wrapper.get('.dou-chat-message__text p').element.firstChild!
+      const selection = window.getSelection()!
+      const range = document.createRange()
+      range.setStart(text, 0)
+      range.setEnd(text, 4)
+      selection.addRange(range)
+      document.dispatchEvent(new Event('selectionchange'))
+      await vi.waitFor(() => expect(document.querySelector('.excerpt-marker')).not.toBeNull())
+      document.querySelector<HTMLElement>('.excerpt-marker')!.click()
+      await flushPromises()
+      const saveButton = '.excerpt-form .actions button:last-child'
+      document.querySelector<HTMLElement>(saveButton)!.click()
+      await flushPromises()
+      expect(composer.excerpts.value).toMatchObject([
+        { messageId: 'msg_a', text: '活动时间', note: '' },
+      ])
+      await wrapper.get('.excerpt-card').trigger('click')
+      await flushPromises()
+      const note = document.querySelector<HTMLTextAreaElement>('.excerpt-form textarea')!
+      note.value = '周六'
+      note.dispatchEvent(new Event('input'))
+      await nextTick()
+      document.querySelector<HTMLElement>(saveButton)!.click()
+      await flushPromises()
+      expect(composer.excerpts.value).toMatchObject([{ text: '活动时间', note: '周六' }])
+      expect(composer.draft.value).toBe('还没写完')
+      expect(composer.files.value[0]?.fileId).toBe('file_1')
+      expect(post).not.toHaveBeenCalled()
+    } finally {
+      window.getSelection()?.removeAllRanges()
+      wrapper.unmount()
+    }
+  })
+
+  test('sends an excerpt alone and restores it before newly attached excerpts on failure', async () => {
+    const composer = coordinatorComposerFor('prj_1')
+    const first = {
+      conversationId: 'crd_1',
+      messageId: 'msg_a',
+      author: 'coordinator' as const,
+      citeId: '',
+      text: '原文片段',
+      note: '',
+      offset: 0,
+      editedAt: 0,
+    }
+    const second = { ...first, text: '另一处', note: '改一下' }
+    const request = Promise.withResolvers<{ message: MessageView }>()
+    const post = vi.spyOn(api, 'postMessage').mockReturnValue(request.promise)
+    composer.excerpts.value = [first]
+    const wrapper = mount(ConversationPanel, { attachTo: document.body })
+    await wrapper.get('.dou-chat-input__submit').trigger('click')
+    expect(post).toHaveBeenCalledWith(
+      'prj_1',
+      'crd_1',
+      '',
+      expect.objectContaining({ excerpts: [first] }),
+    )
+    expect(wrapper.get('[data-pending] .sent-excerpts').text()).toContain(first.text)
+    expect(composer.excerpts.value).toEqual([])
+    composer.excerpts.value = [second]
+    request.reject(new Error('network down'))
+    await flushPromises()
+    expect(wrapper.find('[data-pending]').exists()).toBe(false)
+    expect(composer.excerpts.value).toEqual([first, second])
+    expect(wrapper.findAll('.excerpt-card')).toHaveLength(2)
+    await wrapper.get('.excerpt-attachments .remove').trigger('click')
+    expect(composer.excerpts.value).toEqual([second])
     wrapper.unmount()
   })
 

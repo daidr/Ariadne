@@ -1081,6 +1081,7 @@ func toProtoMessageView(v core.MessageView) *ariadnev1.MessageView {
 		Kind:            v.Kind,
 		Content:         v.Content,
 		Attachments:     toProtoAttachments(v.Attachments),
+		Excerpts:        toProtoExcerpts(v.Excerpts),
 		Mentions:        toProtoMentions(v.Mentions),
 		CreatedAt:       v.CreatedAt,
 		EditedAt:        protoOptInt64(v.EditedAt),
@@ -1126,6 +1127,7 @@ func toProtoMessageView(v core.MessageView) *ariadnev1.MessageView {
 			At:             protoInt64(m["at"]),
 			Attachments:    toProtoAttachments(m["attachments"]),
 			Mentions:       toProtoMentions(m["mentions"]),
+			Excerpts:       toProtoExcerpts(m["excerpts"]),
 		})
 	}
 	for _, raw := range protoSlice(v.RelayedTo) {
@@ -1153,6 +1155,19 @@ func toProtoMessageView(v core.MessageView) *ariadnev1.MessageView {
 		out.Reactions = append(out.Reactions, &ariadnev1.MessageReaction{
 			Emoji: protoStr(m["emoji"]),
 			By:    protoStr(m["by"]),
+		})
+	}
+	return out
+}
+
+func toProtoExcerpts(raw any) []*ariadnev1.MessageExcerpt {
+	var out []*ariadnev1.MessageExcerpt
+	for _, entry := range protoSlice(raw) {
+		m := protoMap(entry)
+		out = append(out, &ariadnev1.MessageExcerpt{
+			MessageId: protoStr(m["messageId"]), ConversationId: protoStr(m["conversationId"]), CiteId: protoStr(m["citeId"]),
+			Author: protoStr(m["author"]), Text: protoStr(m["text"]), Note: protoStr(m["note"]),
+			Offset: protoInt32(m["offset"]), EditedAt: protoInt64(m["editedAt"]),
 		})
 	}
 	return out

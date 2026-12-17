@@ -138,8 +138,8 @@ func messageEvent(w *projectionWriter, e eventstore.Event, d object) {
 	switch e.Type {
 	case "message.posted":
 		w.run(`INSERT INTO messages (id, project_id, conversation_id, author, kind, content, blocks,
-		 attachments, mentions, comments, cites, reply_to, created_at, changed_seq)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d["messageId"], e.ProjectID, d["conversationId"], d["author"], d["kind"], d["content"], arrayJSON(d["blocks"]), arrayJSON(d["attachments"]), arrayJSON(d["mentions"]), arrayJSON(d["comments"]), arrayJSON(d["cites"]), nullableJSON(d["replyTo"]), e.At, e.Seq)
+		 attachments, mentions, comments, cites, reply_to, excerpts, created_at, changed_seq)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d["messageId"], e.ProjectID, d["conversationId"], d["author"], d["kind"], d["content"], arrayJSON(d["blocks"]), arrayJSON(d["attachments"]), arrayJSON(d["mentions"]), arrayJSON(d["comments"]), arrayJSON(d["cites"]), nullableJSON(d["replyTo"]), arrayJSON(d["excerpts"]), e.At, e.Seq)
 		touchThread(w, e.Seq, d["conversationId"])
 		for _, value := range array(d, "cites") {
 			cited := object(value.(map[string]any))
