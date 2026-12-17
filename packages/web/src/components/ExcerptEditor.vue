@@ -26,6 +26,9 @@ const compact = ref(media?.matches ?? false)
 const candidate = shallowRef<ReturnType<typeof selectedExcerpt>>()
 const point = ref({ left: '', top: '' })
 const editor = shallowRef<{ excerpt: MessageExcerpt; editing: boolean; box: DOMRect }>()
+// The popover and drawer may replace one another during a single edit.
+const annotation = ref('')
+const overlay = computed(() => props.viewport?.closest<HTMLElement>('[role="dialog"]') ?? 'body')
 const anchor = computed(() => {
   const box = editor.value?.box
   const pane = props.viewport?.getBoundingClientRect()
@@ -141,25 +144,27 @@ function open() {
     return toast.danger(t('error.tooManyExcerpts', { max: MAX_EXCERPTS }))
   if (excerpt.text.length > MAX_EXCERPT_TEXT)
     return toast.danger(t('error.excerptTooLong', { max: MAX_EXCERPT_TEXT }))
+  annotation.value = ''
   editor.value = { excerpt, editing: false, box: range.getBoundingClientRect() }
   release = highlightExcerpt(range, 'chat-selection')
   window.getSelection()?.removeAllRanges()
 }
 function edit(excerpt: MessageExcerpt, button: HTMLElement) {
   close()
+  annotation.value = unsaved.get(excerpt) ?? excerpt.note
   editor.value = { excerpt, editing: true, box: button.getBoundingClientRect() }
 }
-function jump(note: string) {
+function jump() {
   if (!editor.value) return
   const { excerpt } = editor.value
-  unsaved.set(excerpt, note)
+  unsaved.set(excerpt, annotation.value)
   close()
   void openMessage(excerpt.conversationId, excerpt.messageId, excerpt)
 }
-function save(note: string) {
+function save() {
   if (!editor.value) return
   const { excerpt, editing } = editor.value
-  const updated = { ...excerpt, note: note.trim() }
+  const updated = { ...excerpt, note: annotation.value.trim() }
   if (editing) excerpts.value = excerpts.value.map((item) => (item === excerpt ? updated : item))
   else excerpts.value = [...excerpts.value, updated]
   close()
@@ -173,7 +178,6 @@ const form = computed(
   () =>
     editor.value && {
       excerpt: editor.value.excerpt,
-      note: unsaved.get(editor.value.excerpt) ?? editor.value.excerpt.note,
       editing: editor.value.editing,
       changed: sourceChanged(
         editor.value.excerpt,
@@ -192,7 +196,7 @@ defineExpose({
 </script>
 
 <template>
-  <Teleport to="body">
+  <Teleport :to="overlay">
     <DouTooltip
       v-if="candidate && !compact"
       :content="t('excerpt.action')"
@@ -221,7 +225,14 @@ defineExpose({
     >
       <span class="anchor" tabindex="-1" :style="anchor" />
       <template #content>
-        <ExcerptForm v-if="form" v-bind="form" @save="save" @cancel="cancel" @jump="jump" />
+        <ExcerptForm
+          v-if="form"
+          v-model="annotation"
+          v-bind="form"
+          @save="save"
+          @cancel="cancel"
+          @jump="jump"
+        />
       </template>
     </DouPopover>
     <DouDrawer
@@ -234,7 +245,14 @@ defineExpose({
       @update:open="(v) => !v && cancel()"
       destroy-on-close
     >
-      <ExcerptForm v-if="form" v-bind="form" @save="save" @cancel="cancel" @jump="jump" />
+      <ExcerptForm
+        v-if="form"
+        v-model="annotation"
+        v-bind="form"
+        @save="save"
+        @cancel="cancel"
+        @jump="jump"
+      />
     </DouDrawer>
   </Teleport>
 </template>

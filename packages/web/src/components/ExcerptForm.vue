@@ -2,18 +2,17 @@
 import type { MessageExcerpt } from '@ariadne/core'
 import { ArrowUpRightIcon, QuoteIcon } from '@dou-ui/icons'
 import { DouButton, DouLink, DouText, DouTextarea } from 'dou-ui'
-import { nextTick, onMounted, ref, useTemplateRef } from 'vue'
+import { nextTick, onMounted, useTemplateRef } from 'vue'
 import { t } from '../i18n'
 
 const props = defineProps<{
   excerpt: MessageExcerpt
-  note: string
   changed: boolean
   editing: boolean
   compact: boolean
 }>()
-const emit = defineEmits<{ save: [note: string]; cancel: []; jump: [note: string] }>()
-const annotation = ref(props.note)
+const emit = defineEmits<{ save: []; cancel: []; jump: [] }>()
+const annotation = defineModel<string>({ required: true })
 const field = useTemplateRef<{ focus: () => void }>('field')
 onMounted(() => {
   if (!props.compact) void nextTick(() => field.value?.focus())
@@ -22,7 +21,7 @@ function key(event: KeyboardEvent) {
   if (!event.isComposing && event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
     event.preventDefault()
     event.stopPropagation()
-    emit('save', annotation.value)
+    emit('save')
   }
 }
 </script>
@@ -33,7 +32,7 @@ function key(event: KeyboardEvent) {
         t(`message.quote.${excerpt.author}`)
       }}</DouText>
       <DouText v-if="changed" size="sm" variant="tertiary">{{ t('excerpt.changed') }}</DouText>
-      <DouLink v-if="editing" class="jump" underline="hover" @click="emit('jump', annotation)"
+      <DouLink v-if="editing" class="jump" underline="hover" @click="emit('jump')"
         >{{ changed ? t('excerpt.latest') : t('excerpt.source')
         }}<template #trailing><ArrowUpRightIcon /></template
       ></DouLink>
@@ -51,7 +50,7 @@ function key(event: KeyboardEvent) {
       <DouButton :size="compact ? 'md' : 'sm'" variant="ghost" @click="emit('cancel')">{{
         t('settings.cancel')
       }}</DouButton>
-      <DouButton :size="compact ? 'md' : 'sm'" @click="emit('save', annotation)">{{
+      <DouButton :size="compact ? 'md' : 'sm'" @click="emit('save')">{{
         editing ? t('settings.save') : t('excerpt.add')
       }}</DouButton>
     </div>

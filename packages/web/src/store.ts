@@ -732,6 +732,7 @@ export async function openMessage(
   const project = state.detail?.project
   if (!project) return
   if (conversationId === project.coordinatorId) {
+    if (state.full) closeFull()
     openMain({ kind: 'conversation' })
   } else {
     await openThread(conversationId)

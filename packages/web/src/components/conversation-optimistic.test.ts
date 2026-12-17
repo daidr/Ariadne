@@ -192,7 +192,10 @@ describe('ConversationPanel optimistic user messages', () => {
     composer.files.value = [{ uid: 'a', name: 'doc.txt', fileId: 'file_1' }]
     state.coordinator.messages = [makeMessage('msg_a', '活动时间待定', { author: 'coordinator' })]
     const post = vi.spyOn(api, 'postMessage')
-    const wrapper = mount(ConversationPanel, { attachTo: document.body })
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    document.body.append(dialog)
+    const wrapper = mount(ConversationPanel, { attachTo: dialog })
     try {
       await nextTick()
       const viewport = wrapper.get('[role="log"]').element
@@ -207,8 +210,8 @@ describe('ConversationPanel optimistic user messages', () => {
       range.setEnd(text, 4)
       selection.addRange(range)
       document.dispatchEvent(new Event('selectionchange'))
-      await vi.waitFor(() => expect(document.querySelector('.excerpt-marker')).not.toBeNull())
-      document.querySelector<HTMLElement>('.excerpt-marker')!.click()
+      await vi.waitFor(() => expect(dialog.querySelector('.excerpt-marker')).not.toBeNull())
+      dialog.querySelector<HTMLElement>('.excerpt-marker')!.click()
       await flushPromises()
       const saveButton = '.excerpt-form .actions button:last-child'
       document.querySelector<HTMLElement>(saveButton)!.click()
@@ -230,6 +233,59 @@ describe('ConversationPanel optimistic user messages', () => {
       expect(post).not.toHaveBeenCalled()
     } finally {
       window.getSelection()?.removeAllRanges()
+      wrapper.unmount()
+      dialog.remove()
+    }
+  })
+
+  test('shares an unconfirmed annotation across the popover and drawer, and cancels without mutating its attachment', async () => {
+    const media = window.matchMedia('(max-width: 759px)')
+    const match = window.matchMedia.bind(window)
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) =>
+      query.includes('759px') ? media : match(query),
+    )
+    const size = vi.spyOn(media, 'matches', 'get').mockReturnValue(false)
+    const composer = coordinatorComposerFor('prj_1')
+    composer.excerpts.value = [
+      {
+        conversationId: 'crd_1',
+        messageId: 'msg_1',
+        author: 'coordinator',
+        text: '第一步',
+        note: '原批注',
+        offset: 0,
+        editedAt: 0,
+        citeId: '',
+      },
+    ]
+    state.workspaceLevel = 'projects'
+    state.coordinator.messages = [makeMessage('msg_1', '第一步', { author: 'coordinator' })]
+    const wrapper = mount(ConversationPanel, { attachTo: document.body })
+    try {
+      await wrapper.get('.excerpt-card').trigger('click')
+      await flushPromises()
+      expect(state.workspaceLevel).toBe('coordinator')
+      const field = '.excerpt-form textarea'
+      const desktop = document.querySelector<HTMLTextAreaElement>(field)!
+      desktop.value = '暂未保存'
+      desktop.dispatchEvent(new Event('input'))
+      size.mockReturnValue(true)
+      media.dispatchEvent(new Event('change'))
+      await flushPromises()
+      const drawer = document.querySelector<HTMLTextAreaElement>(field)!
+      expect(drawer).not.toBe(desktop)
+      expect(drawer.value).toBe('暂未保存')
+      drawer.value = '又改了'
+      drawer.dispatchEvent(new Event('input'))
+      size.mockReturnValue(false)
+      media.dispatchEvent(new Event('change'))
+      await flushPromises()
+      expect(document.querySelector<HTMLTextAreaElement>(field)!.value).toBe('又改了')
+      expect(composer.excerpts.value[0]?.note).toBe('原批注')
+      document.querySelector<HTMLElement>('.excerpt-form .actions button:first-child')!.click()
+      await flushPromises()
+      expect(composer.excerpts.value[0]?.note).toBe('原批注')
+    } finally {
       wrapper.unmount()
     }
   })

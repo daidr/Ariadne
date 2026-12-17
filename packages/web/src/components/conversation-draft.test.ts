@@ -14,9 +14,11 @@ import App from '../App.vue'
 import { api } from '../api'
 import { createWorkspaceRouter } from '../workspace-route'
 import * as side from '../side/layout'
+import * as passages from './message-excerpts'
 import {
   backMain,
   closePane,
+  composerFor,
   coordinatorComposerFor,
   deleteProject,
   emptyConversation,
@@ -363,6 +365,76 @@ describe('conversation draft preservation', () => {
     expect(coordinatorComposerFor('prj_1').draft.value).toBe('')
 
     wrapper.unmount()
+  })
+
+  test('only the FullView thread handles sent and draft jumps; a relayed excerpt returns to the coordinator', async () => {
+    const reveal = vi.spyOn(passages, 'revealExcerpt').mockReturnValue(() => {})
+    const wrapper = await mountApp()
+    try {
+      await openThread('thr_1')
+      await flushPromises()
+      const excerpt = {
+        conversationId: 'thr_1',
+        messageId: 'msg_a',
+        author: 'thread' as const,
+        text: '第一步',
+        note: '',
+        offset: 0,
+        editedAt: 0,
+        citeId: '',
+      }
+      const relay = makeMessage('msg_relay', 'thr_1', '', 'coordinator')
+      relay.kind = 'relay'
+      relay.cites = [
+        {
+          conversationId: 'crd_1',
+          messageId: 'msg_request',
+          content: '请核对',
+          at: 1,
+          excerpts: [
+            {
+              ...excerpt,
+              conversationId: 'crd_1',
+              messageId: 'msg_original',
+              text: '发布时间',
+              author: 'coordinator',
+            },
+          ],
+        },
+      ]
+      state.coordinator.messages = [makeMessage('msg_original', 'crd_1', '发布时间')]
+      state.threads.thr_1!.messages = [
+        makeMessage('msg_a', 'thr_1', '第一步是核对发布时间', 'thread'),
+        { ...makeMessage('msg_b', 'thr_1', '好', 'user'), excerpts: [excerpt] },
+        relay,
+      ]
+      composerFor('thr_1').excerpts.value = [excerpt]
+      await openView({ kind: 'changes', threadId: 'thr_1' }, { from: 'thr_1' })
+      await flushPromises()
+      expect(document.querySelectorAll('[data-panel="thr_1"]')).toHaveLength(2)
+      const front = document.querySelector('.full-conversation')!
+      const viewport = front.querySelector('[role=log]')
+      const links = front.querySelectorAll<HTMLElement>('.sent-excerpts .source')
+      links[0]!.click()
+      await flushPromises()
+      expect(reveal.mock.calls[0]?.[0]).toBe(viewport)
+      front.querySelector<HTMLElement>('.excerpt-card')!.click()
+      await flushPromises()
+      document.querySelector<HTMLElement>('.excerpt-form .jump')!.click()
+      await flushPromises()
+      expect(reveal.mock.calls[1]?.[0]).toBe(viewport)
+      links[1]!.click()
+      await flushPromises()
+      expect(state.full).toBeNull()
+      expect(state.workspaceLevel).toBe('coordinator')
+      expect(reveal.mock.calls[2]?.[0]).toBe(
+        wrapper.get('[data-panel="coordinator"] [role=log]').element,
+      )
+      expect(reveal.mock.calls[2]?.[1]).toBe('msg_original')
+    } finally {
+      composerFor('thr_1').excerpts.value = []
+      wrapper.unmount()
+    }
   })
 
   test('switches thread composer cleanly in FullView without leaking drafts between threads', async () => {

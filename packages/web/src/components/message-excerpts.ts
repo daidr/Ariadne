@@ -126,9 +126,15 @@ export function revealExcerpt(
   let frame: number
   let tries = 0
   const reveal = () => {
+    // DouVirtualList re-centres the measured row for two frames after a jump
+    // by key. Only then align the passage inside a multi-screen message.
+    if (++tries <= 2) {
+      frame = requestAnimationFrame(reveal)
+      return
+    }
     const row = viewport.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(target)}"]`)
     if (!row) {
-      if (++tries < 12) frame = requestAnimationFrame(reveal)
+      if (tries < 12) frame = requestAnimationFrame(reveal)
       return
     }
     const range = excerptRange(row, excerpt, changed)

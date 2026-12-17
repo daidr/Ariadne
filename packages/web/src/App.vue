@@ -324,16 +324,13 @@ onScopeDispose(
                     <ConversationPanel
                       v-else
                       :key="state.currentId ?? undefined"
-                      :active="panes.coordinatorVisible"
+                      :active="panes.coordinatorVisible && !state.full"
                     />
                   </div>
                 </template>
                 <template #end>
                   <div class="pane">
-                    <SideLayout
-                      :compact="isNarrow"
-                      :active="panes.sideVisible && (!isNarrow || !state.full)"
-                    />
+                    <SideLayout :compact="isNarrow" :active="panes.sideVisible && !state.full" />
                   </div>
                 </template>
               </DouSplitter>

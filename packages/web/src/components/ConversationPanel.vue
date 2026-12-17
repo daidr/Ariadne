@@ -87,6 +87,7 @@ import {
   renderKeyOf,
   retryTurn,
   sendMessage,
+  showWorkspace,
   state,
   reopenThread,
   resumeThread,
@@ -155,6 +156,15 @@ const attachments = useAttachments(() => state.detail?.project.id ?? null, compo
 const excerpts = composer?.excerpts ?? ref<MessageExcerpt[]>([])
 const excerptEditor = useTemplateRef<InstanceType<typeof ExcerptEditor>>('excerptEditor')
 const attachmentBar = useTemplateRef<HTMLElement>('attachmentBar')
+// On resize to one pane, keep the conversation being annotated on screen.
+watch(
+  () => excerptEditor.value?.editing,
+  (editing) => {
+    if (!editing || state.full) return
+    const level = props.threadId ? 'side' : 'coordinator'
+    if (state.workspaceLevel !== level) showWorkspace(level)
+  },
+)
 async function addedExcerpt(focus: boolean) {
   await nextTick()
   const bar = attachmentBar.value
