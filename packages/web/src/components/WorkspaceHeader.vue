@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   ActivityIcon,
+  BarChartIncreasingIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
@@ -23,7 +24,15 @@ import {
 import { computed, ref, watch } from 'vue'
 import { t } from '../i18n'
 import { useSourceStatus } from '../source-status'
-import { openGallery, openProjectSettings, openPulse, showWorkspace, state } from '../store'
+import {
+  backMain,
+  openGallery,
+  openProjectSettings,
+  openPulse,
+  openUsage,
+  showWorkspace,
+  state,
+} from '../store'
 import { hasUpdateIndicator, updateIndicatorLabel, updateIndicatorTone } from '../update-restart'
 import type { WorkspaceLayoutMode } from '../workspace-layout'
 import AriadneLogo from './AriadneLogo.vue'
@@ -64,6 +73,7 @@ const mediumSideLabel = computed(() =>
 const atProjects = computed(() => state.workspaceLevel === 'projects')
 const atSide = computed(() => state.workspaceLevel === 'side')
 const isGallery = computed(() => state.main.kind === 'gallery')
+const isUsage = computed(() => state.main.kind === 'usage')
 const isPulse = computed(() => state.main.kind === 'pulse')
 const isGalleryActive = computed(
   () => isGallery.value && !state.starting && (!isNarrow.value || !atProjects.value),
@@ -79,6 +89,7 @@ const currentProjectName = computed(
 const title = computed(() => {
   if (props.unauthorized || !isNarrow.value || atProjects.value) return t('app.name')
   if (isGallery.value) return t('gallery.title')
+  if (isUsage.value) return t('insights.title')
   if (state.starting) return t('nav.newProject')
   return currentProjectName.value ?? t('app.name')
 })
@@ -97,7 +108,7 @@ const otherNeedsMe = computed(() =>
   ),
 )
 const showMediumProjectPopover = computed(
-  () => !props.unauthorized && isMedium.value && state.main.kind !== 'trace',
+  () => !props.unauthorized && isMedium.value && state.main.kind !== 'trace' && !isUsage.value,
 )
 const showLogoBrandLabel = computed(
   () => !showMediumProjectPopover.value && (!isNarrow.value || atProjects.value),
@@ -107,6 +118,7 @@ const hasSidePane = computed(
     !!state.currentId &&
     !state.starting &&
     !isGallery.value &&
+    !isUsage.value &&
     state.main.kind !== 'trace' &&
     state.main.kind !== 'pulse' &&
     !(state.main.kind === 'plan' && state.planWide),
@@ -170,14 +182,14 @@ function handleOpenPulse() {
           variant="ghost"
           size="sm"
           class="header-navigation"
-          :aria-label="backLabel"
-          :title="backLabel"
-          @click="showWorkspace(atSide ? 'coordinator' : 'projects')"
+          :aria-label="isUsage ? t('view.back') : backLabel"
+          :title="isUsage ? t('view.back') : backLabel"
+          @click="isUsage ? backMain() : showWorkspace(atSide ? 'coordinator' : 'projects')"
         >
           <ChevronLeftIcon aria-hidden="true" />
         </DouButton>
         <DouButton
-          v-else-if="!unauthorized && isWide && state.main.kind !== 'trace'"
+          v-else-if="!unauthorized && isWide && state.main.kind !== 'trace' && !isUsage"
           variant="ghost"
           size="sm"
           :aria-label="desktopSidebarLabel"
@@ -246,6 +258,19 @@ function handleOpenPulse() {
                 <CheckIcon class="logo-menu-check" aria-hidden="true" />
               </template>
             </DouDropdownItem>
+            <DouDropdownItem
+              value="usage"
+              :class="{ 'logo-menu-item-active': isUsage }"
+              :aria-current="isUsage ? 'page' : undefined"
+              data-logo-menu-item="usage"
+              @click="openUsage()"
+            >
+              <template #prefix><BarChartIncreasingIcon aria-hidden="true" /></template>
+              {{ t('insights.title') }}
+              <template v-if="isUsage" #suffix
+                ><CheckIcon class="logo-menu-check" aria-hidden="true"
+              /></template>
+            </DouDropdownItem>
           </template>
         </DouDropdown>
         <div v-else class="header-brand-static">
@@ -299,7 +324,7 @@ function handleOpenPulse() {
       <div v-if="!unauthorized" class="header-actions">
         <ProjectSearch />
         <AttentionBar :compact="actionsCompact" />
-        <template v-if="state.detail && !isGallery && (!isNarrow || !atProjects)">
+        <template v-if="state.detail && !isGallery && !isUsage && (!isNarrow || !atProjects)">
           <AutopilotSwitch :compact="actionsCompact" />
           <DouButton
             variant="ghost"
@@ -338,6 +363,7 @@ function handleOpenPulse() {
             state.currentId &&
             !state.starting &&
             !isGallery &&
+            !isUsage &&
             state.main.kind !== 'trace' &&
             state.main.kind !== 'pulse'
           "

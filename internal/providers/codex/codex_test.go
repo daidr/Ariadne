@@ -505,8 +505,25 @@ func TestCodexTokenUsageEmitsContextInputWithoutTotalGrowth(t *testing.T) {
 	raw := json.RawMessage(`{"tokenUsage":{"total":{"inputTokens":20000,"outputTokens":100},"last":{"inputTokens":24500}}}`)
 	d.notification("thread/tokenUsage/updated", raw)
 	if len(events) != 1 || events[0].Type != "usage" || tokenValue(events[0].Usage.ContextInput) != 24500 ||
-		events[0].Usage.Input != 0 || events[0].Usage.Output != 0 {
+		events[0].Usage.Input != 0 || events[0].Usage.Output != 0 || events[0].Usage.InputReported || events[0].Usage.OutputReported {
 		t.Fatalf("expected contextInput-only usage event, got %+v", events)
+	}
+}
+
+func TestCodexPartialCounters(t *testing.T) {
+	t.Parallel()
+	var updates []agentruntime.Usage
+	d := &codexDriver{
+		ctx:     agentruntime.DriverContext{Emit: func(event agentruntime.Event) { updates = append(updates, event.Usage) }},
+		started: true,
+	}
+	for _, counters := range []string{`"inputTokens":0,"outputTokens":0`, `"inputTokens":42`, `"outputTokens":5`, `"inputTokens":50,"outputTokens":6`} {
+		d.notification("thread/tokenUsage/updated", json.RawMessage(`{"tokenUsage":{"total":{`+counters+`}}}`))
+	}
+	if len(updates) != 4 || !updates[0].InputReported || !updates[0].OutputReported ||
+		updates[1].Input != 42 || updates[1].OutputReported || updates[2].InputReported || updates[2].Output != 5 ||
+		updates[3].Input != 8 || updates[3].Output != 1 {
+		t.Fatalf("unexpected partial usage updates: %+v", updates)
 	}
 }
 

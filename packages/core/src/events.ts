@@ -195,6 +195,13 @@ export interface ReasoningRecord {
  * the provider's cache, `reasoning` the part of `output` spent thinking (when known).
  */
 export interface TokenUsage {
+  /** Keep numeric totals usable while distinguishing absent counters from zero. */
+  missingInput?: boolean
+  missingOutput?: boolean
+  /** Independent bills can be incomplete even with known counts on both sides. */
+  partialUsage?: boolean
+  /** A combined request can report only a subset of cache hits. */
+  missingCache?: boolean
   /** Latest inference input; total input may sum several upstream requests. */
   contextInput?: number
   input: number
@@ -976,6 +983,8 @@ export interface EventMap {
     turnId: string
     /** The model asked, as the user sees it named. */
     model: string
+    /** Raw request model. Older search events have only the display label. */
+    modelId?: string
     usage: TokenUsage | null
   }
   /**

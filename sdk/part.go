@@ -56,6 +56,12 @@ func (part Part) MarshalJSON() ([]byte, error) {
 		if part.ContextInput != nil {
 			value["contextInput"] = part.ContextInput
 		}
+		if part.PartialUsage {
+			value["partialUsage"] = true
+		}
+		if part.MissingCache {
+			value["missingCache"] = true
+		}
 		if part.Cached != nil {
 			value["cached"] = part.Cached
 		}

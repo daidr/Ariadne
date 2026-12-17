@@ -3,6 +3,7 @@ import type { UsageTotals } from '@ariadne/core'
 import { contextUsage, DouButton, DouChatContextMeter, DouPopover, DouTooltip } from 'dou-ui'
 import { computed, ref } from 'vue'
 import { cacheHitRate, count, t } from '../i18n'
+import { lifetimeTokens } from '../usage/format'
 import UsageBreakdown from './UsageBreakdown.vue'
 import { costText } from '../cost'
 import { state } from '../store'
@@ -66,7 +67,9 @@ const hitRate = computed(() => cacheHitRate(props.usage))
             </li>
             <li v-if="tokens">
               <span>{{ t('usage.total') }}</span>
-              <span class="context-value">{{ count(tokens) }}</span>
+              <span class="context-value">{{
+                lifetimeTokens(tokens, usage.incompleteTokens)
+              }}</span>
             </li>
             <li v-if="cost">
               <span>{{ t('usage.cost') }}</span>

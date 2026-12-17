@@ -101,13 +101,15 @@ func UsageOf(part sdk.Part) *core.TokenUsage {
 		}
 		return new(*pointer)
 	}
-	usage := &core.TokenUsage{Input: value(part.Input), Output: value(part.Output), StepOutput: copyCount(part.StepOutput), ContextInput: copyCount(part.ContextInput)}
-	if value(part.Cached) != 0 {
-		usage.Cached = copyCount(part.Cached)
+	usage := &core.TokenUsage{
+		Input: value(part.Input), Output: value(part.Output),
+		MissingInput: part.Input == nil, MissingOutput: part.Output == nil,
+		PartialUsage: part.PartialUsage, MissingCache: part.MissingCache,
+		StepOutput: copyCount(part.StepOutput), ContextInput: copyCount(part.ContextInput),
 	}
-	if value(part.CacheWrite) != 0 {
-		usage.CacheWrite = copyCount(part.CacheWrite)
-	}
+	// An explicitly reported zero is distinct from a missing cache measurement.
+	usage.Cached = copyCount(part.Cached)
+	usage.CacheWrite = copyCount(part.CacheWrite)
 	if value(part.Reasoning) != 0 {
 		usage.Reasoning = copyCount(part.Reasoning)
 	}
@@ -117,7 +119,7 @@ func UsageOf(part sdk.Part) *core.TokenUsage {
 	return usage
 }
 func WithCost(usage *core.TokenUsage, price *sdk.ModelPrice) *core.TokenUsage {
-	if usage == nil || usage.Cost != nil || price == nil {
+	if usage == nil || usage.Cost != nil || price == nil || usage.MissingInput || usage.MissingOutput || usage.PartialUsage {
 		return usage
 	}
 	value := func(pointer *int64) int64 {

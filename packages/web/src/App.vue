@@ -158,6 +158,7 @@ const ArtifactsOverview = defineAsyncView(() => import('./artifacts/ArtifactsOve
 const PulseView = defineAsyncView(() => import('./pulse/PulseView.vue'))
 const ArtifactGallery = defineAsyncView(() => import('./artifacts/ArtifactGallery.vue'))
 const TraceView = defineAsyncView(() => import('./trace/TraceView.vue'))
+const UsageView = defineAsyncView(() => import('./usage/UsageView.vue'))
 
 // Modal dialogs and secondary overlays are loaded lazily on first use.
 const DuoSafeAreaRail = defineAsyncComponent(() => import('./components/DuoSafeAreaRail.vue'))
@@ -259,6 +260,12 @@ onScopeDispose(
       <DouLayoutMain v-if="unauthorized" class="body main">
         <UnauthorizedScreen />
       </DouLayoutMain>
+      <UsageView
+        v-else-if="state.main.kind === 'usage' && panes.coordinatorVisible"
+        class="body"
+        :view="state.main.usage"
+        :narrow="isNarrow"
+      />
       <!-- The trace is a wide table with its details beside it: it takes the whole page. -->
       <TraceView
         v-else-if="state.main.kind === 'trace' && panes.coordinatorVisible"

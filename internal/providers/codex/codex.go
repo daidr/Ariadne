@@ -359,9 +359,17 @@ func tokenValue(value *int64) int64 {
 	}
 	return *value
 }
-func tokenGrowth(now, before *int64) *int64 {
-	return new(max(int64(0), tokenValue(now)-tokenValue(before)))
+
+// A partial update does not reset a cumulative counter it omits.
+func tokenGrowth(now *int64, total **int64) *int64 {
+	if now == nil {
+		return nil
+	}
+	delta := max(int64(0), *now-tokenValue(*total))
+	*total = now
+	return &delta
 }
+
 func (d *codexDriver) notification(method string, raw json.RawMessage) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -520,9 +528,21 @@ func (d *codexDriver) notification(method string, raw json.RawMessage) {
 			return
 		}
 		now := params.TokenUsage.Total
-		usage := agentruntime.Usage{Input: *tokenGrowth(now.Input, d.total.Input), Output: *tokenGrowth(now.Output, d.total.Output), Cached: tokenGrowth(now.Cached, d.total.Cached), CacheWrite: tokenGrowth(now.CacheWrite, d.total.CacheWrite), Reasoning: tokenGrowth(now.Reasoning, d.total.Reasoning), ContextInput: params.TokenUsage.Last.Input}
-		d.total = now
-		if d.started && (usage.Input != 0 || usage.Output != 0 || tokenValue(usage.ContextInput) > 0) {
+		// A first reading can explicitly be zero. Repeating the same totals
+		// just to refresh the context size is not a new billed measurement.
+		first := now.Input != nil && d.total.Input == nil || now.Output != nil && d.total.Output == nil
+		usage := agentruntime.Usage{
+			Input:        tokenValue(tokenGrowth(now.Input, &d.total.Input)),
+			Output:       tokenValue(tokenGrowth(now.Output, &d.total.Output)),
+			Cached:       tokenGrowth(now.Cached, &d.total.Cached),
+			CacheWrite:   tokenGrowth(now.CacheWrite, &d.total.CacheWrite),
+			Reasoning:    tokenGrowth(now.Reasoning, &d.total.Reasoning),
+			ContextInput: params.TokenUsage.Last.Input,
+		}
+		measured := first || usage.Input != 0 || usage.Output != 0
+		if d.started && (measured || tokenValue(usage.ContextInput) > 0) {
+			usage.InputReported = measured && now.Input != nil
+			usage.OutputReported = measured && now.Output != nil
 			if usage.Output > 0 {
 				if d.awaitingPrevStepUsage && !d.stepSawModelOutput {
 					usage.StepOutput = new(int64(0))

@@ -7,9 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/daidr/Ariadne/internal/core"
 	"github.com/daidr/Ariadne/internal/models"
+	"github.com/daidr/Ariadne/internal/providers/openai"
 	"github.com/daidr/Ariadne/internal/searches"
 	"github.com/daidr/Ariadne/internal/settings"
 	"github.com/daidr/Ariadne/sdk"
@@ -19,7 +21,7 @@ func TestWebSearchPluginPriorityAndModelFallback(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	home := t.TempDir()
-	repo, err := core.Open(ctx, core.Options{Path: ":memory:"})
+	repo, err := core.Open(ctx, core.Options{Path: ":memory:", Now: func() time.Time { return time.UnixMilli(123) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,6 +75,7 @@ func TestWebSearchPluginPriorityAndModelFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	details := ""
 	modelRegistry := models.New()
 	if _, err := modelRegistry.Register(sdk.ModelProvider{
 		Info: sdk.ModelProviderInfo{
@@ -84,8 +87,13 @@ func TestWebSearchPluginPriorityAndModelFallback(t *testing.T) {
 		},
 		Search: func(_ context.Context, _ map[string]any, req sdk.SearchRequest) (sdk.SearchAnswer, error) {
 			calls = append(calls, "model:"+req.Model)
+			answer, err := openai.ReadSearch([]byte(`{"usage":{"input_tokens":50,"output_tokens":10`+details+`}}`), 1)
+			if err != nil {
+				return sdk.SearchAnswer{}, err
+			}
 			return sdk.SearchAnswer{
 				Text:    "Model summary",
+				Usage:   answer.Usage,
 				Sources: []sdk.SearchResult{{Title: "Model Hit", URL: "https://model.test", Snippet: req.Query}},
 			}, nil
 		},
@@ -166,5 +174,21 @@ func TestWebSearchPluginPriorityAndModelFallback(t *testing.T) {
 	}
 	if strings.Join(calls, ",") != "tavily:tvly-key,model:gpt-test" {
 		t.Fatalf("calls = %v, want tavily then model", calls)
+	}
+	// Search and ordinary requests for this model must use the same filter key.
+	details = `,"input_tokens_details":{"cached_tokens":0}`
+	if _, err := entry.run(ctx, args{"query": "zero hits"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.RecordStep(ctx, project.CoordinatorID, turnID, core.Step{Input: core.StepInput{Call: `{"model":"gpt-test"}`}, Usage: &core.TokenUsage{Input: 100, Output: 5, Cached: new(int64(50))}}); err != nil {
+		t.Fatal(err)
+	}
+	q := core.UsageQuery{Bounds: []int64{0, 1000}, Group: "model", Model: &resolvedModel.Model}
+	report, err := repo.GetUsage(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Models) != 1 || report.Models[0] != "gpt-test" || report.Summary.Input != 200 || report.Summary.MissingCache != 1 || report.Summary.Count != 3 {
+		t.Fatalf("inconsistent search coverage or model: %+v", report)
 	}
 }

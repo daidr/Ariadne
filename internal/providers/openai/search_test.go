@@ -42,7 +42,7 @@ func TestModelsAndSearch(t *testing.T) {
 		t.Fatalf("models: %v, %v", models, err)
 	}
 	answer, err := provider.Search(t.Context(), settings, sdk.SearchRequest{Model: "m", Query: "问题", Limit: 5})
-	if err != nil || answer.Text != "答案" || len(answer.Sources) != 2 || answer.Sources[0].Title != "B" || answer.Sources[1].URL != "https://a.example" || answer.Usage.Cached != 5 {
+	if err != nil || answer.Text != "答案" || len(answer.Sources) != 2 || answer.Sources[0].Title != "B" || answer.Sources[1].URL != "https://a.example" || answer.Usage == nil || answer.Usage.Cached == nil || *answer.Usage.Cached != 5 {
 		t.Fatalf("search: %+v, %v", answer, err)
 	}
 	if !SearchAvailable(Settings{BaseURL: "https://api.openai.com/v1"}) || SearchAvailable(settings) || SearchAvailable(Settings{BaseURL: "https://api.openai.com.attacker.invalid/v1"}) {

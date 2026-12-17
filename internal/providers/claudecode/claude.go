@@ -173,10 +173,10 @@ func Kind(bridge *agentruntime.ToolBridge) agentruntime.Kind {
 }
 
 type claudeAPIUsage struct {
-	Input         int64 `json:"input_tokens"`
-	Output        int64 `json:"output_tokens"`
-	Cached        int64 `json:"cache_read_input_tokens"`
-	CacheWrite    int64 `json:"cache_creation_input_tokens"`
+	Input         *int64 `json:"input_tokens"`
+	Output        *int64 `json:"output_tokens"`
+	Cached        *int64 `json:"cache_read_input_tokens"`
+	CacheWrite    *int64 `json:"cache_creation_input_tokens"`
 	OutputDetails struct {
 		Thinking int64 `json:"thinking_tokens"`
 	} `json:"output_tokens_details"`
@@ -184,7 +184,21 @@ type claudeAPIUsage struct {
 type claudeTokens [5]int64
 
 func claudeUsage(usage claudeAPIUsage) claudeTokens {
-	return claudeTokens{usage.Input + usage.Cached + usage.CacheWrite, usage.Output, usage.Cached, usage.CacheWrite, usage.OutputDetails.Thinking}
+	totals := claudeTokens{4: usage.OutputDetails.Thinking}
+	if usage.Input != nil {
+		totals[0] = *usage.Input
+	}
+	if usage.Output != nil {
+		totals[1] = *usage.Output
+	}
+	if usage.Cached != nil {
+		totals[2] = *usage.Cached
+	}
+	if usage.CacheWrite != nil {
+		totals[3] = *usage.CacheWrite
+	}
+	totals[0] += totals[2] + totals[3]
+	return totals
 }
 
 type claudeDriver struct {
@@ -240,7 +254,7 @@ func (d *claudeDriver) now() time.Time {
 	return time.Now()
 }
 
-func (d *claudeDriver) count(now, before claudeTokens, contextInput, stepOutput *int64) claudeTokens {
+func (d *claudeDriver) count(now, before claudeTokens, raw claudeAPIUsage, contextInput, stepOutput *int64) claudeTokens {
 	var grew claudeTokens
 	any := false
 	for i := range grew {
@@ -248,8 +262,18 @@ func (d *claudeDriver) count(now, before claudeTokens, contextInput, stepOutput 
 		d.turn[i] += grew[i]
 		any = any || grew[i] != 0
 	}
-	if any {
-		d.ctx.Emit(agentruntime.Event{Type: "usage", Usage: agentruntime.Usage{Input: grew[0], Output: grew[1], StepOutput: stepOutput, ContextInput: contextInput, Cached: new(grew[2]), CacheWrite: new(grew[3]), Reasoning: new(grew[4])}})
+	if any || now == (claudeTokens{}) && (raw.Input != nil || raw.Output != nil) {
+		u := agentruntime.Usage{
+			Input: grew[0], Output: grew[1], InputReported: raw.Input != nil, OutputReported: raw.Output != nil,
+			StepOutput: stepOutput, ContextInput: contextInput, Reasoning: new(grew[4]),
+		}
+		if raw.Cached != nil {
+			u.Cached = new(grew[2])
+		}
+		if raw.CacheWrite != nil {
+			u.CacheWrite = new(grew[3])
+		}
+		d.ctx.Emit(agentruntime.Event{Type: "usage", Usage: u})
 	}
 	return grew
 }
@@ -283,7 +307,7 @@ func (d *claudeDriver) recordMessageUsage(id string, raw claudeAPIUsage, nonStep
 		stepOutput = &total
 		d.msgDeferredOut = 0
 	}
-	grew := d.count(now, prev, contextInput, stepOutput)
+	grew := d.count(now, prev, raw, contextInput, stepOutput)
 	d.seen[id] = now
 	return grew, nil
 }
@@ -505,7 +529,7 @@ func (d *claudeDriver) onLine(data []byte) error {
 				total := grewOut + d.msgDeferredOut
 				stepOutput = &total
 			}
-			d.count(now, d.turn, nil, stepOutput)
+			d.count(now, d.turn, *line.Usage, nil, stepOutput)
 		}
 		d.turn = claudeTokens{}
 		d.turnSteps = 0

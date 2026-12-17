@@ -1049,6 +1049,7 @@ export const api = {
     domain2Api.getProject(id, since),
   getProjectActivity: (id: string, signal: AbortSignal) =>
     domain2Api.getProjectActivity(id, signal),
+  getUsage: domain2Api.getUsage,
   getPulse: (params?: GetPulseParams) => domain2Api.getPulse(params),
   /**
    * The newest messages, the page before `before`, or everything from `from` on. With

@@ -29,6 +29,8 @@ message TokenUsageTotals {
   int64 cache_write = 4 [jstype = JS_NUMBER];
   int64 reasoning = 5 [jstype = JS_NUMBER];
   map<string, double> cost = 6;
+  bool incomplete_tokens = 7;
+  bool incomplete_cache = 8;
 }
 
 message TodoProgress {

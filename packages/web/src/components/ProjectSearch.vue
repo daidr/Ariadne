@@ -13,6 +13,7 @@ import {
 } from 'dou-ui'
 import {
   ActivityIcon,
+  BarChartIncreasingIcon,
   CoinsIcon,
   DownloadIcon,
   FolderCogIcon,
@@ -35,6 +36,7 @@ import { locale, t } from '../i18n'
 import {
   exportProject,
   openGallery,
+  openUsage,
   openMain,
   openProject,
   openProjectArtifact,
@@ -189,6 +191,10 @@ const actions = computed(() => {
     : []
   return new Map<string, Action>([
     ['gallery', { label: t('gallery.open'), icon: LayoutGridIcon, run: openGallery }],
+    [
+      'usage-analysis',
+      { label: t('insights.title'), icon: BarChartIncreasingIcon, run: () => openUsage() },
+    ],
     ['newProject', { label: t('nav.newProject'), icon: PlusIcon, run: startNewProject }],
     ...own,
     ['settings', { label: t('settings.open'), icon: SettingsIcon, run: () => openSettings() }],

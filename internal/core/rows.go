@@ -81,5 +81,12 @@ func usage(row record) map[string]any {
 		}
 		return row[key]
 	}
-	return map[string]any{"input": value("input_tokens"), "output": value("output_tokens"), "cached": value("cached_tokens"), "cacheWrite": value("cache_write_tokens"), "reasoning": value("reasoning_tokens"), "cost": map[string]any{"USD": value("cost_usd"), "CNY": value("cost_cny")}}
+	totals := map[string]any{"input": value("input_tokens"), "output": value("output_tokens"), "cached": value("cached_tokens"), "cacheWrite": value("cache_write_tokens"), "reasoning": value("reasoning_tokens"), "cost": map[string]any{"USD": value("cost_usd"), "CNY": value("cost_cny")}}
+	if row.flag("incomplete_tokens") {
+		totals["incompleteTokens"] = true
+	}
+	if row.flag("incomplete_cache") {
+		totals["incompleteCache"] = true
+	}
+	return totals
 }

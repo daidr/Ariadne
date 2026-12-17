@@ -388,6 +388,8 @@ func toProtoTokenUsageTotals(raw map[string]any) *ariadnev1.TokenUsageTotals {
 	totals.Cached = protoInt64(raw["cached"])
 	totals.CacheWrite = protoInt64(raw["cacheWrite"])
 	totals.Reasoning = protoInt64(raw["reasoning"])
+	totals.IncompleteTokens = raw["incompleteTokens"] == true
+	totals.IncompleteCache = raw["incompleteCache"] == true
 	if cost := protoMap(raw["cost"]); len(cost) > 0 {
 		totals.Cost = make(map[string]float64, len(cost))
 		for k, v := range cost {

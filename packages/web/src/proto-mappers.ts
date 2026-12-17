@@ -131,6 +131,8 @@ export function fromProtoUsageTotals(usage?: ProtoTokenUsageTotals): UsageTotals
     cached: Number(usage?.cached ?? 0),
     cacheWrite: Number(usage?.cacheWrite ?? 0),
     reasoning: Number(usage?.reasoning ?? 0),
+    ...(usage?.incompleteTokens && { incompleteTokens: true }),
+    ...(usage?.incompleteCache && { incompleteCache: true }),
     cost,
   }
 }

@@ -146,7 +146,7 @@ func (turn *turn) webSearch(project core.ProjectView, model *settings.ResolvedMo
 					var usage *core.TokenUsage
 					if answer.Usage != nil {
 						value := answer.Usage
-						usage = &core.TokenUsage{Input: value.Input, Output: value.Output, Cached: &value.Cached, CacheWrite: &value.CacheWrite}
+						usage = modelstep.UsageOf(sdk.Part{Input: value.Input, Output: value.Output, Cached: value.Cached, CacheWrite: value.CacheWrite})
 					}
 					var price *sdk.ModelPrice
 					if candidate.Price != nil {
@@ -154,7 +154,7 @@ func (turn *turn) webSearch(project core.ProjectView, model *settings.ResolvedMo
 						data, _ := json.Marshal(candidate.Price)
 						_ = json.Unmarshal(data, price)
 					}
-					if err := turn.Repository.RecordSearch(ctx, turn.conversation.ID, turn.id, candidate.Label, modelstep.WithCost(usage, price)); err != nil {
+					if err := turn.Repository.RecordSearch(ctx, turn.conversation.ID, turn.id, candidate.Label, candidate.Model, modelstep.WithCost(usage, price)); err != nil {
 						return "", err
 					}
 					if answer.Text != "" || len(answer.Sources) > 0 {

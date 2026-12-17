@@ -105,7 +105,7 @@ func ReadSearch(data []byte, limit int) (sdk.SearchAnswer, error) {
 	}
 	answer.Sources = answer.Sources[:min(max(limit, 0), len(answer.Sources))]
 	if usage := response.Usage; usage != nil {
-		answer.Usage = &sdk.SearchUsage{Input: usage.Input + usage.CacheWrite + usage.Cached, Output: usage.Output, Cached: usage.Cached, CacheWrite: usage.CacheWrite}
+		answer.Usage = &sdk.SearchUsage{Input: usage.totalInput(), Output: usage.Output, Cached: usage.Cached, CacheWrite: usage.CacheWrite}
 	}
 	return answer, nil
 }

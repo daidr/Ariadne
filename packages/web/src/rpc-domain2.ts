@@ -1,3 +1,4 @@
+import { usageReport, type UsageQuery } from './usage/report'
 import type {
   AllNeedsMeItem,
   AllNeedsMeResult,
@@ -283,6 +284,8 @@ function fromProtoUsageTotals(usage?: ProjectUsageTotals): UsageTotals {
     cached: usage ? Number(usage.cached) : 0,
     cacheWrite: usage ? Number(usage.cacheWrite) : 0,
     reasoning: usage ? Number(usage.reasoning) : 0,
+    ...(usage?.incompleteTokens && { incompleteTokens: true }),
+    ...(usage?.incompleteCache && { incompleteCache: true }),
     cost,
   }
 }
@@ -1518,6 +1521,20 @@ export function createDomain2Api(transport: Transport = rpcTransport) {
             : {}),
         })),
       }
+    },
+
+    async getUsage(query: UsageQuery, signal?: AbortSignal) {
+      const { bounds, through, ...params } = query
+      return usageReport(
+        await clients.projects.getUsage(
+          {
+            ...params,
+            bounds: bounds.map((value) => BigInt(value)),
+            through: BigInt(through ?? 0),
+          },
+          { signal },
+        ),
+      )
     },
 
     async getPulse(params: GetPulseParams = {}): Promise<PulseSnapshot> {

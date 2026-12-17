@@ -329,11 +329,19 @@ function discardAndClose() {
   state.projectSettingsOpen = false
 }
 
+// A history navigation can close and reopen the dialog within one tick.
+// Track the project too, and ignore late reads for a previous form.
+const targetId = computed(() =>
+  state.projectSettingsOpen && state.currentId === state.detail?.project.id
+    ? state.currentId
+    : null,
+)
 watch(
-  () => state.projectSettingsOpen,
-  async (open) => {
-    if (!open) {
-      if (!hasUnsavedChanges.value) {
+  targetId,
+  async (id, _, onCleanup) => {
+    saving.value = false
+    if (!id) {
+      if (loadedProjectId.value !== state.currentId || !hasUnsavedChanges.value) {
         loadedProjectId.value = null
         savedSnapshot.value = ''
         settings.value = null
@@ -343,10 +351,15 @@ watch(
     }
     const project = state.detail?.project
     if (!project) return
-    if (loadedProjectId.value === project.id && settings.value && hasUnsavedChanges.value) {
+    if (loadedProjectId.value === id && settings.value && hasUnsavedChanges.value) {
       now.value = Date.now()
       return
     }
+    let stale = false
+    onCleanup(() => {
+      stale = true
+    })
+    loadedProjectId.value = null
     error.value = null
     settings.value = null
     savedSnapshot.value = ''
@@ -358,6 +371,7 @@ watch(
         api.getMcpSettings().catch(() => ({ servers: [] as McpServerView[] })),
         api.getConcurrency().catch(() => null),
       ])
+      if (stale || targetId.value !== id) return
       if (concurrency) totalSlots.value = concurrency.slots
       settings.value = structuredClone(view.settings)
       hostedMerge.value = view.hostedMerge
@@ -374,6 +388,7 @@ watch(
       loadedProjectId.value = project.id
       savedSnapshot.value = currentSnapshot()
     } catch (cause) {
+      if (stale || targetId.value !== id) return
       error.value = cause instanceof ApiError ? tm(cause.localized) : String(cause)
     }
   },
@@ -394,44 +409,50 @@ function removeRoutine(id: string) {
 }
 
 async function save() {
-  if (!settings.value) return
+  const projectId = loadedProjectId.value
+  const draft = settings.value
+  if (!projectId || projectId !== targetId.value || !draft || saving.value) return
+  const current = () => draft === settings.value && projectId === targetId.value
   saving.value = true
   error.value = null
-  // The source first: one refused keeps the dialog open on it.
-  if (source.value && !(await source.value.save())) {
-    tab.value = 'source'
-    saving.value = false
-    return
-  }
-  const { workspace } = settings.value
-  const auto = {
-    setup: workspace.auto.setup && setup.value.trim() === found.setup,
-    check: workspace.auto.check && check.value.trim() === found.check,
-  }
-  const next: ProjectSettings = {
-    ...settings.value,
-    workspace: {
-      ...workspace,
-      auto,
-      setup: auto.setup ? '' : setup.value,
-      check: auto.check ? '' : check.value,
-    },
-    routines:
-      JSON.stringify(settings.value.routines) === loadedRoutines
-        ? (state.detail?.project.settings.routines ?? settings.value.routines)
-        : // One left without words does nothing; it goes rather than failing the save.
-          settings.value.routines.filter((routine) => routine.prompt.trim()),
-  }
-  error.value = await saveProjectSettings(
-    { settings: next, env: pairsInput(env.value) },
-    null,
-    mcp.value,
-  )
-  saving.value = false
-  if (!error.value) {
-    loadedProjectId.value = null
-    savedSnapshot.value = ''
-    state.projectSettingsOpen = false
+  try {
+    const sourcesSaved = !source.value || (await source.value.save())
+    if (!current()) return
+    if (!sourcesSaved) {
+      tab.value = 'source'
+      return
+    }
+    const { workspace } = draft
+    const auto = {
+      setup: workspace.auto.setup && setup.value.trim() === found.setup,
+      check: workspace.auto.check && check.value.trim() === found.check,
+    }
+    const next: ProjectSettings = {
+      ...draft,
+      workspace: {
+        ...workspace,
+        auto,
+        setup: auto.setup ? '' : setup.value,
+        check: auto.check ? '' : check.value,
+      },
+      routines:
+        JSON.stringify(draft.routines) === loadedRoutines
+          ? (state.detail?.project.settings.routines ?? draft.routines)
+          : // One left without words does nothing; it goes rather than failing the save.
+            draft.routines.filter((routine) => routine.prompt.trim()),
+    }
+
+    const problem = await saveProjectSettings(
+      projectId,
+      { settings: next, env: pairsInput(env.value) },
+      null,
+      mcp.value,
+    )
+    if (!current()) return
+    error.value = problem
+    if (!problem) discardAndClose()
+  } finally {
+    if (draft === settings.value) saving.value = false
   }
 }
 </script>
@@ -449,7 +470,7 @@ async function save() {
   >
     <div :class="['project-settings-body', { 'is-fullscreen': fullscreen }]">
       <DouTabs
-        v-if="settings"
+        v-if="settings && loadedProjectId === state.currentId"
         v-model="tab"
         :placement="tabsPlacement"
         :height="tabsHeight"
@@ -697,7 +718,12 @@ async function save() {
       <DouButton v-if="!showSaveFooter" @click="close">{{ t('view.close') }}</DouButton>
       <template v-else>
         <DouButton variant="ghost" @click="discardAndClose">{{ t('settings.cancel') }}</DouButton>
-        <DouButton tone="primary" :loading="saving" :disabled="!settings" @click="save">
+        <DouButton
+          tone="primary"
+          :loading="saving"
+          :disabled="!settings || loadedProjectId !== targetId"
+          @click="save"
+        >
           {{ t('settings.save') }}
         </DouButton>
       </template>

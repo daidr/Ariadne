@@ -116,6 +116,8 @@ CREATE TABLE conversations (
       cached_tokens INTEGER NOT NULL DEFAULT 0,
       cache_write_tokens INTEGER NOT NULL DEFAULT 0,
       reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+      incomplete_tokens INTEGER NOT NULL DEFAULT 0,
+      incomplete_cache INTEGER NOT NULL DEFAULT 0,
       cost_usd REAL NOT NULL DEFAULT 0,
       cost_cny REAL NOT NULL DEFAULT 0,
       context_tokens INTEGER NOT NULL DEFAULT 0,
@@ -299,6 +301,54 @@ CREATE TABLE prompts (
       content TEXT NOT NULL,
       PRIMARY KEY (project_id, hash)
     );
+
+-- Stable turn numbers and trace bounds, even when only a slice of a day is shown.
+CREATE TABLE usage_turns (
+      seq INTEGER PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      conversation_id TEXT NOT NULL,
+      turn_id TEXT NOT NULL,
+      ordinal INTEGER NOT NULL,
+      end_seq INTEGER
+    );
+
+CREATE INDEX usage_turns_conversation ON usage_turns (project_id, conversation_id, seq);
+
+-- One row per accounted request, retry or completed tool. Never copy prompts or results.
+CREATE TABLE usage_activity (
+      seq INTEGER PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      conversation_id TEXT NOT NULL,
+      turn_seq INTEGER,
+      at INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      model TEXT NOT NULL,
+      input INTEGER,
+      output INTEGER,
+      cached INTEGER,
+      cache_write INTEGER,
+      reasoning INTEGER,
+      currency TEXT,
+      amount REAL,
+      duration_ms INTEGER,
+      tool TEXT,
+      failed INTEGER,
+      trace_key TEXT,
+      missing_cache INTEGER NOT NULL DEFAULT 0,
+      partial_usage INTEGER NOT NULL DEFAULT 0
+    );
+
+CREATE INDEX usage_time ON usage_activity (at);
+CREATE INDEX usage_project_time ON usage_activity (project_id, at);
+CREATE INDEX usage_conversation_time ON usage_activity (conversation_id, at);
+-- Only open turns need a mapping. A tool completion can then find its
+-- initiating step without reparsing any arguments, prompt or output.
+CREATE TABLE usage_tool_calls (
+      turn_seq INTEGER NOT NULL,
+      call_id TEXT NOT NULL,
+      step_seq INTEGER NOT NULL,
+      PRIMARY KEY (turn_seq, call_id)
+    ) WITHOUT ROWID;
 
 CREATE TABLE pulse_markers (
       seq INTEGER PRIMARY KEY,

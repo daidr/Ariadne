@@ -279,7 +279,7 @@ func TestACPMidTurnUsageBeforeFirstMessage(t *testing.T) {
 	if call == nil || call.Name != "read_file" {
 		t.Fatalf("expected tool-call read_file before first message, got %+v", first)
 	}
-	if firstUsage == nil || tokenValue(firstUsage.ContextInput) != 42000 || tokenValue(firstUsage.Input) != 0 || tokenValue(firstUsage.Output) != 0 {
+	if firstUsage == nil || tokenValue(firstUsage.ContextInput) != 42000 || firstUsage.Input != nil || firstUsage.Output != nil {
 		t.Fatalf("expected mid-turn context usage on tool-call step, got %+v", firstUsage)
 	}
 
@@ -370,6 +370,30 @@ func TestACPStatelessSummaryStaysWithinSinglePromptBudget(t *testing.T) {
 	}
 	if !strings.Contains(promptText, "RESULT_80") || !strings.Contains(promptText, "SUMMARY_REQUEST_TAIL_MARKER") {
 		t.Fatal("newest tool result or tail summarisation instruction was dropped")
+	}
+}
+
+func TestACPIndependentSettlements(t *testing.T) {
+	for _, tt := range []struct {
+		name                  string
+		old                   TurnUsage
+		output                int64
+		partial, missingCache bool
+	}{
+		{"output only", TurnUsage{Output: new(int64(20))}, 25, true, true},
+		{"zero output only", TurnUsage{Output: new(int64(0))}, 5, true, true},
+		{"zero input only", TurnUsage{Input: new(int64(0))}, 5, true, false},
+		{"reported zeros", TurnUsage{Input: new(int64(0)), Output: new(int64(0))}, 5, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := &acpDriver{}
+			d.recordSettledUsageLocked(&tt.old)
+			d.recordSettledUsageLocked(&TurnUsage{Input: new(int64(100)), Output: new(int64(5)), Cached: new(int64(40))})
+			u := d.DrainUsage()
+			if u == nil || u.Input != 100 || u.Output != tt.output || tokenValue(u.Cached) != 40 || u.PartialUsage != tt.partial || u.MissingCache != tt.missingCache {
+				t.Fatalf("unexpected merged bill: %+v", u)
+			}
+		})
 	}
 }
 

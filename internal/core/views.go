@@ -203,7 +203,7 @@ func threadArchivedAt(row record, stage string, activeAt, at int64) bool {
 
 const threadSelect = `SELECT t.*, c.turn_id, c.pending_seq, c.last_outcome, c.last_turn_at,
  c.wait_id, c.input_tokens, c.output_tokens, c.cached_tokens, c.cache_write_tokens,
- c.reasoning_tokens, c.cost_usd, c.cost_cny, c.turn_started_at,
+ c.reasoning_tokens, c.cost_usd, c.cost_cny, c.incomplete_tokens, c.incomplete_cache, c.turn_started_at,
  td.items AS todo_items, td.updated_at AS todo_at,
  (SELECT max(m.created_at) FROM messages m WHERE m.conversation_id = t.id) AS message_at,
  (SELECT e.at FROM events e WHERE e.seq = (SELECT tr.seq FROM transcript tr
@@ -532,12 +532,14 @@ func attentionNeedsItems(attentions []AttentionView, known, asked map[string]boo
 	return items
 }
 
+const projectUsageColumns = `sum(input_tokens) AS input_tokens, sum(output_tokens) AS output_tokens,
+ sum(cached_tokens) AS cached_tokens, sum(cache_write_tokens) AS cache_write_tokens,
+ sum(reasoning_tokens) AS reasoning_tokens, sum(cost_usd) AS cost_usd, sum(cost_cny) AS cost_cny,
+ max(incomplete_tokens) AS incomplete_tokens, max(incomplete_cache) AS incomplete_cache,
+ count(turn_id) AS running_turns`
+
 func toProject(ctx context.Context, db queryer, row record, needs int) (ProjectView, error) {
-	rows, err := records(ctx, db, `SELECT sum(input_tokens) AS input_tokens, sum(output_tokens) AS output_tokens,
-	 sum(cached_tokens) AS cached_tokens, sum(cache_write_tokens) AS cache_write_tokens,
-	 sum(reasoning_tokens) AS reasoning_tokens, sum(cost_usd) AS cost_usd, sum(cost_cny) AS cost_cny,
-	 count(turn_id) AS running_turns
-	 FROM conversations WHERE project_id = ?`, row["id"])
+	rows, err := records(ctx, db, "SELECT "+projectUsageColumns+" FROM conversations WHERE project_id = ?", row["id"])
 	if err != nil {
 		return ProjectView{}, err
 	}
@@ -828,18 +830,11 @@ func (reader Reader) listProjects(ctx context.Context, filterIDsJSON, query stri
 			return nil
 		}
 		var usageRows []record
+		const projectUsage = "SELECT project_id, " + projectUsageColumns + " FROM conversations"
 		if filterIDsJSON == "" {
-			usageRows, err = records(ctx, tx, `SELECT project_id, sum(input_tokens) AS input_tokens, sum(output_tokens) AS output_tokens,
-			 sum(cached_tokens) AS cached_tokens, sum(cache_write_tokens) AS cache_write_tokens,
-			 sum(reasoning_tokens) AS reasoning_tokens, sum(cost_usd) AS cost_usd, sum(cost_cny) AS cost_cny,
-			 count(turn_id) AS running_turns
-			 FROM conversations GROUP BY project_id`)
+			usageRows, err = records(ctx, tx, projectUsage+" GROUP BY project_id")
 		} else {
-			usageRows, err = records(ctx, tx, `SELECT project_id, sum(input_tokens) AS input_tokens, sum(output_tokens) AS output_tokens,
-			 sum(cached_tokens) AS cached_tokens, sum(cache_write_tokens) AS cache_write_tokens,
-			 sum(reasoning_tokens) AS reasoning_tokens, sum(cost_usd) AS cost_usd, sum(cost_cny) AS cost_cny,
-			 count(turn_id) AS running_turns
-			 FROM conversations WHERE project_id IN (SELECT value FROM json_each(?)) GROUP BY project_id`, filterIDsJSON)
+			usageRows, err = records(ctx, tx, projectUsage+" WHERE project_id IN (SELECT value FROM json_each(?)) GROUP BY project_id", filterIDsJSON)
 		}
 		if err != nil {
 			return err

@@ -74,6 +74,8 @@ const (
 	// ProjectServiceRemoveProjectReferenceProcedure is the fully-qualified name of the ProjectService's
 	// RemoveProjectReference RPC.
 	ProjectServiceRemoveProjectReferenceProcedure = "/ariadne.v1.ProjectService/RemoveProjectReference"
+	// ProjectServiceGetUsageProcedure is the fully-qualified name of the ProjectService's GetUsage RPC.
+	ProjectServiceGetUsageProcedure = "/ariadne.v1.ProjectService/GetUsage"
 )
 
 // ProjectServiceClient is a client for the ariadne.v1.ProjectService service.
@@ -92,6 +94,7 @@ type ProjectServiceClient interface {
 	SetFileSources(context.Context, *connect.Request[v1.SetFileSourcesRequest]) (*connect.Response[v1.SetFileSourcesResponse], error)
 	AddProjectReference(context.Context, *connect.Request[v1.AddProjectReferenceRequest]) (*connect.Response[v1.AddProjectReferenceResponse], error)
 	RemoveProjectReference(context.Context, *connect.Request[v1.RemoveProjectReferenceRequest]) (*connect.Response[v1.RemoveProjectReferenceResponse], error)
+	GetUsage(context.Context, *connect.Request[v1.GetUsageRequest]) (*connect.Response[v1.GetUsageResponse], error)
 }
 
 // NewProjectServiceClient constructs a client for the ariadne.v1.ProjectService service. By
@@ -189,6 +192,12 @@ func NewProjectServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(projectServiceMethods.ByName("RemoveProjectReference")),
 			connect.WithClientOptions(opts...),
 		),
+		getUsage: connect.NewClient[v1.GetUsageRequest, v1.GetUsageResponse](
+			httpClient,
+			baseURL+ProjectServiceGetUsageProcedure,
+			connect.WithSchema(projectServiceMethods.ByName("GetUsage")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -208,6 +217,7 @@ type projectServiceClient struct {
 	setFileSources         *connect.Client[v1.SetFileSourcesRequest, v1.SetFileSourcesResponse]
 	addProjectReference    *connect.Client[v1.AddProjectReferenceRequest, v1.AddProjectReferenceResponse]
 	removeProjectReference *connect.Client[v1.RemoveProjectReferenceRequest, v1.RemoveProjectReferenceResponse]
+	getUsage               *connect.Client[v1.GetUsageRequest, v1.GetUsageResponse]
 }
 
 // ListProjects calls ariadne.v1.ProjectService.ListProjects.
@@ -280,6 +290,11 @@ func (c *projectServiceClient) RemoveProjectReference(ctx context.Context, req *
 	return c.removeProjectReference.CallUnary(ctx, req)
 }
 
+// GetUsage calls ariadne.v1.ProjectService.GetUsage.
+func (c *projectServiceClient) GetUsage(ctx context.Context, req *connect.Request[v1.GetUsageRequest]) (*connect.Response[v1.GetUsageResponse], error) {
+	return c.getUsage.CallUnary(ctx, req)
+}
+
 // ProjectServiceHandler is an implementation of the ariadne.v1.ProjectService service.
 type ProjectServiceHandler interface {
 	ListProjects(context.Context, *connect.Request[v1.ListProjectsRequest]) (*connect.Response[v1.ListProjectsResponse], error)
@@ -296,6 +311,7 @@ type ProjectServiceHandler interface {
 	SetFileSources(context.Context, *connect.Request[v1.SetFileSourcesRequest]) (*connect.Response[v1.SetFileSourcesResponse], error)
 	AddProjectReference(context.Context, *connect.Request[v1.AddProjectReferenceRequest]) (*connect.Response[v1.AddProjectReferenceResponse], error)
 	RemoveProjectReference(context.Context, *connect.Request[v1.RemoveProjectReferenceRequest]) (*connect.Response[v1.RemoveProjectReferenceResponse], error)
+	GetUsage(context.Context, *connect.Request[v1.GetUsageRequest]) (*connect.Response[v1.GetUsageResponse], error)
 }
 
 // NewProjectServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -389,6 +405,12 @@ func NewProjectServiceHandler(svc ProjectServiceHandler, opts ...connect.Handler
 		connect.WithSchema(projectServiceMethods.ByName("RemoveProjectReference")),
 		connect.WithHandlerOptions(opts...),
 	)
+	projectServiceGetUsageHandler := connect.NewUnaryHandler(
+		ProjectServiceGetUsageProcedure,
+		svc.GetUsage,
+		connect.WithSchema(projectServiceMethods.ByName("GetUsage")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/ariadne.v1.ProjectService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case ProjectServiceListProjectsProcedure:
@@ -419,6 +441,8 @@ func NewProjectServiceHandler(svc ProjectServiceHandler, opts ...connect.Handler
 			projectServiceAddProjectReferenceHandler.ServeHTTP(w, r)
 		case ProjectServiceRemoveProjectReferenceProcedure:
 			projectServiceRemoveProjectReferenceHandler.ServeHTTP(w, r)
+		case ProjectServiceGetUsageProcedure:
+			projectServiceGetUsageHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -482,4 +506,8 @@ func (UnimplementedProjectServiceHandler) AddProjectReference(context.Context, *
 
 func (UnimplementedProjectServiceHandler) RemoveProjectReference(context.Context, *connect.Request[v1.RemoveProjectReferenceRequest]) (*connect.Response[v1.RemoveProjectReferenceResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ariadne.v1.ProjectService.RemoveProjectReference is not implemented"))
+}
+
+func (UnimplementedProjectServiceHandler) GetUsage(context.Context, *connect.Request[v1.GetUsageRequest]) (*connect.Response[v1.GetUsageResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ariadne.v1.ProjectService.GetUsage is not implemented"))
 }

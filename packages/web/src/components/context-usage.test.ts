@@ -7,6 +7,7 @@ import { api } from '../api'
 import { locale, t } from '../i18n'
 import { emptyConversation, merge, state } from '../store'
 import ContextUsage from './ContextUsage.vue'
+import ProjectUsage from './ProjectUsage.vue'
 import ConversationPanel from './ConversationPanel.vue'
 
 function emptyUsage(): UsageTotals {
@@ -144,6 +145,38 @@ describe('ContextUsage and pre-message thread context display', () => {
     expect(updatedText).toContain(t('usage.total'))
     expect(updatedText).toContain('170k')
     expect(updatedText).toContain(t('usage.hitRate'))
+  })
+
+  test('project and conversation totals retain a merged bill’s lower bound', async () => {
+    const usage = {
+      ...emptyUsage(),
+      input: 100,
+      output: 25,
+      cached: 40,
+      incompleteTokens: true,
+      incompleteCache: true,
+    }
+    state.detail!.project.usage = usage
+    state.detail!.threads[0]!.usage = usage
+    const project = mount(ProjectUsage)
+    wrappers.push(project)
+    expect(project.findAll('.usage-rows .usage-value').map((el) => el.text())).toEqual([
+      '1',
+      '≥ 125',
+      '—',
+      '≥ 125',
+    ])
+    expect(project.find('.usage-share').exists()).toBe(false)
+    expect(project.text()).not.toContain(t('usage.cacheRead'))
+    const popover = mount(ContextUsage, {
+      props: { used: 100, total: 2000, compactions: 0, usage },
+      attachTo: document.body,
+    })
+    wrappers.push(popover)
+    await popover.get('button').trigger('click')
+    await nextTick()
+    expect(document.body.textContent).toContain('≥ 125')
+    expect(document.body.textContent).not.toContain('40%')
   })
 
   test('shows context usage in thread composer before the model sends its first visible message', async () => {

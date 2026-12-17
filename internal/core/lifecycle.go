@@ -25,13 +25,14 @@ func (LifecycleProjection) Forget(ctx context.Context, tx *sql.Tx, projectID str
 		"DELETE FROM artifact_feedback WHERE artifact_id IN (SELECT id FROM artifacts WHERE project_id = ?)",
 		"DELETE FROM artifact_versions WHERE artifact_id IN (SELECT id FROM artifacts WHERE project_id = ?)",
 		"DELETE FROM search_text WHERE rowid IN (SELECT id FROM search_docs WHERE project_id = ?)",
+		"DELETE FROM usage_tool_calls WHERE turn_seq IN (SELECT seq FROM usage_turns WHERE project_id = ?)",
 	} {
 		if _, err := tx.ExecContext(ctx, query, projectID); err != nil {
 			return err
 		}
 	}
 	// Only the application's known tables are touched, preserving plugin tables.
-	for _, table := range []string{"artifacts", "artifact_shared", "attentions", "issue_writes", "messages", "notices", "memories", "todos", "conversations", "plan_edges", "plan_node_issues", "plan_nodes", "plan_proposals", "plan_revisions", "pulse_markers", "pulse_spans", "reviews", "search_dirty", "search_docs", "transcript", "prompts", "thread_repo_baselines", "threads", "files"} {
+	for _, table := range []string{"artifacts", "artifact_shared", "attentions", "issue_writes", "messages", "notices", "memories", "todos", "conversations", "plan_edges", "plan_node_issues", "plan_nodes", "plan_proposals", "plan_revisions", "pulse_markers", "pulse_spans", "usage_activity", "usage_turns", "reviews", "search_dirty", "search_docs", "transcript", "prompts", "thread_repo_baselines", "threads", "files"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE project_id = ?", projectID); err != nil {
 			return err
 		}
@@ -354,6 +355,18 @@ func pendingUserAfterSQL(through string) string {
 		ELSE ` + pendingUserFromSQL(through+" + 1") + ` END`
 }
 
+// The lifetime counters must retain gaps too. A later complete request can
+// increase their lower bounds but cannot make a missing measurement known.
+func usageGaps(u object, legacySearch bool) (tokens, cache int) {
+	input, known := number(u["input"])
+	cached, read := number(u["cached"])
+	written, _ := number(u["cacheWrite"])
+	missingInput := !known || u.yes("missingInput")
+	tokens = boolean(missingInput || u["output"] == nil || u.yes("missingOutput") || u.yes("partialUsage"))
+	cache = boolean(missingInput || u.yes("missingCache") || input > 0 && (!read || legacySearch && cached == 0) || cached+written > input)
+	return
+}
+
 func conversationEvent(w *projectionWriter, e eventstore.Event, d object) {
 	id := d["conversationId"]
 	u := d.obj("usage")
@@ -377,6 +390,7 @@ func conversationEvent(w *projectionWriter, e eventstore.Event, d object) {
 			status = activity(d.str("text"))
 		}
 		ctxTokens, hasContext := contextTokens(u)
+		tokensGap, cacheGap := usageGaps(u, false)
 		w.run(`UPDATE conversations SET
 		 pending_is_user = `+pendingUserAfterSQL("?1")+`,
 		 pending_since = CASE WHEN pending_seq <= ?1 THEN 0 ELSE max(pending_since, ?1 + 1) END,
@@ -386,7 +400,8 @@ func conversationEvent(w *projectionWriter, e eventstore.Event, d object) {
 		 cached_tokens = cached_tokens + ?7, cache_write_tokens = cache_write_tokens + ?8,
 		 reasoning_tokens = reasoning_tokens + ?9, cost_usd = cost_usd + ?10, cost_cny = cost_cny + ?11,
 		 context_tokens = CASE WHEN ?5 THEN ?12 ELSE context_tokens END,
-		 activity = coalesce(?6, activity) WHERE id = ?4`, d["sawSeq"], u.number("input"), u.number("output"), id, boolean(hasContext), status, u.number("cached"), u.number("cacheWrite"), u.number("reasoning"), cost(u, "USD"), cost(u, "CNY"), ctxTokens)
+		 incomplete_tokens = max(incomplete_tokens,?13), incomplete_cache = max(incomplete_cache,?14),
+		 activity = coalesce(?6, activity) WHERE id = ?4`, d["sawSeq"], u.number("input"), u.number("output"), id, boolean(hasContext), status, u.number("cached"), u.number("cacheWrite"), u.number("reasoning"), cost(u, "USD"), cost(u, "CNY"), ctxTokens, tokensGap, cacheGap)
 		touchThread(w, e.Seq, id)
 	case "conversation.model_fallback":
 		w.run("UPDATE conversations SET model = ?, fallback = 1 WHERE id = ? AND turn_id = ?", d["to"], id, d["turnId"])
@@ -400,7 +415,13 @@ func conversationEvent(w *projectionWriter, e eventstore.Event, d object) {
 		if e.Type == "conversation.compacted" {
 			w.run("UPDATE conversations SET compactions = compactions + 1 WHERE id = ?", id)
 		}
-		w.run("UPDATE conversations SET input_tokens = input_tokens + ?, output_tokens = output_tokens + ?, cached_tokens = cached_tokens + ?, cache_write_tokens = cache_write_tokens + ?, reasoning_tokens = reasoning_tokens + ?, cost_usd = cost_usd + ?, cost_cny = cost_cny + ? WHERE id = ?", u.number("input"), u.number("output"), u.number("cached"), u.number("cacheWrite"), u.number("reasoning"), cost(u, "USD"), cost(u, "CNY"), id)
+		_, current := d["modelId"]
+		tokensGap, cacheGap := usageGaps(u, e.Type == "search.answered" && !current)
+		w.run(`UPDATE conversations SET input_tokens = input_tokens + ?, output_tokens = output_tokens + ?,
+ cached_tokens = cached_tokens + ?, cache_write_tokens = cache_write_tokens + ?, reasoning_tokens = reasoning_tokens + ?,
+ cost_usd = cost_usd + ?, cost_cny = cost_cny + ?,
+ incomplete_tokens=max(incomplete_tokens,?), incomplete_cache=max(incomplete_cache,?) WHERE id = ?`,
+			u.number("input"), u.number("output"), u.number("cached"), u.number("cacheWrite"), u.number("reasoning"), cost(u, "USD"), cost(u, "CNY"), tokensGap, cacheGap, id)
 		touchThread(w, e.Seq, id)
 	case "turn.finished":
 		end := "turn_id = NULL, turn_started_at = NULL, activity = NULL, last_outcome = ?, last_error = ?"

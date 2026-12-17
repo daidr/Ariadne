@@ -901,12 +901,13 @@ func toProtoUsageTotals(raw map[string]any) *ariadnev1.ProjectUsageTotals {
 		}
 	}
 	return &ariadnev1.ProjectUsageTotals{
-		Input:      anyInt64(raw["input"]),
-		Output:     anyInt64(raw["output"]),
-		Cached:     anyInt64(raw["cached"]),
-		CacheWrite: anyInt64(raw["cacheWrite"]),
-		Reasoning:  anyInt64(raw["reasoning"]),
-		Cost:       cost,
+		Input:            anyInt64(raw["input"]),
+		Output:           anyInt64(raw["output"]),
+		Cached:           anyInt64(raw["cached"]),
+		CacheWrite:       anyInt64(raw["cacheWrite"]),
+		Reasoning:        anyInt64(raw["reasoning"]),
+		IncompleteTokens: raw["incompleteTokens"] == true, IncompleteCache: raw["incompleteCache"] == true,
+		Cost: cost,
 	}
 }
 

@@ -19,14 +19,20 @@ type Cost struct {
 	Currency string  `json:"currency"`
 }
 type TokenUsage struct {
-	Input        int64  `json:"input"`
-	Output       int64  `json:"output"`
-	StepOutput   *int64 `json:"stepOutput,omitempty"`
-	ContextInput *int64 `json:"contextInput,omitempty"`
-	Cached       *int64 `json:"cached,omitempty"`
-	CacheWrite   *int64 `json:"cacheWrite,omitempty"`
-	Reasoning    *int64 `json:"reasoning,omitempty"`
-	Cost         *Cost  `json:"cost,omitempty"`
+	// Preserve the numeric fields used by existing event readers. A provider
+	// can omit either counter, or report only part of an aggregate's hits.
+	MissingInput  bool   `json:"missingInput,omitempty"`
+	MissingOutput bool   `json:"missingOutput,omitempty"`
+	MissingCache  bool   `json:"missingCache,omitempty"`
+	PartialUsage  bool   `json:"partialUsage,omitempty"`
+	Input         int64  `json:"input"`
+	Output        int64  `json:"output"`
+	StepOutput    *int64 `json:"stepOutput,omitempty"`
+	ContextInput  *int64 `json:"contextInput,omitempty"`
+	Cached        *int64 `json:"cached,omitempty"`
+	CacheWrite    *int64 `json:"cacheWrite,omitempty"`
+	Reasoning     *int64 `json:"reasoning,omitempty"`
+	Cost          *Cost  `json:"cost,omitempty"`
 }
 type CallTiming struct {
 	StartedAt     int64  `json:"startedAt"`
@@ -210,9 +216,9 @@ func (repo *Repository) RecordModelFailure(ctx context.Context, id, turnID strin
 		return appendChanges(tx, projectID, append(keeper.pieces, change{"conversation.model_failed", data}))
 	})
 }
-func (repo *Repository) RecordSearch(ctx context.Context, id, turnID, model string, usage *TokenUsage) error {
+func (repo *Repository) RecordSearch(ctx context.Context, id, turnID, model, modelID string, usage *TokenUsage) error {
 	return repo.withTurn(ctx, id, turnID, func(tx *eventstore.Transaction, projectID string) error {
-		return appendChanges(tx, projectID, []change{{"search.answered", object{"conversationId": id, "turnId": turnID, "model": model, "usage": usage}}})
+		return appendChanges(tx, projectID, []change{{"search.answered", object{"conversationId": id, "turnId": turnID, "model": model, "modelId": modelID, "usage": usage}}})
 	})
 }
 func (repo *Repository) RecordToolResult(ctx context.Context, id, turnID string, result ToolResult) error {

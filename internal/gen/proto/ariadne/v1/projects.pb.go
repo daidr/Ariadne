@@ -67,15 +67,17 @@ func (x *ProjectStringList) GetValues() []string {
 }
 
 type ProjectUsageTotals struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Input         int64                  `protobuf:"varint,1,opt,name=input,proto3" json:"input,omitempty"`
-	Output        int64                  `protobuf:"varint,2,opt,name=output,proto3" json:"output,omitempty"`
-	Cached        int64                  `protobuf:"varint,3,opt,name=cached,proto3" json:"cached,omitempty"`
-	CacheWrite    int64                  `protobuf:"varint,4,opt,name=cache_write,json=cacheWrite,proto3" json:"cache_write,omitempty"`
-	Reasoning     int64                  `protobuf:"varint,5,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
-	Cost          map[string]float64     `protobuf:"bytes,6,rep,name=cost,proto3" json:"cost,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"fixed64,2,opt,name=value"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Input            int64                  `protobuf:"varint,1,opt,name=input,proto3" json:"input,omitempty"`
+	Output           int64                  `protobuf:"varint,2,opt,name=output,proto3" json:"output,omitempty"`
+	Cached           int64                  `protobuf:"varint,3,opt,name=cached,proto3" json:"cached,omitempty"`
+	CacheWrite       int64                  `protobuf:"varint,4,opt,name=cache_write,json=cacheWrite,proto3" json:"cache_write,omitempty"`
+	Reasoning        int64                  `protobuf:"varint,5,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
+	Cost             map[string]float64     `protobuf:"bytes,6,rep,name=cost,proto3" json:"cost,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"fixed64,2,opt,name=value"`
+	IncompleteTokens bool                   `protobuf:"varint,7,opt,name=incomplete_tokens,json=incompleteTokens,proto3" json:"incomplete_tokens,omitempty"`
+	IncompleteCache  bool                   `protobuf:"varint,8,opt,name=incomplete_cache,json=incompleteCache,proto3" json:"incomplete_cache,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *ProjectUsageTotals) Reset() {
@@ -148,6 +150,20 @@ func (x *ProjectUsageTotals) GetCost() map[string]float64 {
 		return x.Cost
 	}
 	return nil
+}
+
+func (x *ProjectUsageTotals) GetIncompleteTokens() bool {
+	if x != nil {
+		return x.IncompleteTokens
+	}
+	return false
+}
+
+func (x *ProjectUsageTotals) GetIncompleteCache() bool {
+	if x != nil {
+		return x.IncompleteCache
+	}
+	return false
 }
 
 type ProjectSourcePart struct {
@@ -6390,6 +6406,645 @@ func (x *GetPulseResponse) GetServerNowMs() int64 {
 	return 0
 }
 
+// Browser-local inclusive starts, then the exclusive end. The optional
+// bucket restricts summary and groups, not the surrounding trend.
+type GetUsageRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Bounds         []int64                `protobuf:"varint,1,rep,packed,name=bounds,proto3" json:"bounds,omitempty"`
+	Selected       *int32                 `protobuf:"varint,2,opt,name=selected,proto3,oneof" json:"selected,omitempty"`
+	ProjectId      string                 `protobuf:"bytes,3,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Model          *string                `protobuf:"bytes,4,opt,name=model,proto3,oneof" json:"model,omitempty"`
+	ConversationId string                 `protobuf:"bytes,5,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
+	Tool           string                 `protobuf:"bytes,6,opt,name=tool,proto3" json:"tool,omitempty"`
+	Group          string                 `protobuf:"bytes,7,opt,name=group,proto3" json:"group,omitempty"`
+	Metric         string                 `protobuf:"bytes,8,opt,name=metric,proto3" json:"metric,omitempty"`
+	Through        int64                  `protobuf:"varint,9,opt,name=through,proto3" json:"through,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *GetUsageRequest) Reset() {
+	*x = GetUsageRequest{}
+	mi := &file_ariadne_v1_projects_proto_msgTypes[90]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetUsageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetUsageRequest) ProtoMessage() {}
+
+func (x *GetUsageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_projects_proto_msgTypes[90]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetUsageRequest.ProtoReflect.Descriptor instead.
+func (*GetUsageRequest) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_projects_proto_rawDescGZIP(), []int{90}
+}
+
+func (x *GetUsageRequest) GetBounds() []int64 {
+	if x != nil {
+		return x.Bounds
+	}
+	return nil
+}
+
+func (x *GetUsageRequest) GetSelected() int32 {
+	if x != nil && x.Selected != nil {
+		return *x.Selected
+	}
+	return 0
+}
+
+func (x *GetUsageRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *GetUsageRequest) GetModel() string {
+	if x != nil && x.Model != nil {
+		return *x.Model
+	}
+	return ""
+}
+
+func (x *GetUsageRequest) GetConversationId() string {
+	if x != nil {
+		return x.ConversationId
+	}
+	return ""
+}
+
+func (x *GetUsageRequest) GetTool() string {
+	if x != nil {
+		return x.Tool
+	}
+	return ""
+}
+
+func (x *GetUsageRequest) GetGroup() string {
+	if x != nil {
+		return x.Group
+	}
+	return ""
+}
+
+func (x *GetUsageRequest) GetMetric() string {
+	if x != nil {
+		return x.Metric
+	}
+	return ""
+}
+
+func (x *GetUsageRequest) GetThrough() int64 {
+	if x != nil {
+		return x.Through
+	}
+	return 0
+}
+
+type UsageTrace struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId      string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	ConversationId string                 `protobuf:"bytes,2,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
+	Key            string                 `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
+	From           int64                  `protobuf:"varint,4,opt,name=from,proto3" json:"from,omitempty"`
+	Before         int64                  `protobuf:"varint,5,opt,name=before,proto3" json:"before,omitempty"`
+	Title          string                 `protobuf:"bytes,6,opt,name=title,proto3" json:"title,omitempty"`
+	Tool           string                 `protobuf:"bytes,7,opt,name=tool,proto3" json:"tool,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *UsageTrace) Reset() {
+	*x = UsageTrace{}
+	mi := &file_ariadne_v1_projects_proto_msgTypes[91]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UsageTrace) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UsageTrace) ProtoMessage() {}
+
+func (x *UsageTrace) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_projects_proto_msgTypes[91]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UsageTrace.ProtoReflect.Descriptor instead.
+func (*UsageTrace) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_projects_proto_rawDescGZIP(), []int{91}
+}
+
+func (x *UsageTrace) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *UsageTrace) GetConversationId() string {
+	if x != nil {
+		return x.ConversationId
+	}
+	return ""
+}
+
+func (x *UsageTrace) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *UsageTrace) GetFrom() int64 {
+	if x != nil {
+		return x.From
+	}
+	return 0
+}
+
+func (x *UsageTrace) GetBefore() int64 {
+	if x != nil {
+		return x.Before
+	}
+	return 0
+}
+
+func (x *UsageTrace) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *UsageTrace) GetTool() string {
+	if x != nil {
+		return x.Tool
+	}
+	return ""
+}
+
+type UsageStats struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Input           int64                  `protobuf:"varint,1,opt,name=input,proto3" json:"input,omitempty"`
+	Output          int64                  `protobuf:"varint,2,opt,name=output,proto3" json:"output,omitempty"`
+	Cached          int64                  `protobuf:"varint,3,opt,name=cached,proto3" json:"cached,omitempty"`
+	CacheWrite      int64                  `protobuf:"varint,4,opt,name=cache_write,json=cacheWrite,proto3" json:"cache_write,omitempty"`
+	Reasoning       int64                  `protobuf:"varint,5,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
+	Usd             float64                `protobuf:"fixed64,6,opt,name=usd,proto3" json:"usd,omitempty"`
+	Cny             float64                `protobuf:"fixed64,7,opt,name=cny,proto3" json:"cny,omitempty"`
+	UsdCount        int64                  `protobuf:"varint,8,opt,name=usd_count,json=usdCount,proto3" json:"usd_count,omitempty"`
+	CnyCount        int64                  `protobuf:"varint,9,opt,name=cny_count,json=cnyCount,proto3" json:"cny_count,omitempty"`
+	Count           int64                  `protobuf:"varint,10,opt,name=count,proto3" json:"count,omitempty"`
+	MissingUsage    int64                  `protobuf:"varint,11,opt,name=missing_usage,json=missingUsage,proto3" json:"missing_usage,omitempty"`
+	MissingCache    int64                  `protobuf:"varint,12,opt,name=missing_cache,json=missingCache,proto3" json:"missing_cache,omitempty"`
+	Compactions     int64                  `protobuf:"varint,13,opt,name=compactions,proto3" json:"compactions,omitempty"`
+	Retries         int64                  `protobuf:"varint,14,opt,name=retries,proto3" json:"retries,omitempty"`
+	Errors          int64                  `protobuf:"varint,15,opt,name=errors,proto3" json:"errors,omitempty"`
+	CompactTokens   int64                  `protobuf:"varint,16,opt,name=compact_tokens,json=compactTokens,proto3" json:"compact_tokens,omitempty"`
+	CompactUsd      float64                `protobuf:"fixed64,17,opt,name=compact_usd,json=compactUsd,proto3" json:"compact_usd,omitempty"`
+	CompactCny      float64                `protobuf:"fixed64,18,opt,name=compact_cny,json=compactCny,proto3" json:"compact_cny,omitempty"`
+	CompactUnpriced int64                  `protobuf:"varint,19,opt,name=compact_unpriced,json=compactUnpriced,proto3" json:"compact_unpriced,omitempty"`
+	Samples         int64                  `protobuf:"varint,20,opt,name=samples,proto3" json:"samples,omitempty"`
+	LongestMs       int64                  `protobuf:"varint,21,opt,name=longest_ms,json=longestMs,proto3" json:"longest_ms,omitempty"`
+	MedianMs        float64                `protobuf:"fixed64,22,opt,name=median_ms,json=medianMs,proto3" json:"median_ms,omitempty"`
+	Trace           *UsageTrace            `protobuf:"bytes,23,opt,name=trace,proto3" json:"trace,omitempty"`
+	FailedAttempts  int64                  `protobuf:"varint,24,opt,name=failed_attempts,json=failedAttempts,proto3" json:"failed_attempts,omitempty"`
+	FailedTurns     int64                  `protobuf:"varint,25,opt,name=failed_turns,json=failedTurns,proto3" json:"failed_turns,omitempty"`
+	// Known token totals are a lower bound. No reported counts means missing_usage instead.
+	PartialUsage  int64 `protobuf:"varint,26,opt,name=partial_usage,json=partialUsage,proto3" json:"partial_usage,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UsageStats) Reset() {
+	*x = UsageStats{}
+	mi := &file_ariadne_v1_projects_proto_msgTypes[92]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UsageStats) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UsageStats) ProtoMessage() {}
+
+func (x *UsageStats) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_projects_proto_msgTypes[92]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UsageStats.ProtoReflect.Descriptor instead.
+func (*UsageStats) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_projects_proto_rawDescGZIP(), []int{92}
+}
+
+func (x *UsageStats) GetInput() int64 {
+	if x != nil {
+		return x.Input
+	}
+	return 0
+}
+
+func (x *UsageStats) GetOutput() int64 {
+	if x != nil {
+		return x.Output
+	}
+	return 0
+}
+
+func (x *UsageStats) GetCached() int64 {
+	if x != nil {
+		return x.Cached
+	}
+	return 0
+}
+
+func (x *UsageStats) GetCacheWrite() int64 {
+	if x != nil {
+		return x.CacheWrite
+	}
+	return 0
+}
+
+func (x *UsageStats) GetReasoning() int64 {
+	if x != nil {
+		return x.Reasoning
+	}
+	return 0
+}
+
+func (x *UsageStats) GetUsd() float64 {
+	if x != nil {
+		return x.Usd
+	}
+	return 0
+}
+
+func (x *UsageStats) GetCny() float64 {
+	if x != nil {
+		return x.Cny
+	}
+	return 0
+}
+
+func (x *UsageStats) GetUsdCount() int64 {
+	if x != nil {
+		return x.UsdCount
+	}
+	return 0
+}
+
+func (x *UsageStats) GetCnyCount() int64 {
+	if x != nil {
+		return x.CnyCount
+	}
+	return 0
+}
+
+func (x *UsageStats) GetCount() int64 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *UsageStats) GetMissingUsage() int64 {
+	if x != nil {
+		return x.MissingUsage
+	}
+	return 0
+}
+
+func (x *UsageStats) GetMissingCache() int64 {
+	if x != nil {
+		return x.MissingCache
+	}
+	return 0
+}
+
+func (x *UsageStats) GetCompactions() int64 {
+	if x != nil {
+		return x.Compactions
+	}
+	return 0
+}
+
+func (x *UsageStats) GetRetries() int64 {
+	if x != nil {
+		return x.Retries
+	}
+	return 0
+}
+
+func (x *UsageStats) GetErrors() int64 {
+	if x != nil {
+		return x.Errors
+	}
+	return 0
+}
+
+func (x *UsageStats) GetCompactTokens() int64 {
+	if x != nil {
+		return x.CompactTokens
+	}
+	return 0
+}
+
+func (x *UsageStats) GetCompactUsd() float64 {
+	if x != nil {
+		return x.CompactUsd
+	}
+	return 0
+}
+
+func (x *UsageStats) GetCompactCny() float64 {
+	if x != nil {
+		return x.CompactCny
+	}
+	return 0
+}
+
+func (x *UsageStats) GetCompactUnpriced() int64 {
+	if x != nil {
+		return x.CompactUnpriced
+	}
+	return 0
+}
+
+func (x *UsageStats) GetSamples() int64 {
+	if x != nil {
+		return x.Samples
+	}
+	return 0
+}
+
+func (x *UsageStats) GetLongestMs() int64 {
+	if x != nil {
+		return x.LongestMs
+	}
+	return 0
+}
+
+func (x *UsageStats) GetMedianMs() float64 {
+	if x != nil {
+		return x.MedianMs
+	}
+	return 0
+}
+
+func (x *UsageStats) GetTrace() *UsageTrace {
+	if x != nil {
+		return x.Trace
+	}
+	return nil
+}
+
+func (x *UsageStats) GetFailedAttempts() int64 {
+	if x != nil {
+		return x.FailedAttempts
+	}
+	return 0
+}
+
+func (x *UsageStats) GetFailedTurns() int64 {
+	if x != nil {
+		return x.FailedTurns
+	}
+	return 0
+}
+
+func (x *UsageStats) GetPartialUsage() int64 {
+	if x != nil {
+		return x.PartialUsage
+	}
+	return 0
+}
+
+type UsageGroup struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Key             string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	ProjectId       string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Title           string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	Model           string                 `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
+	MultipleModels  bool                   `protobuf:"varint,5,opt,name=multiple_models,json=multipleModels,proto3" json:"multiple_models,omitempty"`
+	At              int64                  `protobuf:"varint,6,opt,name=at,proto3" json:"at,omitempty"`
+	Turn            int64                  `protobuf:"varint,7,opt,name=turn,proto3" json:"turn,omitempty"`
+	PeakCompactions int64                  `protobuf:"varint,8,opt,name=peak_compactions,json=peakCompactions,proto3" json:"peak_compactions,omitempty"`
+	PeakRetries     int64                  `protobuf:"varint,9,opt,name=peak_retries,json=peakRetries,proto3" json:"peak_retries,omitempty"`
+	Stats           *UsageStats            `protobuf:"bytes,10,opt,name=stats,proto3" json:"stats,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *UsageGroup) Reset() {
+	*x = UsageGroup{}
+	mi := &file_ariadne_v1_projects_proto_msgTypes[93]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UsageGroup) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UsageGroup) ProtoMessage() {}
+
+func (x *UsageGroup) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_projects_proto_msgTypes[93]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UsageGroup.ProtoReflect.Descriptor instead.
+func (*UsageGroup) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_projects_proto_rawDescGZIP(), []int{93}
+}
+
+func (x *UsageGroup) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *UsageGroup) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *UsageGroup) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *UsageGroup) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *UsageGroup) GetMultipleModels() bool {
+	if x != nil {
+		return x.MultipleModels
+	}
+	return false
+}
+
+func (x *UsageGroup) GetAt() int64 {
+	if x != nil {
+		return x.At
+	}
+	return 0
+}
+
+func (x *UsageGroup) GetTurn() int64 {
+	if x != nil {
+		return x.Turn
+	}
+	return 0
+}
+
+func (x *UsageGroup) GetPeakCompactions() int64 {
+	if x != nil {
+		return x.PeakCompactions
+	}
+	return 0
+}
+
+func (x *UsageGroup) GetPeakRetries() int64 {
+	if x != nil {
+		return x.PeakRetries
+	}
+	return 0
+}
+
+func (x *UsageGroup) GetStats() *UsageStats {
+	if x != nil {
+		return x.Stats
+	}
+	return nil
+}
+
+type GetUsageResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Through       int64                  `protobuf:"varint,1,opt,name=through,proto3" json:"through,omitempty"`
+	Models        []string               `protobuf:"bytes,2,rep,name=models,proto3" json:"models,omitempty"`
+	Summary       *UsageStats            `protobuf:"bytes,3,opt,name=summary,proto3" json:"summary,omitempty"`
+	Buckets       []*UsageStats          `protobuf:"bytes,4,rep,name=buckets,proto3" json:"buckets,omitempty"`
+	Groups        []*UsageGroup          `protobuf:"bytes,5,rep,name=groups,proto3" json:"groups,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetUsageResponse) Reset() {
+	*x = GetUsageResponse{}
+	mi := &file_ariadne_v1_projects_proto_msgTypes[94]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetUsageResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetUsageResponse) ProtoMessage() {}
+
+func (x *GetUsageResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_projects_proto_msgTypes[94]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetUsageResponse.ProtoReflect.Descriptor instead.
+func (*GetUsageResponse) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_projects_proto_rawDescGZIP(), []int{94}
+}
+
+func (x *GetUsageResponse) GetThrough() int64 {
+	if x != nil {
+		return x.Through
+	}
+	return 0
+}
+
+func (x *GetUsageResponse) GetModels() []string {
+	if x != nil {
+		return x.Models
+	}
+	return nil
+}
+
+func (x *GetUsageResponse) GetSummary() *UsageStats {
+	if x != nil {
+		return x.Summary
+	}
+	return nil
+}
+
+func (x *GetUsageResponse) GetBuckets() []*UsageStats {
+	if x != nil {
+		return x.Buckets
+	}
+	return nil
+}
+
+func (x *GetUsageResponse) GetGroups() []*UsageGroup {
+	if x != nil {
+		return x.Groups
+	}
+	return nil
+}
+
 var File_ariadne_v1_projects_proto protoreflect.FileDescriptor
 
 const file_ariadne_v1_projects_proto_rawDesc = "" +
@@ -6397,7 +7052,7 @@ const file_ariadne_v1_projects_proto_rawDesc = "" +
 	"\x19ariadne/v1/projects.proto\x12\n" +
 	"ariadne.v1\x1a\x1cgoogle/protobuf/struct.proto\"+\n" +
 	"\x11ProjectStringList\x12\x16\n" +
-	"\x06values\x18\x01 \x03(\tR\x06values\"\xa4\x02\n" +
+	"\x06values\x18\x01 \x03(\tR\x06values\"\xfc\x02\n" +
 	"\x12ProjectUsageTotals\x12\x18\n" +
 	"\x05input\x18\x01 \x01(\x03B\x020\x02R\x05input\x12\x1a\n" +
 	"\x06output\x18\x02 \x01(\x03B\x020\x02R\x06output\x12\x1a\n" +
@@ -6405,7 +7060,9 @@ const file_ariadne_v1_projects_proto_rawDesc = "" +
 	"\vcache_write\x18\x04 \x01(\x03B\x020\x02R\n" +
 	"cacheWrite\x12 \n" +
 	"\treasoning\x18\x05 \x01(\x03B\x020\x02R\treasoning\x12<\n" +
-	"\x04cost\x18\x06 \x03(\v2(.ariadne.v1.ProjectUsageTotals.CostEntryR\x04cost\x1a7\n" +
+	"\x04cost\x18\x06 \x03(\v2(.ariadne.v1.ProjectUsageTotals.CostEntryR\x04cost\x12+\n" +
+	"\x11incomplete_tokens\x18\a \x01(\bR\x10incompleteTokens\x12)\n" +
+	"\x10incomplete_cache\x18\b \x01(\bR\x0fincompleteCache\x1a7\n" +
 	"\tCostEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x01R\x05value:\x028\x01\"\\\n" +
@@ -7023,7 +7680,84 @@ const file_ariadne_v1_projects_proto_rawDesc = "" +
 	"\x05to_ms\x18\t \x01(\x03B\x020\x02R\x04toMs\x12&\n" +
 	"\rserver_now_ms\x18\n" +
 	" \x01(\x03B\x020\x02R\vserverNowMsB\x13\n" +
-	"\x11_last_returned_at2\xfd\t\n" +
+	"\x11_last_returned_at\"\xa8\x02\n" +
+	"\x0fGetUsageRequest\x12\x1a\n" +
+	"\x06bounds\x18\x01 \x03(\x03B\x020\x02R\x06bounds\x12\x1f\n" +
+	"\bselected\x18\x02 \x01(\x05H\x00R\bselected\x88\x01\x01\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x03 \x01(\tR\tprojectId\x12\x19\n" +
+	"\x05model\x18\x04 \x01(\tH\x01R\x05model\x88\x01\x01\x12'\n" +
+	"\x0fconversation_id\x18\x05 \x01(\tR\x0econversationId\x12\x12\n" +
+	"\x04tool\x18\x06 \x01(\tR\x04tool\x12\x14\n" +
+	"\x05group\x18\a \x01(\tR\x05group\x12\x16\n" +
+	"\x06metric\x18\b \x01(\tR\x06metric\x12\x1c\n" +
+	"\athrough\x18\t \x01(\x03B\x020\x02R\athroughB\v\n" +
+	"\t_selectedB\b\n" +
+	"\x06_model\"\xc4\x01\n" +
+	"\n" +
+	"UsageTrace\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12'\n" +
+	"\x0fconversation_id\x18\x02 \x01(\tR\x0econversationId\x12\x10\n" +
+	"\x03key\x18\x03 \x01(\tR\x03key\x12\x16\n" +
+	"\x04from\x18\x04 \x01(\x03B\x020\x02R\x04from\x12\x1a\n" +
+	"\x06before\x18\x05 \x01(\x03B\x020\x02R\x06before\x12\x14\n" +
+	"\x05title\x18\x06 \x01(\tR\x05title\x12\x12\n" +
+	"\x04tool\x18\a \x01(\tR\x04tool\"\xfc\x06\n" +
+	"\n" +
+	"UsageStats\x12\x18\n" +
+	"\x05input\x18\x01 \x01(\x03B\x020\x02R\x05input\x12\x1a\n" +
+	"\x06output\x18\x02 \x01(\x03B\x020\x02R\x06output\x12\x1a\n" +
+	"\x06cached\x18\x03 \x01(\x03B\x020\x02R\x06cached\x12#\n" +
+	"\vcache_write\x18\x04 \x01(\x03B\x020\x02R\n" +
+	"cacheWrite\x12 \n" +
+	"\treasoning\x18\x05 \x01(\x03B\x020\x02R\treasoning\x12\x10\n" +
+	"\x03usd\x18\x06 \x01(\x01R\x03usd\x12\x10\n" +
+	"\x03cny\x18\a \x01(\x01R\x03cny\x12\x1f\n" +
+	"\tusd_count\x18\b \x01(\x03B\x020\x02R\busdCount\x12\x1f\n" +
+	"\tcny_count\x18\t \x01(\x03B\x020\x02R\bcnyCount\x12\x18\n" +
+	"\x05count\x18\n" +
+	" \x01(\x03B\x020\x02R\x05count\x12'\n" +
+	"\rmissing_usage\x18\v \x01(\x03B\x020\x02R\fmissingUsage\x12'\n" +
+	"\rmissing_cache\x18\f \x01(\x03B\x020\x02R\fmissingCache\x12$\n" +
+	"\vcompactions\x18\r \x01(\x03B\x020\x02R\vcompactions\x12\x1c\n" +
+	"\aretries\x18\x0e \x01(\x03B\x020\x02R\aretries\x12\x1a\n" +
+	"\x06errors\x18\x0f \x01(\x03B\x020\x02R\x06errors\x12)\n" +
+	"\x0ecompact_tokens\x18\x10 \x01(\x03B\x020\x02R\rcompactTokens\x12\x1f\n" +
+	"\vcompact_usd\x18\x11 \x01(\x01R\n" +
+	"compactUsd\x12\x1f\n" +
+	"\vcompact_cny\x18\x12 \x01(\x01R\n" +
+	"compactCny\x12-\n" +
+	"\x10compact_unpriced\x18\x13 \x01(\x03B\x020\x02R\x0fcompactUnpriced\x12\x1c\n" +
+	"\asamples\x18\x14 \x01(\x03B\x020\x02R\asamples\x12!\n" +
+	"\n" +
+	"longest_ms\x18\x15 \x01(\x03B\x020\x02R\tlongestMs\x12\x1b\n" +
+	"\tmedian_ms\x18\x16 \x01(\x01R\bmedianMs\x12,\n" +
+	"\x05trace\x18\x17 \x01(\v2\x16.ariadne.v1.UsageTraceR\x05trace\x12+\n" +
+	"\x0ffailed_attempts\x18\x18 \x01(\x03B\x020\x02R\x0efailedAttempts\x12%\n" +
+	"\ffailed_turns\x18\x19 \x01(\x03B\x020\x02R\vfailedTurns\x12'\n" +
+	"\rpartial_usage\x18\x1a \x01(\x03B\x020\x02R\fpartialUsage\"\xc2\x02\n" +
+	"\n" +
+	"UsageGroup\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12\x14\n" +
+	"\x05model\x18\x04 \x01(\tR\x05model\x12'\n" +
+	"\x0fmultiple_models\x18\x05 \x01(\bR\x0emultipleModels\x12\x12\n" +
+	"\x02at\x18\x06 \x01(\x03B\x020\x02R\x02at\x12\x16\n" +
+	"\x04turn\x18\a \x01(\x03B\x020\x02R\x04turn\x12-\n" +
+	"\x10peak_compactions\x18\b \x01(\x03B\x020\x02R\x0fpeakCompactions\x12%\n" +
+	"\fpeak_retries\x18\t \x01(\x03B\x020\x02R\vpeakRetries\x12,\n" +
+	"\x05stats\x18\n" +
+	" \x01(\v2\x16.ariadne.v1.UsageStatsR\x05stats\"\xdc\x01\n" +
+	"\x10GetUsageResponse\x12\x1c\n" +
+	"\athrough\x18\x01 \x01(\x03B\x020\x02R\athrough\x12\x16\n" +
+	"\x06models\x18\x02 \x03(\tR\x06models\x120\n" +
+	"\asummary\x18\x03 \x01(\v2\x16.ariadne.v1.UsageStatsR\asummary\x120\n" +
+	"\abuckets\x18\x04 \x03(\v2\x16.ariadne.v1.UsageStatsR\abuckets\x12.\n" +
+	"\x06groups\x18\x05 \x03(\v2\x16.ariadne.v1.UsageGroupR\x06groups2\xc4\n" +
+	"\n" +
 	"\x0eProjectService\x12Q\n" +
 	"\fListProjects\x12\x1f.ariadne.v1.ListProjectsRequest\x1a .ariadne.v1.ListProjectsResponse\x12W\n" +
 	"\x0eListAllNeedsMe\x12!.ariadne.v1.ListAllNeedsMeRequest\x1a\".ariadne.v1.ListAllNeedsMeResponse\x12K\n" +
@@ -7039,7 +7773,8 @@ const file_ariadne_v1_projects_proto_rawDesc = "" +
 	"\x0eGetFileSources\x12!.ariadne.v1.GetFileSourcesRequest\x1a\".ariadne.v1.GetFileSourcesResponse\x12W\n" +
 	"\x0eSetFileSources\x12!.ariadne.v1.SetFileSourcesRequest\x1a\".ariadne.v1.SetFileSourcesResponse\x12f\n" +
 	"\x13AddProjectReference\x12&.ariadne.v1.AddProjectReferenceRequest\x1a'.ariadne.v1.AddProjectReferenceResponse\x12o\n" +
-	"\x16RemoveProjectReference\x12).ariadne.v1.RemoveProjectReferenceRequest\x1a*.ariadne.v1.RemoveProjectReferenceResponseB\xaa\x01\n" +
+	"\x16RemoveProjectReference\x12).ariadne.v1.RemoveProjectReferenceRequest\x1a*.ariadne.v1.RemoveProjectReferenceResponse\x12E\n" +
+	"\bGetUsage\x12\x1b.ariadne.v1.GetUsageRequest\x1a\x1c.ariadne.v1.GetUsageResponseB\xaa\x01\n" +
 	"\x0ecom.ariadne.v1B\rProjectsProtoP\x01Z@github.com/daidr/Ariadne/internal/gen/proto/ariadne/v1;ariadnev1\xa2\x02\x03AXX\xaa\x02\n" +
 	"Ariadne.V1\xca\x02\n" +
 	"Ariadne\\V1\xe2\x02\x16Ariadne\\V1\\GPBMetadata\xea\x02\vAriadne::V1b\x06proto3"
@@ -7056,7 +7791,7 @@ func file_ariadne_v1_projects_proto_rawDescGZIP() []byte {
 	return file_ariadne_v1_projects_proto_rawDescData
 }
 
-var file_ariadne_v1_projects_proto_msgTypes = make([]protoimpl.MessageInfo, 92)
+var file_ariadne_v1_projects_proto_msgTypes = make([]protoimpl.MessageInfo, 97)
 var file_ariadne_v1_projects_proto_goTypes = []any{
 	(*ProjectStringList)(nil),              // 0: ariadne.v1.ProjectStringList
 	(*ProjectUsageTotals)(nil),             // 1: ariadne.v1.ProjectUsageTotals
@@ -7148,21 +7883,26 @@ var file_ariadne_v1_projects_proto_goTypes = []any{
 	(*PulseConcurrencyPoint)(nil),          // 87: ariadne.v1.PulseConcurrencyPoint
 	(*PulseConcurrency)(nil),               // 88: ariadne.v1.PulseConcurrency
 	(*GetPulseResponse)(nil),               // 89: ariadne.v1.GetPulseResponse
-	nil,                                    // 90: ariadne.v1.ProjectUsageTotals.CostEntry
-	nil,                                    // 91: ariadne.v1.GetFileSourcesResponse.SecretsSetEntry
-	(*structpb.Struct)(nil),                // 92: google.protobuf.Struct
+	(*GetUsageRequest)(nil),                // 90: ariadne.v1.GetUsageRequest
+	(*UsageTrace)(nil),                     // 91: ariadne.v1.UsageTrace
+	(*UsageStats)(nil),                     // 92: ariadne.v1.UsageStats
+	(*UsageGroup)(nil),                     // 93: ariadne.v1.UsageGroup
+	(*GetUsageResponse)(nil),               // 94: ariadne.v1.GetUsageResponse
+	nil,                                    // 95: ariadne.v1.ProjectUsageTotals.CostEntry
+	nil,                                    // 96: ariadne.v1.GetFileSourcesResponse.SecretsSetEntry
+	(*structpb.Struct)(nil),                // 97: google.protobuf.Struct
 }
 var file_ariadne_v1_projects_proto_depIdxs = []int32{
-	90,  // 0: ariadne.v1.ProjectUsageTotals.cost:type_name -> ariadne.v1.ProjectUsageTotals.CostEntry
-	92,  // 1: ariadne.v1.ProjectSourcePart.settings:type_name -> google.protobuf.Struct
-	92,  // 2: ariadne.v1.ProjectSource.settings:type_name -> google.protobuf.Struct
+	95,  // 0: ariadne.v1.ProjectUsageTotals.cost:type_name -> ariadne.v1.ProjectUsageTotals.CostEntry
+	97,  // 1: ariadne.v1.ProjectSourcePart.settings:type_name -> google.protobuf.Struct
+	97,  // 2: ariadne.v1.ProjectSource.settings:type_name -> google.protobuf.Struct
 	2,   // 3: ariadne.v1.ProjectSource.hosting:type_name -> ariadne.v1.ProjectSourcePart
-	92,  // 4: ariadne.v1.FileSource.settings:type_name -> google.protobuf.Struct
+	97,  // 4: ariadne.v1.FileSource.settings:type_name -> google.protobuf.Struct
 	2,   // 5: ariadne.v1.FileSource.hosting:type_name -> ariadne.v1.ProjectSourcePart
 	4,   // 6: ariadne.v1.FileSourceSet.sources:type_name -> ariadne.v1.FileSource
-	92,  // 7: ariadne.v1.FileSourceInput.settings:type_name -> google.protobuf.Struct
+	97,  // 7: ariadne.v1.FileSourceInput.settings:type_name -> google.protobuf.Struct
 	2,   // 8: ariadne.v1.FileSourceInput.hosting:type_name -> ariadne.v1.ProjectSourcePart
-	92,  // 9: ariadne.v1.ProjectReference.settings:type_name -> google.protobuf.Struct
+	97,  // 9: ariadne.v1.ProjectReference.settings:type_name -> google.protobuf.Struct
 	9,   // 10: ariadne.v1.ProjectWorkspaceSettings.auto:type_name -> ariadne.v1.ProjectWorkspaceAutoSettings
 	14,  // 11: ariadne.v1.ProjectModelsSettings.thread:type_name -> ariadne.v1.ProjectModelRoleSettings
 	14,  // 12: ariadne.v1.ProjectModelsSettings.coordinator:type_name -> ariadne.v1.ProjectModelRoleSettings
@@ -7185,7 +7925,7 @@ var file_ariadne_v1_projects_proto_depIdxs = []int32{
 	18,  // 29: ariadne.v1.ProjectView.detected:type_name -> ariadne.v1.ProjectDetected
 	1,   // 30: ariadne.v1.ProjectView.usage:type_name -> ariadne.v1.ProjectUsageTotals
 	28,  // 31: ariadne.v1.ProjectThreadPullRequest.checks:type_name -> ariadne.v1.ProjectPullRequestChecks
-	92,  // 32: ariadne.v1.ProjectThreadReference.settings:type_name -> google.protobuf.Struct
+	97,  // 32: ariadne.v1.ProjectThreadReference.settings:type_name -> google.protobuf.Struct
 	24,  // 33: ariadne.v1.ProjectThreadView.last_artifacts:type_name -> ariadne.v1.ProjectThreadArtifact
 	25,  // 34: ariadne.v1.ProjectThreadView.workspace:type_name -> ariadne.v1.ProjectWorkspaceView
 	26,  // 35: ariadne.v1.ProjectThreadView.merged:type_name -> ariadne.v1.ProjectBranchMerge
@@ -7241,7 +7981,7 @@ var file_ariadne_v1_projects_proto_depIdxs = []int32{
 	57,  // 85: ariadne.v1.SearchProjectResponse.messages:type_name -> ariadne.v1.ProjectMessageSearchHit
 	21,  // 86: ariadne.v1.GetProjectSettingsResponse.settings_view:type_name -> ariadne.v1.ProjectSettingsView
 	4,   // 87: ariadne.v1.GetFileSourcesResponse.sources:type_name -> ariadne.v1.FileSource
-	91,  // 88: ariadne.v1.GetFileSourcesResponse.secrets_set:type_name -> ariadne.v1.GetFileSourcesResponse.SecretsSetEntry
+	96,  // 88: ariadne.v1.GetFileSourcesResponse.secrets_set:type_name -> ariadne.v1.GetFileSourcesResponse.SecretsSetEntry
 	6,   // 89: ariadne.v1.SetFileSourcesRequest.sources:type_name -> ariadne.v1.FileSourceInput
 	22,  // 90: ariadne.v1.SetFileSourcesResponse.project:type_name -> ariadne.v1.ProjectView
 	2,   // 91: ariadne.v1.AddProjectReferenceRequest.reference:type_name -> ariadne.v1.ProjectSourcePart
@@ -7253,40 +7993,47 @@ var file_ariadne_v1_projects_proto_depIdxs = []int32{
 	85,  // 97: ariadne.v1.GetPulseResponse.markers:type_name -> ariadne.v1.PulseMarker
 	86,  // 98: ariadne.v1.GetPulseResponse.handoffs:type_name -> ariadne.v1.PulseHandoff
 	88,  // 99: ariadne.v1.GetPulseResponse.concurrency:type_name -> ariadne.v1.PulseConcurrency
-	0,   // 100: ariadne.v1.GetFileSourcesResponse.SecretsSetEntry.value:type_name -> ariadne.v1.ProjectStringList
-	58,  // 101: ariadne.v1.ProjectService.ListProjects:input_type -> ariadne.v1.ListProjectsRequest
-	50,  // 102: ariadne.v1.ProjectService.ListAllNeedsMe:input_type -> ariadne.v1.ListAllNeedsMeRequest
-	60,  // 103: ariadne.v1.ProjectService.GetProject:input_type -> ariadne.v1.GetProjectRequest
-	62,  // 104: ariadne.v1.ProjectService.CreateProject:input_type -> ariadne.v1.CreateProjectRequest
-	64,  // 105: ariadne.v1.ProjectService.UpdateProject:input_type -> ariadne.v1.UpdateProjectRequest
-	66,  // 106: ariadne.v1.ProjectService.DeleteProject:input_type -> ariadne.v1.DeleteProjectRequest
-	68,  // 107: ariadne.v1.ProjectService.GetProjectActivity:input_type -> ariadne.v1.GetProjectActivityRequest
-	82,  // 108: ariadne.v1.ProjectService.GetPulse:input_type -> ariadne.v1.GetPulseRequest
-	70,  // 109: ariadne.v1.ProjectService.SearchProject:input_type -> ariadne.v1.SearchProjectRequest
-	72,  // 110: ariadne.v1.ProjectService.GetProjectSettings:input_type -> ariadne.v1.GetProjectSettingsRequest
-	74,  // 111: ariadne.v1.ProjectService.GetFileSources:input_type -> ariadne.v1.GetFileSourcesRequest
-	76,  // 112: ariadne.v1.ProjectService.SetFileSources:input_type -> ariadne.v1.SetFileSourcesRequest
-	78,  // 113: ariadne.v1.ProjectService.AddProjectReference:input_type -> ariadne.v1.AddProjectReferenceRequest
-	80,  // 114: ariadne.v1.ProjectService.RemoveProjectReference:input_type -> ariadne.v1.RemoveProjectReferenceRequest
-	59,  // 115: ariadne.v1.ProjectService.ListProjects:output_type -> ariadne.v1.ListProjectsResponse
-	51,  // 116: ariadne.v1.ProjectService.ListAllNeedsMe:output_type -> ariadne.v1.ListAllNeedsMeResponse
-	61,  // 117: ariadne.v1.ProjectService.GetProject:output_type -> ariadne.v1.GetProjectResponse
-	63,  // 118: ariadne.v1.ProjectService.CreateProject:output_type -> ariadne.v1.CreateProjectResponse
-	65,  // 119: ariadne.v1.ProjectService.UpdateProject:output_type -> ariadne.v1.UpdateProjectResponse
-	67,  // 120: ariadne.v1.ProjectService.DeleteProject:output_type -> ariadne.v1.DeleteProjectResponse
-	69,  // 121: ariadne.v1.ProjectService.GetProjectActivity:output_type -> ariadne.v1.GetProjectActivityResponse
-	89,  // 122: ariadne.v1.ProjectService.GetPulse:output_type -> ariadne.v1.GetPulseResponse
-	71,  // 123: ariadne.v1.ProjectService.SearchProject:output_type -> ariadne.v1.SearchProjectResponse
-	73,  // 124: ariadne.v1.ProjectService.GetProjectSettings:output_type -> ariadne.v1.GetProjectSettingsResponse
-	75,  // 125: ariadne.v1.ProjectService.GetFileSources:output_type -> ariadne.v1.GetFileSourcesResponse
-	77,  // 126: ariadne.v1.ProjectService.SetFileSources:output_type -> ariadne.v1.SetFileSourcesResponse
-	79,  // 127: ariadne.v1.ProjectService.AddProjectReference:output_type -> ariadne.v1.AddProjectReferenceResponse
-	81,  // 128: ariadne.v1.ProjectService.RemoveProjectReference:output_type -> ariadne.v1.RemoveProjectReferenceResponse
-	115, // [115:129] is the sub-list for method output_type
-	101, // [101:115] is the sub-list for method input_type
-	101, // [101:101] is the sub-list for extension type_name
-	101, // [101:101] is the sub-list for extension extendee
-	0,   // [0:101] is the sub-list for field type_name
+	91,  // 100: ariadne.v1.UsageStats.trace:type_name -> ariadne.v1.UsageTrace
+	92,  // 101: ariadne.v1.UsageGroup.stats:type_name -> ariadne.v1.UsageStats
+	92,  // 102: ariadne.v1.GetUsageResponse.summary:type_name -> ariadne.v1.UsageStats
+	92,  // 103: ariadne.v1.GetUsageResponse.buckets:type_name -> ariadne.v1.UsageStats
+	93,  // 104: ariadne.v1.GetUsageResponse.groups:type_name -> ariadne.v1.UsageGroup
+	0,   // 105: ariadne.v1.GetFileSourcesResponse.SecretsSetEntry.value:type_name -> ariadne.v1.ProjectStringList
+	58,  // 106: ariadne.v1.ProjectService.ListProjects:input_type -> ariadne.v1.ListProjectsRequest
+	50,  // 107: ariadne.v1.ProjectService.ListAllNeedsMe:input_type -> ariadne.v1.ListAllNeedsMeRequest
+	60,  // 108: ariadne.v1.ProjectService.GetProject:input_type -> ariadne.v1.GetProjectRequest
+	62,  // 109: ariadne.v1.ProjectService.CreateProject:input_type -> ariadne.v1.CreateProjectRequest
+	64,  // 110: ariadne.v1.ProjectService.UpdateProject:input_type -> ariadne.v1.UpdateProjectRequest
+	66,  // 111: ariadne.v1.ProjectService.DeleteProject:input_type -> ariadne.v1.DeleteProjectRequest
+	68,  // 112: ariadne.v1.ProjectService.GetProjectActivity:input_type -> ariadne.v1.GetProjectActivityRequest
+	82,  // 113: ariadne.v1.ProjectService.GetPulse:input_type -> ariadne.v1.GetPulseRequest
+	70,  // 114: ariadne.v1.ProjectService.SearchProject:input_type -> ariadne.v1.SearchProjectRequest
+	72,  // 115: ariadne.v1.ProjectService.GetProjectSettings:input_type -> ariadne.v1.GetProjectSettingsRequest
+	74,  // 116: ariadne.v1.ProjectService.GetFileSources:input_type -> ariadne.v1.GetFileSourcesRequest
+	76,  // 117: ariadne.v1.ProjectService.SetFileSources:input_type -> ariadne.v1.SetFileSourcesRequest
+	78,  // 118: ariadne.v1.ProjectService.AddProjectReference:input_type -> ariadne.v1.AddProjectReferenceRequest
+	80,  // 119: ariadne.v1.ProjectService.RemoveProjectReference:input_type -> ariadne.v1.RemoveProjectReferenceRequest
+	90,  // 120: ariadne.v1.ProjectService.GetUsage:input_type -> ariadne.v1.GetUsageRequest
+	59,  // 121: ariadne.v1.ProjectService.ListProjects:output_type -> ariadne.v1.ListProjectsResponse
+	51,  // 122: ariadne.v1.ProjectService.ListAllNeedsMe:output_type -> ariadne.v1.ListAllNeedsMeResponse
+	61,  // 123: ariadne.v1.ProjectService.GetProject:output_type -> ariadne.v1.GetProjectResponse
+	63,  // 124: ariadne.v1.ProjectService.CreateProject:output_type -> ariadne.v1.CreateProjectResponse
+	65,  // 125: ariadne.v1.ProjectService.UpdateProject:output_type -> ariadne.v1.UpdateProjectResponse
+	67,  // 126: ariadne.v1.ProjectService.DeleteProject:output_type -> ariadne.v1.DeleteProjectResponse
+	69,  // 127: ariadne.v1.ProjectService.GetProjectActivity:output_type -> ariadne.v1.GetProjectActivityResponse
+	89,  // 128: ariadne.v1.ProjectService.GetPulse:output_type -> ariadne.v1.GetPulseResponse
+	71,  // 129: ariadne.v1.ProjectService.SearchProject:output_type -> ariadne.v1.SearchProjectResponse
+	73,  // 130: ariadne.v1.ProjectService.GetProjectSettings:output_type -> ariadne.v1.GetProjectSettingsResponse
+	75,  // 131: ariadne.v1.ProjectService.GetFileSources:output_type -> ariadne.v1.GetFileSourcesResponse
+	77,  // 132: ariadne.v1.ProjectService.SetFileSources:output_type -> ariadne.v1.SetFileSourcesResponse
+	79,  // 133: ariadne.v1.ProjectService.AddProjectReference:output_type -> ariadne.v1.AddProjectReferenceResponse
+	81,  // 134: ariadne.v1.ProjectService.RemoveProjectReference:output_type -> ariadne.v1.RemoveProjectReferenceResponse
+	94,  // 135: ariadne.v1.ProjectService.GetUsage:output_type -> ariadne.v1.GetUsageResponse
+	121, // [121:136] is the sub-list for method output_type
+	106, // [106:121] is the sub-list for method input_type
+	106, // [106:106] is the sub-list for extension type_name
+	106, // [106:106] is the sub-list for extension extendee
+	0,   // [0:106] is the sub-list for field type_name
 }
 
 func init() { file_ariadne_v1_projects_proto_init() }
@@ -7340,13 +8087,14 @@ func file_ariadne_v1_projects_proto_init() {
 	file_ariadne_v1_projects_proto_msgTypes[84].OneofWrappers = []any{}
 	file_ariadne_v1_projects_proto_msgTypes[85].OneofWrappers = []any{}
 	file_ariadne_v1_projects_proto_msgTypes[89].OneofWrappers = []any{}
+	file_ariadne_v1_projects_proto_msgTypes[90].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ariadne_v1_projects_proto_rawDesc), len(file_ariadne_v1_projects_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   92,
+			NumMessages:   97,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

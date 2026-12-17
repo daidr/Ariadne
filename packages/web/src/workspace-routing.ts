@@ -32,16 +32,21 @@ export function connectWorkspaceRouter(router: Router) {
 
   function write(replace = false) {
     if (stopped || !ready || restoring || writing) return
-    const { location, snapshot } = captureWorkspace()
+    const { location, snapshot, automaticTab } = captureWorkspace()
     const address = workspaceAddress(location)
     const path = router.resolve(address).fullPath
     const entry = JSON.stringify({ path, snapshot })
-    if (path === router.currentRoute.value.fullPath) {
+    const from = router.currentRoute.value
+    const withinUsage = from.name === 'usage' && address.name === 'usage'
+    // Re-entering from project settings creates a new visit even when its
+    // URL matches the previous analysis. Filter changes stay on one entry.
+    const saved = savedFor(from.fullPath)
+    const visitDelta = withinUsage && saved ? snapshot.mainTrail.length - saved.mainTrail.length : 0
+    if (path === from.fullPath && !visitDelta) {
       if (history.state[HISTORY_KEY] === entry) {
         clearResize()
         return
       }
-      const saved = savedFor(path)
       // Splitters can emit on every pointermove. Tabs and other state still save immediately.
       if (saved && snapshotWithoutSplitWidths(saved) === snapshotWithoutSplitWidths(snapshot)) {
         pendingResize = { path, entry }
@@ -53,8 +58,42 @@ export function connectWorkspaceRouter(router: Router) {
       return
     }
     saveResize()
+    // A direct link need not have its parent in history. Close it in place
+    // in that case, so pressing Back won't reopen the dismissed drawer.
+    const sameVisit = withinUsage && visitDelta === 0
+    const closingLayer =
+      visitDelta < 0 ||
+      (sameVisit && !!from.query.trace && !address.query?.trace) ||
+      (sameVisit && !!from.query.conversation && !address.query?.conversation)
+    if (
+      !replace &&
+      from.name === 'usage' &&
+      (!withinUsage || closingLayer) &&
+      history.state.back === path
+    ) {
+      router.back()
+      return
+    }
     writing = path
-    const route = { ...address, replace, state: { [HISTORY_KEY]: entry } }
+    const sameLayer =
+      sameVisit &&
+      from.query.conversation === address.query?.conversation &&
+      from.query.trace === address.query?.trace
+    // The default tab can change from plan to threads after a project's
+    // first fetch. Only a user-selected tab should add a history entry.
+    const settlingTab =
+      automaticTab &&
+      from.name === 'workspace' &&
+      address.name === 'workspace' &&
+      from.query.tab !== address.query?.tab &&
+      router.resolve({ ...address, query: { ...address.query, tab: from.query.tab } }).fullPath ===
+        from.fullPath
+    const route = {
+      ...address,
+      replace: replace || sameLayer || closingLayer || settlingTab,
+      force: visitDelta > 0,
+      state: { [HISTORY_KEY]: entry },
+    }
     void router.push(route).then(
       (failure) => {
         writing = undefined
