@@ -1,5 +1,6 @@
 import type { FlowDocument, FlowNode } from '@dou-ui/flow'
 import type { OptionNodeData } from './option-node'
+import type { PrototypeNodeData } from './prototype-tweaks'
 
 export interface DecisionGroupData {
   [key: string]: unknown
@@ -79,6 +80,29 @@ export function groupOptionsMap(doc: FlowDocument): {
   return { byId, optionsByGroup }
 }
 
+function tweakScalar(value: unknown): string | undefined {
+  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+    ? String(value)
+    : undefined
+}
+
+// Match describePrototypeTweaks, not the local preview. The current definitions
+// supply defaults on both sides; old keys with no remaining definition count too.
+function savedTweaksChanged(data?: PrototypeNodeData, before?: PrototypeNodeData): boolean {
+  const current = data?.tweakValues
+  const previous = before?.tweakValues
+  if (!current && !previous) return false
+  const specs = Array.isArray(data?.tweaks) ? data.tweaks : []
+  const defaults = new Map(specs.map((spec) => [spec.key, spec.default]))
+  const keys = new Set([...Object.keys(current ?? {}), ...Object.keys(previous ?? {})])
+  for (const key of keys) {
+    const fallback = tweakScalar(defaults.get(key)) ?? ''
+    if ((tweakScalar(current?.[key]) ?? fallback) !== (tweakScalar(previous?.[key]) ?? fallback))
+      return true
+  }
+  return false
+}
+
 export function summarizeDecisionGroups(
   doc: FlowDocument,
   baseline?: ReadonlyMap<string, FlowNode>,
@@ -114,7 +138,10 @@ export function summarizeDecisionGroups(
           choicesChanged = true
         }
         if (node.data?.title !== prev?.data?.title) editsChanged = true
-      } else if ((node.data?.text ?? '') !== (prev?.data?.text ?? '')) {
+      } else if (
+        (node.data?.text ?? '') !== (prev?.data?.text ?? '') ||
+        (node.type === 'prototype' && savedTweaksChanged(node.data, prev?.data))
+      ) {
         editsChanged = true
       }
     }

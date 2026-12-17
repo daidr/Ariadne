@@ -937,8 +937,15 @@ async function sendFeedback(options: SendFeedbackOptions = {}): Promise<boolean>
   const id = sendRoom.id
   if (sendingArtifacts.value.has(id)) return false
   if (!explicit && (!waiting.value || hasStructuredRound.value)) return false
-  const decision = hasActiveDecisionGroups.value && !prototypeTweaks ? decisionSummary.value : null
-  if (decision && !canSubmitDecision.value) return false
+  const decision = hasActiveDecisionGroups.value ? decisionSummary.value : null
+  if (decision && !prototypeTweaks && !canSubmitDecision.value) return false
+  // Both entry points send the whole board. Capture the user's view before the
+  // prototype write, image uploads or a concurrent change in another tab.
+  const selection = prototypeTweaks ? decisionSummary.value : decision
+  const expected = selection && {
+    optionIds: [...selection.selectedOptionIds],
+    baseline: decision ? whiteboardBaseline.value : undefined,
+  }
 
   const isDocument = artifact.value?.kind === 'document'
   const projectId = artifact.value?.projectId ?? ''
@@ -1056,7 +1063,7 @@ async function sendFeedback(options: SendFeedbackOptions = {}): Promise<boolean>
     clearedPending = true
     // A pick or a comment pin is not a drawing. Do not send pictures of unmarked options.
     const pictures =
-      activeBeforeSend && (!decision || decision.editsChanged)
+      activeBeforeSend && (prototypeTweaks || !decision || decision.editsChanged)
         ? ((await body.value?.markedPictures?.()) ?? [])
         : []
     const images = await Promise.all(
@@ -1064,15 +1071,14 @@ async function sendFeedback(options: SendFeedbackOptions = {}): Promise<boolean>
     )
     // Guard even comment-only sends against an earlier choice still in transit.
     const send = () =>
-      decision
-        ? api.sendFeedback(id, images, false, decision.selectedOptionIds)
-        : api.sendFeedback(id, images)
+      expected ? api.sendFeedback(id, images, false, expected) : api.sendFeedback(id, images)
     let result = await send()
     // If the first flush raced WebSocket delivery, retry with the same selection.
     if (
       explicit &&
       (applied > 0 || hadUnsentAsks || decision || tweaksApplied) &&
-      !result?.feedback
+      !result?.feedback &&
+      !result?.baselineChanged
     ) {
       await new Promise((resolve) => setTimeout(resolve, 250))
       result = await send()
@@ -1131,8 +1137,10 @@ async function sendFeedback(options: SendFeedbackOptions = {}): Promise<boolean>
       if (isDocument && props.id === id && !viewingOld.value) {
         void refreshAskBaseline(id)
       }
-      if (decision && isCurrentLiveArtifact() && !switchingVersion.value) await load()
     }
+    // Never retry on a new baseline. Refresh the button before the user sends again.
+    if ((decision || result?.baselineChanged) && isCurrentLiveArtifact() && !switchingVersion.value)
+      await load()
     return false
   } catch (error) {
     rollbackAppliedTweaks()

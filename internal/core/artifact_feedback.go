@@ -346,13 +346,20 @@ func documentAskBaseline(ctx context.Context, tx *sql.Tx, artifact ArtifactView)
 // Document edits start from the latest known version. Comments use content
 // fingerprints so edited comments and user-reopened threads trigger feedback
 // idempotently while user-resolved threads stay quiet.
-func pendingArtifactFeedback(w *projectionWriter, artifact ArtifactView, expectedSelection []string) ([]any, []string, error) {
+func pendingArtifactFeedback(w *projectionWriter, artifact ArtifactView, expectedSelection *WhiteboardSelection) ([]any, []string, error) {
 	if artifact.Kind != "document" && artifact.Kind != "whiteboard" {
 		return nil, nil, nil
 	}
 	version, round, err := artifactFeedbackBaseline(w, artifact.ID)
 	if err != nil {
 		return nil, nil, err
+	}
+	var expectedBaseline *WhiteboardFeedbackBaseline
+	if artifact.Kind == "whiteboard" && expectedSelection != nil {
+		expectedBaseline = expectedSelection.Baseline
+		if expectedBaseline != nil && expectedBaseline.Version != version {
+			return nil, nil, ErrWhiteboardBaselineChanged
+		}
 	}
 	base, err := getArtifact(w.ctx, w.tx, artifact.ID, &version)
 	if err != nil {
@@ -383,7 +390,7 @@ func pendingArtifactFeedback(w *projectionWriter, artifact ArtifactView, expecte
 				}
 			}
 			slices.Sort(selected)
-			if !slices.Equal(selected, slices.Sorted(slices.Values(expectedSelection))) {
+			if !slices.Equal(selected, slices.Sorted(slices.Values(expectedSelection.OptionIDs))) {
 				return nil, nil, nil
 			}
 		}
@@ -410,7 +417,13 @@ func pendingArtifactFeedback(w *projectionWriter, artifact ArtifactView, expecte
 			return fmt.Sprintf("on the text %q", thread.str("quote"))
 		}
 	})
-	return append(items, commentItems...), fingerprints, err
+	if err != nil {
+		return nil, nil, err
+	}
+	if expectedBaseline != nil && expectedBaseline.PendingComments != len(commentItems) {
+		return nil, nil, ErrWhiteboardBaselineChanged
+	}
+	return append(items, commentItems...), fingerprints, nil
 }
 
 // The editor needs the same unsent comments as the next feedback round, including

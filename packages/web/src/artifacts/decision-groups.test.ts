@@ -170,6 +170,26 @@ describe('decision-groups helpers', () => {
     expect(summary().editsChanged).toBe(false)
   })
 
+  test('uses the current defaults and includes persisted keys without a definition', () => {
+    const doc = sampleBoard()
+    const data = {
+      tweaks: [
+        { key: 'gap', kind: 'range', default: 12 },
+        { key: 'dense', kind: 'boolean', default: false },
+      ],
+      tweakValues: {} as Record<string, unknown>,
+    }
+    doc.nodes.push({ id: 'preview', type: 'prototype', x: 0, y: 0, data })
+    const before = new Map(structuredClone(doc.nodes).map((node) => [node.id, node]))
+    data.tweaks[0]!.default = 24
+    data.tweakValues = { gap: 24, dense: false }
+    expect(summarizeDecisionGroups(doc, before).editsChanged).toBe(false)
+    data.tweakValues = { gap: 12, dense: false }
+    expect(summarizeDecisionGroups(doc, before).editsChanged).toBe(true)
+    data.tweakValues = { extra: 'new' }
+    expect(summarizeDecisionGroups(doc, before).editsChanged).toBe(true)
+  })
+
   test('a previously cleared option stored as {} is not a new answer after reloading', () => {
     const doc = sampleBoard()
     const option = doc.nodes.find((node) => node.id === 'opt-l1')!

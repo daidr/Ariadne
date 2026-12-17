@@ -94,11 +94,11 @@ func TestWhiteboardFeedbackModelInput(t *testing.T) {
 			if len(tc.picks) == 0 {
 				mismatch = []string{"files"}
 			}
-			if fb, err := repo.SendPendingArtifactFeedbackForSelection(ctx, a.ID, nil, mismatch); err != nil || fb != nil {
+			if fb, err := repo.SendPendingArtifactFeedbackForSelection(ctx, a.ID, nil, &core.WhiteboardSelection{OptionIDs: mismatch}); err != nil || fb != nil {
 				t.Fatalf("out-of-sync send: %v, %v", fb, err)
 			}
 			checkBaseline(a.Version, 1)
-			if fb, err := repo.SendPendingArtifactFeedbackForSelection(ctx, a.ID, nil, tc.picks); err != nil || fb == nil {
+			if fb, err := repo.SendPendingArtifactFeedbackForSelection(ctx, a.ID, nil, &core.WhiteboardSelection{OptionIDs: tc.picks, Baseline: &core.WhiteboardFeedbackBaseline{Version: a.Version, PendingComments: 1}}); err != nil || fb == nil {
 				t.Fatalf("explicit send: %v, %v", fb, err)
 			}
 			checkBaseline(updated.Version, 0)
@@ -131,6 +131,56 @@ func TestWhiteboardFeedbackModelInput(t *testing.T) {
 			}
 			checkBaseline(a.Version, 1)
 		})
+	}
+}
+
+func TestWhiteboardNewRoundDoesNotConfirmAnAnswerClearedSinceBaseVersion(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo, err := core.Open(ctx, core.Options{Path: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	project, err := repo.CreateProject(ctx, new("Fixture"), core.ProjectStart{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := `{"version":1,"nodes":[
+		{"id":"layout","type":"group","x":0,"y":0,"data":{"label":"Layout","round":1,"pick":"one"}},
+		{"id":"list","type":"option","x":20,"y":50,"parent":"layout","data":{"title":"List","recommended":true,"chosen":false}}
+	],"edges":[]}`
+	a, err := repo.CreateArtifact(ctx, project.ID, core.NewArtifact{Kind: "whiteboard", Title: "Layout", Author: project.CoordinatorID, Content: initial})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, content := range []string{strings.Replace(initial, `"chosen":false`, `"chosen":true`, 1), initial} {
+		a, err = repo.ReviseArtifact(ctx, a.ID, core.ArtifactRevision{Author: "user", BaseVersion: &a.Version, Content: content, Shared: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	rooms := collab.NewRooms(repo, nil)
+	defer rooms.Close()
+	agent := &turn{Runner: &Runner{Repository: repo, Rooms: rooms}, conversation: core.ConversationView{ID: project.CoordinatorID, ProjectID: project.ID, Role: "coordinator"}}
+	if _, err := agent.updateWhiteboard(ctx, args{
+		"artifactId": a.ID, "baseVersion": float64(a.Version - 1), "reason": "Add density",
+		"groups":  []any{args{"id": "density", "title": "Density", "round": float64(2), "pick": "one"}},
+		"options": []any{args{"id": "compact", "title": "Compact", "group": "density"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := repo.GetArtifact(ctx, a.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var merged whiteboard
+	if err := json.Unmarshal([]byte(updated.Content), &merged); err != nil {
+		t.Fatal(err)
+	}
+	nodes := boardItems(merged.Nodes)
+	if objectField(nodes["list"], "data")["chosen"] == true || objectField(nodes["layout"], "data")["confirmed"] == true || core.CountPendingDecisionGroups(updated.Content) != 2 {
+		t.Fatalf("expected both questions to stay open after clearing the only pick: %s", updated.Content)
 	}
 }
 

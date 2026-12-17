@@ -330,6 +330,7 @@ function boardDetail(id: string, version = 1, updatedBy: 'agent' | 'user' = 'age
     comments: [],
     versions: [{ version, title: artifact.title, author: updatedBy, reason: '', createdAt: 1000 }],
     askBaseline: null,
+    whiteboardBaseline: { version, pendingComments: 0 },
   }
 }
 
@@ -616,7 +617,10 @@ describe('ArtifactEditor prototype tweaks local preview & explicit send', () => 
 
     expect(applyRecommendedSpy).not.toHaveBeenCalled()
     expect(readNodeTweakValues(doc)).toEqual({ accent: '#10b981', gap: 24 })
-    expect(sendFeedback).toHaveBeenCalledTimes(1)
+    expect(sendFeedback).toHaveBeenCalledExactlyOnceWith('art_board_1', [], false, {
+      optionIds: [],
+      baseline: { version: 1, pendingComments: 0 },
+    })
 
     wrapper.unmount()
   })

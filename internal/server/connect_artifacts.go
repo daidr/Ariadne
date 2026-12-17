@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 
@@ -290,12 +291,17 @@ func (s *artifactService) SendArtifactFeedback(
 	if images == nil {
 		images = []string{}
 	}
-	var expected []string
+	var expected *core.WhiteboardSelection
 	if selection := req.Msg.ExpectedSelection; selection != nil {
-		// A present empty message represents an explicitly empty selection.
-		expected = append([]string{}, selection.OptionIds...)
+		expected = &core.WhiteboardSelection{OptionIDs: selection.OptionIds}
+		if base := selection.Baseline; base != nil {
+			expected.Baseline = &core.WhiteboardFeedbackBaseline{Version: base.Version, PendingComments: int(base.PendingComments)}
+		}
 	}
 	feedback, err := repo.SendPendingArtifactFeedbackForSelection(ctx, id, images, expected)
+	if errors.Is(err, core.ErrWhiteboardBaselineChanged) {
+		return connect.NewResponse(&ariadnev1.SendArtifactFeedbackResponse{BaselineChanged: true}), nil
+	}
 	if err != nil {
 		return nil, err
 	}

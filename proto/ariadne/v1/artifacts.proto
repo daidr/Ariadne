@@ -327,6 +327,8 @@ message SendArtifactFeedbackRequest {
 
 message SendArtifactFeedbackResponse {
   optional ArtifactFeedbackView feedback = 1;
+  // Refresh the pending feedback instead of retrying against a different baseline.
+  bool baseline_changed = 2;
 }
 
 message WithdrawArtifactFeedbackRequest {
@@ -419,4 +421,5 @@ message WhiteboardFeedbackBaseline {
 // A precondition, not answers to apply. An empty selection means the user picked nothing.
 message WhiteboardSelection {
   repeated string option_ids = 1;
+  optional WhiteboardFeedbackBaseline baseline = 2;
 }

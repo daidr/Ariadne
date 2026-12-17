@@ -177,7 +177,7 @@ func (turn *turn) updateDocument(ctx context.Context, input args) (string, error
 	if rewrite == hasEdits {
 		return "", errors.New("give either edits or content")
 	}
-	return turn.editArtifact(ctx, "document", input, rewrite, func(base string) (string, error) {
+	return turn.editArtifact(ctx, "document", input, rewrite, func(base, _ string) (string, error) {
 		view := content
 		if !rewrite {
 			var err error
@@ -210,7 +210,7 @@ func documentEdits(base string, edits any) (string, error) {
 	}
 	return base, nil
 }
-func (turn *turn) editArtifact(ctx context.Context, kind string, input args, versionRequired bool, edit func(string) (string, error)) (string, error) {
+func (turn *turn) editArtifact(ctx context.Context, kind string, input args, versionRequired bool, edit func(base, current string) (string, error)) (string, error) {
 	id := text(input, "artifactId")
 	artifact, err := turn.projectArtifact(ctx, id)
 	if err != nil {
@@ -233,12 +233,12 @@ func (turn *turn) editArtifact(ctx context.Context, kind string, input args, ver
 	}
 	revision := core.ArtifactRevision{Author: turn.conversation.ID, Reason: reason, Title: optional(input, "title"), WriterName: turn.artifactWriter(ctx)}
 	if turn.Rooms != nil {
-		artifact, err = turn.Rooms.Edit(ctx, id, revision, from, edit)
+		artifact, err = turn.Rooms.EditWithCurrent(ctx, id, revision, from, edit)
 	} else {
 		if from != nil && *from != artifact.Version {
 			return "", domainerr.New("error.artifactConflict", map[string]any{"version": artifact.Version})
 		}
-		revision.Content, err = edit(artifact.Content)
+		revision.Content, err = edit(artifact.Content, artifact.Content)
 		if err == nil {
 			revision.BaseVersion = &artifact.Version
 			artifact, err = turn.Repository.ReviseArtifact(ctx, id, revision)

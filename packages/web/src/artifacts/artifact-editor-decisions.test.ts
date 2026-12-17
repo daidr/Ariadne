@@ -81,13 +81,13 @@ function detail(version: number, content: FlowDocument, base: number, pendingCom
   }
 }
 
-async function openBoard(notes: number, picked = false, alreadySent = false) {
+async function openBoard(notes: number, picked = false, alreadySent = false, baseline = board()) {
   live.value = board(picked)
   const draft = detail(2, live.value, alreadySent ? 2 : 1, notes)
   const get = vi
     .spyOn(api, 'getArtifact')
     .mockImplementation(async (_, options) =>
-      options?.version === 1 ? detail(1, board(), 1, 0) : draft,
+      options?.version === 1 ? detail(1, baseline, 1, 0) : draft,
     )
   const send = vi.spyOn(api, 'sendFeedback').mockImplementation(async () => {
     draft.whiteboardBaseline = { version: 2, pendingComments: 0 }
@@ -160,7 +160,10 @@ describe('Whiteboard decision feedback', () => {
       const before = JSON.stringify(live.value)
       await button().trigger('click')
       await flushPromises()
-      expect(send).toHaveBeenCalledExactlyOnceWith(id, [], false, picked ? ['card'] : [])
+      expect(send).toHaveBeenCalledExactlyOnceWith(id, [], false, {
+        optionIds: picked ? ['card'] : [],
+        baseline: { version: 1, pendingComments: 1 },
+      })
       expect(pictures).not.toHaveBeenCalled()
       expect(applyRecommended).not.toHaveBeenCalled()
       expect(JSON.stringify(live.value)).toBe(before)
@@ -175,9 +178,10 @@ describe('Whiteboard decision feedback', () => {
     send.mockResolvedValueOnce({ feedback: null })
     await button().trigger('click')
     await vi.advanceTimersByTimeAsync(300)
+    const expected = { optionIds: [], baseline: { version: 1, pendingComments: 1 } }
     expect(send.mock.calls).toEqual([
-      [id, [], false, []],
-      [id, [], false, []],
+      [id, [], false, expected],
+      [id, [], false, expected],
     ])
     expect(wrapper.get('.artifact-feedback-bar').text()).toContain('反馈已发送')
     wrapper.unmount()
@@ -191,6 +195,50 @@ describe('Whiteboard decision feedback', () => {
     expect(button().text()).toBe('发送选择和批注')
     wrapper.unmount()
   })
+
+  test('stops and refreshes the button when another tab withdraws a previous answer', async () => {
+    const { wrapper, button, draft, send } = await openBoard(1, true, true)
+    expect(button().text()).toBe('发送批注')
+    // The artifact version, comment timestamp and live option IDs did not change.
+    draft.whiteboardBaseline = { version: 1, pendingComments: 1 }
+    send.mockResolvedValueOnce({ feedback: null, baselineChanged: true })
+    await button().trigger('click')
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    expect(send).toHaveBeenCalledExactlyOnceWith(id, [], false, {
+      optionIds: ['card'],
+      baseline: { version: 2, pendingComments: 1 },
+    })
+    expect(button().text()).toBe('发送选择和批注')
+    expect(button().attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  test.each([0, 1])(
+    'restoring saved prototype parameters to defaults is a real edit (comments=%s)',
+    async (notes) => {
+      const saved = board()
+      saved.nodes.push({
+        id: 'preview',
+        type: 'prototype',
+        x: 0,
+        y: 0,
+        data: {
+          tweaks: [{ kind: 'color', key: 'accent', default: '#000000' }],
+          tweakValues: { accent: '#ff0000' },
+        },
+      })
+      const { wrapper, button } = await openBoard(notes, false, false, saved)
+      live.value = structuredClone(saved)
+      await flushPromises()
+      expect(button().text()).toBe(notes ? '发送批注' : '发送反馈')
+      delete live.value.nodes.at(-1)!.data!.tweakValues
+      await flushPromises()
+      expect(button().text()).toBe('发送反馈')
+      expect(button().attributes('disabled')).toBeUndefined()
+      wrapper.unmount()
+    },
+  )
 
   test('waits for the comment to be saved before offering to send it with a pick', async () => {
     const { wrapper, button, draft } = await openBoard(0, true)
