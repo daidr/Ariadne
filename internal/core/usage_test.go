@@ -104,13 +104,16 @@ func TestUsageHistoryAndTrace(t *testing.T) {
 		t.Fatalf("tools: %+v", tools)
 	}
 	q = UsageQuery{Group: "conversation", Bounds: []int64{1000, 2000, 3000}}
-	for _, version := range []int{80, 79, 66} {
-		reset := "DROP TABLE usage_activity; DROP TABLE usage_turns;"
+	for _, version := range []int{81, 80, 79, 66} {
+		reset := "DROP TABLE usage_tool_calls; DROP TABLE usage_activity; DROP TABLE usage_turns;"
+		if version == 81 {
+			reset = "ALTER TABLE usage_activity DROP COLUMN missing_cache;"
+		}
 		if version == 80 {
-			reset = `CREATE INDEX usage_step ON usage_activity (turn_seq, seq) WHERE kind = 'step';
+			reset = `DROP TABLE usage_tool_calls; ALTER TABLE usage_activity DROP COLUMN missing_cache; CREATE INDEX usage_step ON usage_activity (turn_seq, seq) WHERE kind = 'step';
  UPDATE usage_activity SET model='OpenAI / search',cached=0 WHERE kind='search';`
 		}
-		if _, err := r.Store.DB().ExecContext(ctx, fmt.Sprintf("DROP TABLE usage_tool_calls; %s PRAGMA user_version=%d", reset, version)); err != nil {
+		if _, err := r.Store.DB().ExecContext(ctx, fmt.Sprintf("%s PRAGMA user_version=%d", reset, version)); err != nil {
 			t.Fatal(err)
 		}
 		if err := r.Close(); err != nil {

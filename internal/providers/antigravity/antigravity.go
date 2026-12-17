@@ -121,8 +121,8 @@ func prepareToolProfile(argv []string, directory string, profile string) ([]stri
 // agy reports uncached input separately. Its total includes cached
 // input and output, and thinking is already part of output.
 func adjustInputTokens(u acp.TurnUsage) int64 {
-	input := u.Input
-	if u.Total == nil || *u.Total-u.Output != u.Input {
+	input := *u.Input
+	if u.Total == nil || u.Output == nil || *u.Total-*u.Output != input {
 		input += u.CacheTokens()
 	}
 	return input

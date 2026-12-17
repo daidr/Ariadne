@@ -49,20 +49,22 @@ type Request struct {
 }
 
 type Part struct {
-	Type         string      `json:"type"`
-	Text         string      `json:"text,omitempty"`
-	ID           string      `json:"id,omitempty"`
-	Name         string      `json:"name,omitempty"`
-	Arguments    string      `json:"arguments,omitempty"`
-	Call         *int        `json:"call,omitempty"`
-	Signature    string      `json:"signature,omitempty"`
-	Redacted     bool        `json:"redacted,omitempty"`
-	StartedAt    int64       `json:"startedAt,omitempty"`
-	FinishedAt   int64       `json:"finishedAt,omitempty"`
-	Input        *int64      `json:"input,omitempty"`
-	Output       *int64      `json:"output,omitempty"`
-	StepOutput   *int64      `json:"stepOutput,omitempty"`
-	ContextInput *int64      `json:"contextInput,omitempty"`
+	Type         string `json:"type"`
+	Text         string `json:"text,omitempty"`
+	ID           string `json:"id,omitempty"`
+	Name         string `json:"name,omitempty"`
+	Arguments    string `json:"arguments,omitempty"`
+	Call         *int   `json:"call,omitempty"`
+	Signature    string `json:"signature,omitempty"`
+	Redacted     bool   `json:"redacted,omitempty"`
+	StartedAt    int64  `json:"startedAt,omitempty"`
+	FinishedAt   int64  `json:"finishedAt,omitempty"`
+	Input        *int64 `json:"input,omitempty"`
+	Output       *int64 `json:"output,omitempty"`
+	StepOutput   *int64 `json:"stepOutput,omitempty"`
+	ContextInput *int64 `json:"contextInput,omitempty"`
+	// An aggregate can have known cache hits but incomplete coverage.
+	MissingCache bool        `json:"missingCache,omitempty"`
 	Cached       *int64      `json:"cached,omitempty"`
 	CacheWrite   *int64      `json:"cacheWrite,omitempty"`
 	Reasoning    *int64      `json:"reasoning,omitempty"`
@@ -114,8 +116,8 @@ type SearchRequest struct {
 }
 
 type SearchUsage struct {
-	Input  int64 `json:"input"`
-	Output int64 `json:"output"`
+	Input  *int64 `json:"input,omitempty"`
+	Output *int64 `json:"output,omitempty"`
 	// As in Part, a reported zero is distinct from an absent counter.
 	Cached     *int64 `json:"cached,omitempty"`
 	CacheWrite *int64 `json:"cacheWrite,omitempty"`

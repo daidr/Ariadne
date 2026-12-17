@@ -331,7 +331,8 @@ CREATE TABLE usage_activity (
       duration_ms INTEGER,
       tool TEXT,
       failed INTEGER,
-      trace_key TEXT
+      trace_key TEXT,
+      missing_cache INTEGER NOT NULL DEFAULT 0
     );
 
 CREATE INDEX usage_time ON usage_activity (at);

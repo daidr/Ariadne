@@ -201,8 +201,8 @@ type chunk struct {
 		FinishReason *string `json:"finish_reason"`
 	} `json:"choices"`
 	Usage *struct {
-		Input         int64 `json:"prompt_tokens"`
-		Output        int64 `json:"completion_tokens"`
+		Input         *int64 `json:"prompt_tokens"`
+		Output        *int64 `json:"completion_tokens"`
 		PromptDetails struct {
 			Cached *int64 `json:"cached_tokens"`
 		} `json:"prompt_tokens_details"`
@@ -274,7 +274,7 @@ func (provider Provider) readStream(ctx context.Context, response *http.Response
 			if usage.PromptDetails.Cached != nil {
 				cached = usage.PromptDetails.Cached
 			}
-			if !emit(sdk.Part{Type: "usage", Input: &usage.Input, Output: &usage.Output, Cached: cached, Reasoning: nonzero(usage.OutputDetails.Reasoning)}) {
+			if !emit(sdk.Part{Type: "usage", Input: usage.Input, Output: usage.Output, Cached: cached, Reasoning: nonzero(usage.OutputDetails.Reasoning)}) {
 				return false
 			}
 		}

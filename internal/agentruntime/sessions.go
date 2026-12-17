@@ -200,13 +200,19 @@ func addUsageCount(dst **int64, value *int64) {
 	**dst += *value
 }
 
-func accumulateUsage(dst *Usage, src Usage) {
+// AddBilling merges only billing counters. Keep the known hits even when
+// some inputs lacked a cache measurement. Output and context-only updates
+// do not add to the cache denominator.
+func (dst *Usage) AddBilling(src Usage) {
+	dst.InputReported = dst.InputReported || src.InputReported || src.Input != 0
+	dst.OutputReported = dst.OutputReported || src.OutputReported || src.Output != 0
+	dst.MissingCache = dst.MissingCache || src.MissingCache || src.Input > 0 && src.Cached == nil
 	dst.Input += src.Input
 	dst.Output += src.Output
 	addUsageCount(&dst.Cached, src.Cached)
 	addUsageCount(&dst.CacheWrite, src.CacheWrite)
 	addUsageCount(&dst.Reasoning, src.Reasoning)
-	if src.CostUSD != nil && *src.CostUSD > 0 {
+	if src.CostUSD != nil {
 		if dst.CostUSD == nil {
 			dst.CostUSD = new(float64)
 		}
@@ -220,7 +226,7 @@ func (s *session) recordOrphanedUsage(u Usage) {
 	}
 	s.mu.Lock()
 	if s.closed {
-		accumulateUsage(&s.orphanedUsage, u)
+		s.orphanedUsage.AddBilling(u)
 	}
 	s.mu.Unlock()
 }
@@ -246,7 +252,7 @@ func (m *Sessions) addPendingUsage(s *session, u Usage) {
 		return
 	}
 	acc := m.pendingUsage[s.key]
-	accumulateUsage(&acc, u)
+	acc.AddBilling(u)
 	m.pendingUsage[s.key] = acc
 }
 
@@ -773,7 +779,7 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 	calls := []sdk.ToolCall{}
 	callStartedAt := []int64{}
 	var text strings.Builder
-	usage := sdk.Part{Type: "usage", Input: new(int64), Output: new(int64)}
+	var usage Usage
 	counted := false
 	var stepOutput int64
 	hasStepOutputOverride := false
@@ -786,8 +792,8 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 				// step-local direct Input as ContextInput, or mark ContextInput
 				// explicitly as 0 so callers do not mistake merged prior totals
 				// for the active context window.
-				if counted && *usage.Input > 0 {
-					cur := *usage.Input
+				if counted && usage.Input > 0 {
+					cur := usage.Input
 					usage.ContextInput = &cur
 				} else {
 					usage.ContextInput = new(int64(0))
@@ -798,17 +804,7 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 			// this step's own output so TPS does not count prior-session totals.
 			hasStepOutputOverride = true
 			counted = true
-			*usage.Input += pending.Input
-			*usage.Output += pending.Output
-			addUsageCount(&usage.Cached, pending.Cached)
-			addUsageCount(&usage.CacheWrite, pending.CacheWrite)
-			addUsageCount(&usage.Reasoning, pending.Reasoning)
-			if pending.CostUSD != nil {
-				if usage.CostUSD == nil {
-					usage.CostUSD = new(float64)
-				}
-				*usage.CostUSD += *pending.CostUSD
-			}
+			usage.AddBilling(*pending)
 		}
 		if !counted {
 			return true
@@ -819,7 +815,18 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 		if usage.Reasoning != nil && *usage.Reasoning == 0 {
 			usage.Reasoning = nil
 		}
-		return yield(usage)
+		part := sdk.Part{
+			Type: "usage", ContextInput: usage.ContextInput, StepOutput: usage.StepOutput,
+			Cached: usage.Cached, CacheWrite: usage.CacheWrite, MissingCache: usage.MissingCache,
+			Reasoning: usage.Reasoning, CostUSD: usage.CostUSD,
+		}
+		if usage.InputReported {
+			part.Input = &usage.Input
+		}
+		if usage.OutputReported {
+			part.Output = &usage.Output
+		}
+		return yield(part)
 	}
 	for {
 		var (
@@ -929,8 +936,7 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 		case "usage":
 			counted = true
 			u := event.Usage
-			*usage.Input += u.Input
-			*usage.Output += u.Output
+			usage.AddBilling(u)
 			if u.StepOutput != nil {
 				stepOutput += *u.StepOutput
 				hasStepOutputOverride = true
@@ -940,15 +946,6 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 			if u.ContextInput != nil {
 				value := *u.ContextInput
 				usage.ContextInput = &value
-			}
-			addUsageCount(&usage.Cached, u.Cached)
-			addUsageCount(&usage.CacheWrite, u.CacheWrite)
-			addUsageCount(&usage.Reasoning, u.Reasoning)
-			if u.CostUSD != nil {
-				if usage.CostUSD == nil {
-					usage.CostUSD = new(float64)
-				}
-				*usage.CostUSD += *u.CostUSD
 			}
 		case "failed":
 			part := failure(errors.New(event.Detail), event.Retryable, event.Busy)

@@ -173,8 +173,8 @@ func Kind(bridge *agentruntime.ToolBridge) agentruntime.Kind {
 }
 
 type claudeAPIUsage struct {
-	Input         int64  `json:"input_tokens"`
-	Output        int64  `json:"output_tokens"`
+	Input         *int64 `json:"input_tokens"`
+	Output        *int64 `json:"output_tokens"`
 	Cached        *int64 `json:"cache_read_input_tokens"`
 	CacheWrite    *int64 `json:"cache_creation_input_tokens"`
 	OutputDetails struct {
@@ -184,7 +184,13 @@ type claudeAPIUsage struct {
 type claudeTokens [5]int64
 
 func claudeUsage(usage claudeAPIUsage) claudeTokens {
-	totals := claudeTokens{usage.Input, usage.Output, 0, 0, usage.OutputDetails.Thinking}
+	totals := claudeTokens{4: usage.OutputDetails.Thinking}
+	if usage.Input != nil {
+		totals[0] = *usage.Input
+	}
+	if usage.Output != nil {
+		totals[1] = *usage.Output
+	}
 	if usage.Cached != nil {
 		totals[2] = *usage.Cached
 	}
@@ -256,8 +262,11 @@ func (d *claudeDriver) count(now, before claudeTokens, raw claudeAPIUsage, conte
 		d.turn[i] += grew[i]
 		any = any || grew[i] != 0
 	}
-	if any {
-		u := agentruntime.Usage{Input: grew[0], Output: grew[1], StepOutput: stepOutput, ContextInput: contextInput, Reasoning: new(grew[4])}
+	if any || now == (claudeTokens{}) && (raw.Input != nil || raw.Output != nil) {
+		u := agentruntime.Usage{
+			Input: grew[0], Output: grew[1], InputReported: raw.Input != nil, OutputReported: raw.Output != nil,
+			StepOutput: stepOutput, ContextInput: contextInput, Reasoning: new(grew[4]),
+		}
 		if raw.Cached != nil {
 			u.Cached = new(grew[2])
 		}

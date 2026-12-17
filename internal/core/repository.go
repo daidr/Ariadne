@@ -176,6 +176,11 @@ func (projection DomainProjection) Setup(ctx context.Context, tx *sql.Tx) error 
 				return err
 			}
 		}
+		if version == 80 || version == 81 {
+			if err := addColumnIfMissing(ctx, tx, "usage_activity", "missing_cache", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+				return err
+			}
+		}
 		if version < 81 {
 			if version == 80 {
 				if _, err := tx.ExecContext(ctx, "DROP INDEX IF EXISTS usage_step"); err != nil {

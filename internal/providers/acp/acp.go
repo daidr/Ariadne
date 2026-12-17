@@ -25,8 +25,8 @@ type Settings struct {
 
 // TurnUsage reports token counters returned by an ACP session/prompt response.
 type TurnUsage struct {
-	Input   int64  `json:"inputTokens"`
-	Output  int64  `json:"outputTokens"`
+	Input   *int64 `json:"inputTokens"`
+	Output  *int64 `json:"outputTokens"`
 	Cached  *int64 `json:"cachedReadTokens"`
 	Written *int64 `json:"cachedWriteTokens"`
 	Thought int64  `json:"thoughtTokens"`
@@ -610,40 +610,34 @@ func (d *acpDriver) StatelessHistoryBudget(system string) int {
 	return max(agentruntime.MinHistoryReplayBytes, agentruntime.DefaultStatelessReplayBytes-overhead)
 }
 
+func (d *acpDriver) billingUsage(u *TurnUsage) agentruntime.Usage {
+	usage := agentruntime.Usage{Cached: u.Cached, CacheWrite: u.Written, Reasoning: &u.Thought}
+	if u.Input != nil {
+		usage.InputReported = true
+		usage.Input = *u.Input
+		if d.hooks.AdjustInputTokens != nil {
+			usage.Input = d.hooks.AdjustInputTokens(*u)
+		}
+	}
+	if u.Output != nil {
+		usage.OutputReported = true
+		usage.Output = *u.Output
+	}
+	return usage
+}
+
 func (d *acpDriver) recordSettledUsageLocked(u *TurnUsage) {
 	if u == nil {
 		return
 	}
-	input := u.Input
-	if d.hooks.AdjustInputTokens != nil {
-		input = d.hooks.AdjustInputTokens(*u)
-	}
-	if input <= 0 && u.Output <= 0 && u.CacheTokens() <= 0 && u.Thought <= 0 {
+	usage := d.billingUsage(u)
+	if usage.Input <= 0 && usage.Output <= 0 && u.CacheTokens() <= 0 && u.Thought <= 0 {
 		return
 	}
 	if d.settledUsage == nil {
 		d.settledUsage = &agentruntime.Usage{}
 	}
-	d.settledUsage.Input += input
-	d.settledUsage.Output += u.Output
-	if u.Cached != nil {
-		if d.settledUsage.Cached == nil {
-			d.settledUsage.Cached = new(int64)
-		}
-		*d.settledUsage.Cached += *u.Cached
-	}
-	if u.Written != nil {
-		if d.settledUsage.CacheWrite == nil {
-			d.settledUsage.CacheWrite = new(int64)
-		}
-		*d.settledUsage.CacheWrite += *u.Written
-	}
-	if u.Thought > 0 {
-		if d.settledUsage.Reasoning == nil {
-			d.settledUsage.Reasoning = new(int64)
-		}
-		*d.settledUsage.Reasoning += u.Thought
-	}
+	d.settledUsage.AddBilling(usage)
 }
 
 func (d *acpDriver) DrainUsage() *agentruntime.Usage {
@@ -740,27 +734,16 @@ func (d *acpDriver) Prompt(ctx context.Context, input agentruntime.Input, effort
 			contextInput = &used
 		}
 		if u := result.Usage; u != nil {
-			input := u.Input
-			if d.hooks.AdjustInputTokens != nil {
-				input = d.hooks.AdjustInputTokens(*u)
-			}
-			var stepOutput *int64
+			usage := d.billingUsage(u)
+			usage.ContextInput = contextInput
 			if d.turnToolCalls > 0 {
 				// ACP returns one aggregated TurnUsage when session/prompt finishes.
 				// After tool calls, u.Output sums every step of the turn rather than
 				// only the final step. Keep Output for billing, but prevent single-step
 				// TPS from dividing turn totals by the final step's short duration.
-				stepOutput = new(int64(0))
+				usage.StepOutput = new(int64(0))
 			}
-			d.emitLocked(agentruntime.Event{Type: "usage", Usage: agentruntime.Usage{
-				Input:        input,
-				Output:       u.Output,
-				StepOutput:   stepOutput,
-				Cached:       u.Cached,
-				CacheWrite:   u.Written,
-				Reasoning:    &u.Thought,
-				ContextInput: contextInput,
-			}})
+			d.emitLocked(agentruntime.Event{Type: "usage", Usage: usage})
 		} else if contextInput != nil {
 			d.emitLocked(agentruntime.Event{Type: "usage", Usage: agentruntime.Usage{ContextInput: contextInput}})
 		}

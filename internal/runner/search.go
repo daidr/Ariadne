@@ -146,7 +146,7 @@ func (turn *turn) webSearch(project core.ProjectView, model *settings.ResolvedMo
 					var usage *core.TokenUsage
 					if answer.Usage != nil {
 						value := answer.Usage
-						usage = &core.TokenUsage{Input: value.Input, Output: value.Output, Cached: value.Cached, CacheWrite: value.CacheWrite}
+						usage = modelstep.UsageOf(sdk.Part{Input: value.Input, Output: value.Output, Cached: value.Cached, CacheWrite: value.CacheWrite})
 					}
 					var price *sdk.ModelPrice
 					if candidate.Price != nil {

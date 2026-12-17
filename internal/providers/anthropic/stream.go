@@ -12,8 +12,8 @@ import (
 )
 
 type usage struct {
-	Input      int64  `json:"input_tokens"`
-	Output     int64  `json:"output_tokens"`
+	Input      *int64 `json:"input_tokens"`
+	Output     *int64 `json:"output_tokens"`
 	CacheWrite *int64 `json:"cache_creation_input_tokens"`
 	Cached     *int64 `json:"cache_read_input_tokens"`
 }
@@ -46,15 +46,18 @@ type streamEvent struct {
 	} `json:"error"`
 }
 
-func (u usage) totalInput() int64 {
-	total := u.Input
+func (u usage) totalInput() *int64 {
+	if u.Input == nil {
+		return nil
+	}
+	total := *u.Input
 	if u.Cached != nil {
 		total += *u.Cached
 	}
 	if u.CacheWrite != nil {
 		total += *u.CacheWrite
 	}
-	return total
+	return &total
 }
 
 type toolBuffer struct {
@@ -72,7 +75,7 @@ func (provider Provider) readStream(ctx context.Context, response *http.Response
 	blocks := map[int]*toolBuffer{}
 	order := map[int]int{}
 	thoughts := map[int]*thoughtBuffer{}
-	var input, output int64
+	var input, output *int64
 	var cached, cacheWrite *int64
 	stop := ""
 	done, stopped := false, false
@@ -183,7 +186,7 @@ func (provider Provider) readStream(ctx context.Context, response *http.Response
 				stop = *event.Delta.Stop
 			}
 			if event.Usage.Output != nil {
-				output = *event.Usage.Output
+				output = event.Usage.Output
 			}
 		case "message_stop":
 			done = true
@@ -212,7 +215,7 @@ func (provider Provider) readStream(ctx context.Context, response *http.Response
 		emit(modelhttp.Incomplete())
 		return
 	}
-	if !emit(sdk.Part{Type: "usage", Input: &input, Output: &output, Cached: cached, CacheWrite: cacheWrite}) {
+	if !emit(sdk.Part{Type: "usage", Input: input, Output: output, Cached: cached, CacheWrite: cacheWrite}) {
 		return
 	}
 	reason := "stop"

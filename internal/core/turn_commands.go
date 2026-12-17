@@ -19,14 +19,19 @@ type Cost struct {
 	Currency string  `json:"currency"`
 }
 type TokenUsage struct {
-	Input        int64  `json:"input"`
-	Output       int64  `json:"output"`
-	StepOutput   *int64 `json:"stepOutput,omitempty"`
-	ContextInput *int64 `json:"contextInput,omitempty"`
-	Cached       *int64 `json:"cached,omitempty"`
-	CacheWrite   *int64 `json:"cacheWrite,omitempty"`
-	Reasoning    *int64 `json:"reasoning,omitempty"`
-	Cost         *Cost  `json:"cost,omitempty"`
+	// Preserve the numeric fields used by existing event readers. A provider
+	// can omit either counter, or report only part of an aggregate's hits.
+	MissingInput  bool   `json:"missingInput,omitempty"`
+	MissingOutput bool   `json:"missingOutput,omitempty"`
+	MissingCache  bool   `json:"missingCache,omitempty"`
+	Input         int64  `json:"input"`
+	Output        int64  `json:"output"`
+	StepOutput    *int64 `json:"stepOutput,omitempty"`
+	ContextInput  *int64 `json:"contextInput,omitempty"`
+	Cached        *int64 `json:"cached,omitempty"`
+	CacheWrite    *int64 `json:"cacheWrite,omitempty"`
+	Reasoning     *int64 `json:"reasoning,omitempty"`
+	Cost          *Cost  `json:"cost,omitempty"`
 }
 type CallTiming struct {
 	StartedAt     int64  `json:"startedAt"`

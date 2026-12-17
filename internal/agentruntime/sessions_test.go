@@ -375,6 +375,39 @@ func TestSessionCachePresence(t *testing.T) {
 	}
 }
 
+func TestSessionCacheCoverage(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		next    Usage
+		missing bool
+	}{
+		{"input without hits", Usage{Input: 5}, true},
+		{"output only", Usage{Output: 5}, false},
+		{"context only", Usage{ContextInput: new(int64(1500))}, false},
+		{"zero input", Usage{InputReported: true}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := newTestSessions(t, Kind{Name: "fake", Create: func(ctx DriverContext) (Driver, error) {
+				return &fakeDriver{ctx: ctx, onPrompt: func(f *fakeDriver, _ Input) {
+					f.ctx.Emit(Event{Type: "usage", Usage: Usage{Input: 10, Cached: new(int64)}})
+					f.ctx.Emit(Event{Type: "usage", Usage: tt.next})
+					f.ctx.Emit(Event{Type: "done"})
+				}}, nil
+			}}, SessionOptions{})
+			result := parts(m, sdk.Request{Conversation: "cache-coverage", Messages: []sdk.Message{user("start")}})
+			for _, part := range result {
+				if part.Type == "usage" {
+					if part.Cached == nil || *part.Cached != 0 || part.MissingCache != tt.missing {
+						t.Fatalf("unexpected merged cache usage: %+v", part)
+					}
+					return
+				}
+			}
+			t.Fatal("missing usage")
+		})
+	}
+}
+
 func TestSessionUsage(t *testing.T) {
 	m := newTestSessions(t, Kind{Name: "fake", Create: func(ctx DriverContext) (Driver, error) {
 		return &fakeDriver{ctx: ctx, onPrompt: func(f *fakeDriver, _ Input) {
@@ -389,7 +422,7 @@ func TestSessionUsage(t *testing.T) {
 	for _, part := range result {
 		if part.Type == "usage" {
 			found = true
-			if *part.Input != 15 || *part.Output != 5 || *part.Cached != 7 || *part.ContextInput != 15 || *part.CostUSD < .299 {
+			if *part.Input != 15 || *part.Output != 5 || *part.Cached != 7 || !part.MissingCache || *part.ContextInput != 15 || *part.CostUSD < .299 {
 				t.Fatalf("bad usage %#v", part)
 			}
 		}
@@ -593,7 +626,7 @@ func TestPendingUsageDrainedOnSessionRebuildDoesNotPolluteContextInput(t *testin
 				go func() { _ = f.ctx.Tools.Call(f.life, "read_file", nil) }()
 			case 3:
 				// Third session reports its own ContextInput and billing totals.
-				f.ctx.Emit(Event{Type: "usage", Usage: Usage{Input: 10000, Output: 50, ContextInput: new(int64(18000))}})
+				f.ctx.Emit(Event{Type: "usage", Usage: Usage{Input: 10000, Output: 50, Cached: new(int64(350)), ContextInput: new(int64(18000))}})
 				f.ctx.Emit(Event{Type: "done"})
 			}
 		}}
@@ -649,7 +682,7 @@ func TestPendingUsageDrainedOnSessionRebuildDoesNotPolluteContextInput(t *testin
 	if u3 == nil {
 		t.Fatal("expected merged usage part on step 3")
 	}
-	if *u3.Input != 60000 || *u3.Output != 170 || u3.Reasoning == nil || *u3.Reasoning != 15 {
+	if *u3.Input != 60000 || *u3.Output != 170 || !u3.MissingCache || u3.Cached == nil || *u3.Cached != 350 || u3.Reasoning == nil || *u3.Reasoning != 15 {
 		t.Fatalf("unexpected step 3 billing totals: %#v", u3)
 	}
 	if u3.ContextInput == nil || *u3.ContextInput != 18000 {

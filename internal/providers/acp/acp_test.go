@@ -279,7 +279,7 @@ func TestACPMidTurnUsageBeforeFirstMessage(t *testing.T) {
 	if call == nil || call.Name != "read_file" {
 		t.Fatalf("expected tool-call read_file before first message, got %+v", first)
 	}
-	if firstUsage == nil || tokenValue(firstUsage.ContextInput) != 42000 || tokenValue(firstUsage.Input) != 0 || tokenValue(firstUsage.Output) != 0 {
+	if firstUsage == nil || tokenValue(firstUsage.ContextInput) != 42000 || firstUsage.Input != nil || firstUsage.Output != nil {
 		t.Fatalf("expected mid-turn context usage on tool-call step, got %+v", firstUsage)
 	}
 
