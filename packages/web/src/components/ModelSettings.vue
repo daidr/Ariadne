@@ -1565,6 +1565,15 @@ async function saveModels(): Promise<boolean> {
   --dou-menu-description-gap: 4px;
 }
 
+/* DouMenu trims the description to cap height. Match it so the title adds no extra space above. */
+@supports (text-box: trim-both cap alphabetic) {
+  .model-nav-menu {
+    --dou-menu-title-height: 1cap;
+    --dou-menu-padding-y: 10px;
+    --dou-menu-description-gap: 8px;
+  }
+}
+
 .model-menu-label {
   display: flex;
   flex: 1;
