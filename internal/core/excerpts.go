@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/daidr/Ariadne/internal/domainerr"
 	"github.com/daidr/Ariadne/internal/textutil"
@@ -147,8 +148,39 @@ func messageExcerpts(w *projectionWriter, projectID, conversationID string, inpu
 
 var excerptMarkdown = goldmark.New(goldmark.WithExtensions(
 	extension.Table, extension.TaskList, cjkfriendly.CJKFriendlyEmphasisAndStrikethrough,
-	extension.NewCJK(extension.WithEastAsianLineBreaks()),
 ))
+
+// Match DouMarkdown's isCjk, including full-width punctuation.
+func excerptCJK(r rune) bool {
+	return (0x1100 <= r && r <= 0x11ff) || (0x2e80 <= r && r <= 0x2fdf) ||
+		(0x3000 <= r && r <= 0x9fff) || (0xa960 <= r && r <= 0xa97f) ||
+		(0xac00 <= r && r <= 0xd7ff) || (0xf900 <= r && r <= 0xfaff) ||
+		(0xfe30 <= r && r <= 0xfe4f) || (0xff00 <= r && r <= 0xffef) ||
+		(0x20000 <= r && r <= 0x2ffff)
+}
+
+// Drop a soft break only between two CJK characters in the same text token.
+// Goldmark's EastAsianLineBreaks also drops the space before <strong>, <code>, etc.
+func excerptSoftBreaks(text string) string {
+	var out strings.Builder
+	start := 0
+	for i, r := range text {
+		if r != '\n' {
+			continue
+		}
+		before, _ := utf8.DecodeLastRuneInString(text[:i])
+		after, _ := utf8.DecodeRuneInString(text[i+1:])
+		if excerptCJK(before) && excerptCJK(after) {
+			out.WriteString(text[start:i])
+			start = i + 1
+		}
+	}
+	if start == 0 {
+		return text
+	}
+	out.WriteString(text[start:])
+	return out.String()
+}
 
 // DouMarkdown recognises bare URLs next to CJK text. Match whole addresses,
 // never a client-supplied prefix (e.g. /pull/47 inside /pull/472).
@@ -182,7 +214,14 @@ func containsExcerpt(source, selection string, markdown bool, labels map[string]
 		switch z.Next() {
 		case html.TextToken:
 			text := string(z.Text())
-			if len(labels) != 0 && !inCode {
+			if inCode {
+				plain.WriteString(text)
+				continue
+			}
+			if strings.Contains(text, "\n") {
+				text = excerptSoftBreaks(text)
+			}
+			if len(labels) != 0 {
 				text = excerptURL.ReplaceAllStringFunc(text, func(raw string) string {
 					address := strings.TrimRight(raw, `?!.,:*_~'")`)
 					if label := labels[address]; label != "" {

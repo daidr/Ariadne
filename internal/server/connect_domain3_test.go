@@ -38,7 +38,8 @@ func TestPostMessageWithRenderedExcerpts(t *testing.T) {
 	}
 	source, err := repo.PostMessage(ctx, project.ID, core.MessageInput{
 		ConversationID: thread.ID, Author: "thread",
-		Content: "今天开始\n发布新版。参见 " + pr + " 的**更新**，处理 " + issue + "。",
+		Content: "今天开始\n发布新版。参见 " + pr + " 的**更新**，处理 " + issue + "。\n\n" +
+			"See\n**details** here. Run\n`go test` now.\n\n请在\n**今天**完成。\n\n第一\n步是\n检查\n**版本**。",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +59,12 @@ func TestPostMessageWithRenderedExcerpts(t *testing.T) {
 		invalid bool
 	}{
 		{"今天开始发布新版", nil, false},
+		{"See details here", nil, false},
+		{"Run go test now", nil, false},
+		{"请在 今天完成", nil, false},
+		{"第一步是检查 版本", nil, false},
+		{"Seedetails here", nil, true},
+		{"Rungo test now", nil, true},
 		{"参见 #472 的更新，处理 #31。", map[string]string{pr: "#472", issue: "#31"}, false},
 		{"处理 daidr/dou-ui#31", map[string]string{issue: "daidr/dou-ui#31"}, false},
 		{"参见 #473 的更新", map[string]string{pr: "#473"}, true},
