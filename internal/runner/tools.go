@@ -359,20 +359,28 @@ func (turn *turn) updateTodo(ctx context.Context, input args) (string, error) {
 		return "", errors.New("items must be an array of at most 100 steps")
 	}
 	items := make([]core.TodoItem, 0, len(values))
-	for _, value := range values {
-		item, _ := value.(args)
+	for index, value := range values {
+		item, ok := value.(args)
+		if !ok {
+			return "", fmt.Errorf("items[%d] must be an object", index)
+		}
 		status := text(item, "status")
 		if status != "doing" && status != "next" && status != "waiting" && status != "done" {
-			return "", errors.New("item status must be doing, next, waiting or done")
+			return "", fmt.Errorf("items[%d].status must be doing, next, waiting or done", index)
 		}
 		label := text(item, "label")
 		if label == "" || len(label) > 1024 {
-			return "", errors.New("each item needs a short label")
+			return "", fmt.Errorf("items[%d].label must be a non-empty string of at most 1024 bytes", index)
+		}
+		if _, ok := item["detail"].(string); item["detail"] != nil && !ok {
+			return "", fmt.Errorf("items[%d].detail must be a string", index)
 		}
 		items = append(items, core.TodoItem{Label: label, Status: status, Detail: optional(item, "detail")})
 	}
-	_, err := turn.Repository.UpdateTodo(ctx, turn.conversation.ProjectID, turn.conversation.ID, items)
-	return "Todo list updated.", err
+	if _, err := turn.Repository.UpdateTodo(ctx, turn.conversation.ProjectID, turn.conversation.ID, items); err != nil {
+		return "", err
+	}
+	return "Todo list updated.", nil
 }
 
 func (turn *turn) createThread(ctx context.Context, input args) (string, error) {

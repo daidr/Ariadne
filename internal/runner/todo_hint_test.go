@@ -3,6 +3,7 @@ package runner
 import (
 	"fmt"
 	"iter"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -18,8 +19,12 @@ func runThreadToolSteps(t *testing.T, totalSteps int, pick func(step int) sdk.Pa
 		t.Fatal(err)
 	}
 	conv := core.ConversationView{ID: thread.ID, ProjectID: project.ID, Role: "thread"}
+	return runToolTurn(t, repo, store, conv, nil, todoToolSteps(totalSteps, pick))
+}
+
+func todoToolSteps(totalSteps int, pick func(step int) sdk.Part) func(sdk.Request) iter.Seq[sdk.Part] {
 	step := 0
-	return runToolTurn(t, repo, store, conv, nil, func(_ sdk.Request) iter.Seq[sdk.Part] {
+	return func(_ sdk.Request) iter.Seq[sdk.Part] {
 		current := step
 		step++
 		return func(yield func(sdk.Part) bool) {
@@ -30,7 +35,7 @@ func runThreadToolSteps(t *testing.T, totalSteps int, pick func(step int) sdk.Pa
 			}
 			yield(sdk.Part{Type: "finish", Reason: "stop"})
 		}
-	})
+	}
 }
 
 func lookMessageCall(step int) sdk.Part {
@@ -211,23 +216,122 @@ func runCoordinatorToolSteps(t *testing.T, totalSteps int, pick func(step int) s
 	t.Helper()
 	repo, store, project := openTestEnv(t)
 	conv := core.ConversationView{ID: project.CoordinatorID, ProjectID: project.ID, Role: "coordinator"}
-	step := 0
-	return runToolTurn(t, repo, store, conv, nil, func(_ sdk.Request) iter.Seq[sdk.Part] {
-		current := step
-		step++
-		return func(yield func(sdk.Part) bool) {
-			if current < totalSteps {
-				yield(pick(current))
-				yield(sdk.Part{Type: "finish", Reason: "tool-calls"})
-				return
-			}
-			yield(sdk.Part{Type: "finish", Reason: "stop"})
-		}
-	})
+	return runToolTurn(t, repo, store, conv, nil, todoToolSteps(totalSteps, pick))
 }
 
 func clearTodoCall(step int) sdk.Part {
 	return makeCall(fmt.Sprintf("t%d", step), "update_todo", args{"items": []args{}})
+}
+
+func checkTodoFailure(t *testing.T, result recordedToolResult, reason string) {
+	t.Helper()
+	if !result.isError || strings.Contains(result.content, "Todo list updated.") {
+		t.Fatalf("failed update reported success: %+v", result)
+	}
+	for _, want := range []string{
+		reason, "No todo items were updated", "user cannot see", "previous list", "no list", "retry update_todo with the full list",
+	} {
+		if !strings.Contains(result.content, want) {
+			t.Errorf("todo error %q missing %q", result.content, want)
+		}
+	}
+}
+
+func checkTodoUpdateCount(t *testing.T, repo *core.Repository, want int) {
+	t.Helper()
+	var got int
+	if err := repo.Store.DB().QueryRowContext(t.Context(), `SELECT count(*) FROM events WHERE type = 'todo.updated'`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("got %d todo.updated events, want %d", got, want)
+	}
+}
+
+func TestCoordinatorTodoValidationFailuresKeepMissingHint(t *testing.T) {
+	t.Parallel()
+	repo, store, project := openTestEnv(t)
+	conv := core.ConversationView{ID: project.CoordinatorID, ProjectID: project.ID, Role: "coordinator"}
+	cases := []struct{ input, reason string }{
+		{`{"items":[{"label":"有效项","status":"doing"},{"label":"错误项","status":"invalid"}]}`, "items[1].status"},
+		{`{"items":[{"label":"任务","status":"next","detail":42}]}`, "items[0].detail"},
+		{`{"items":null}`, "array of at most 100"},
+		{`{"items":[null]}`, "items[0] must be an object"},
+		{`{"items":[{"label":"  ","status":"next"}]}`, "items[0].label"},
+		{`{"items":[{"label":"` + strings.Repeat("x", 1025) + `","status":"next"}]}`, "1024 bytes"},
+		{`{`, "JSON object"},
+	}
+	results := runToolTurn(t, repo, store, conv, nil, todoToolSteps(len(cases), func(step int) sdk.Part {
+		return sdk.Part{Type: "tool-call", ID: fmt.Sprintf("todo-%d", step), Name: "update_todo", Arguments: cases[step].input}
+	}))
+	checkTodoUpdateCount(t, repo, 0)
+	for i, tc := range cases {
+		checkTodoFailure(t, results[i], tc.reason)
+		if strings.Contains(results[i].content, coordinatorTodoMissingHint) != (i == todoMissingAfter-1) {
+			t.Errorf("unexpected missing hint at step %d: %q", i+1, results[i].content)
+		}
+	}
+}
+
+func TestThreadTodoWriteFailurePreservesListAndStaleHint(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo, store, project := openTestEnv(t)
+	thread, err := repo.CreateThread(ctx, project.ID, core.NewThread{Title: "保存失败"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv := core.ConversationView{ID: thread.ID, ProjectID: project.ID, Role: "thread"}
+	before, err := repo.UpdateTodo(ctx, project.ID, thread.ID, []core.TodoItem{{Label: "原任务", Status: "doing"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Fail after the todo.updated event and the new list have both been written in the transaction.
+	if _, err := repo.Store.DB().ExecContext(ctx, `CREATE TRIGGER reject_todo AFTER UPDATE ON todos
+		BEGIN SELECT RAISE(ABORT, 'todo write rejected'); END`); err != nil {
+		t.Fatal(err)
+	}
+	results := runToolTurn(t, repo, store, conv, nil, todoToolSteps(todoStaleAfter+1, func(step int) sdk.Part {
+		if step == todoStaleAfter-1 {
+			return updateTodoCall(step, "doing")
+		}
+		return lookMessageCall(step)
+	}))
+	failed := results[todoStaleAfter-1]
+	checkTodoFailure(t, failed, "todo write rejected")
+	if !strings.Contains(failed.content, todoStaleHint) || !strings.Contains(failed.content, "- [doing] 原任务") ||
+		strings.Contains(results[todoStaleAfter].content, todoStaleHint) {
+		t.Fatalf("expected one stale hint with the saved list: %q", failed.content)
+	}
+	checkTodoUpdateCount(t, repo, 1)
+	after, err := repo.GetTodo(ctx, thread.ID)
+	if err != nil || !reflect.DeepEqual(before, after) {
+		t.Fatalf("failed update changed the list: before=%v after=%v err=%v", before, after, err)
+	}
+}
+
+func TestThreadTodoOnlySuccessfulRetryResetsStaleHint(t *testing.T) {
+	t.Parallel()
+	const retry = todoMissingAfter - 1
+	results := runThreadToolSteps(t, retry+todoStaleAfter+2, func(step int) sdk.Part {
+		switch step {
+		case retry - 1, retry + 1:
+			return updateTodoCall(step, "invalid")
+		case retry:
+			return updateTodoCall(step, "doing")
+		}
+		return lookMessageCall(step)
+	})
+	checkTodoFailure(t, results[retry-1], "items[0].status")
+	checkTodoFailure(t, results[retry+1], "items[0].status")
+	if results[retry].isError || results[retry].content != "Todo list updated." {
+		t.Fatalf("retry failed: %+v", results[retry])
+	}
+	for i, res := range results {
+		if strings.Contains(res.content, todoMissingHint) || strings.Contains(res.content, todoStaleHint) != (i == retry+todoStaleAfter) {
+			t.Errorf("unexpected hint at step %d: %q", i+1, res.content)
+		}
+	}
 }
 
 func TestCoordinatorTodoMissingHintUsesCoordinatorWording(t *testing.T) {
@@ -283,12 +387,23 @@ func TestCoordinatorTodoStaleHintUsesCoordinatorWording(t *testing.T) {
 
 func TestCoordinatorTodoClearedThisTurnNotReminded(t *testing.T) {
 	t.Parallel()
-	results := runCoordinatorToolSteps(t, todoStaleAfter+4, func(step int) sdk.Part {
+	repo, store, project := openTestEnv(t)
+	conv := core.ConversationView{ID: project.CoordinatorID, ProjectID: project.ID, Role: "coordinator"}
+	if _, err := repo.UpdateTodo(t.Context(), project.ID, conv.ID, []core.TodoItem{{Label: "原任务", Status: "doing"}}); err != nil {
+		t.Fatal(err)
+	}
+	results := runToolTurn(t, repo, store, conv, nil, todoToolSteps(todoStaleAfter+4, func(step int) sdk.Part {
 		if step == 0 {
 			return clearTodoCall(step)
 		}
 		return lookMessageCall(step)
-	})
+	}))
+	if results[0].isError || results[0].content != "Todo list updated." {
+		t.Fatalf("clearing the list failed: %+v", results[0])
+	}
+	if todo, err := repo.GetTodo(t.Context(), conv.ID); err != nil || !reflect.DeepEqual(todo["items"], []any{}) {
+		t.Fatalf("expected an empty list after clearing: %v, err=%v", todo, err)
+	}
 	for i, res := range results {
 		if strings.Contains(res.content, coordinatorTodoMissingHint) ||
 			strings.Contains(res.content, coordinatorTodoFinishedHint) ||
