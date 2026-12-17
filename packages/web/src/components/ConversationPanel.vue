@@ -1088,13 +1088,17 @@ const estimateEntrySize = createConversationSizeEstimator({
 })
 let unmark: ReturnType<typeof setTimeout> | undefined
 let clearExcerpt: (() => void) | undefined
-onBeforeUnmount(() => {
+function clearMessageFocus() {
   clearTimeout(unmark)
   clearExcerpt?.()
-})
+  clearExcerpt = undefined
+  focused.value = null
+}
+onBeforeUnmount(clearMessageFocus)
 watch(
   [() => state.focus, active, list, conversationId],
   async ([focus, visible, chat, id]) => {
+    if (focus || !visible || !chat) clearMessageFocus()
     if (!visible || !chat || !focus || focus.conversationId !== id) return
     state.focus = null
     const message = committedMessages.value.get(focus.messageId)
@@ -1104,11 +1108,9 @@ watch(
       openRelays.value = [...openRelays.value, message.id]
     }
     await nextTick()
-    if (list.value !== chat || conversationId.value !== id) return
+    if (!active.value || list.value !== chat || conversationId.value !== id) return
     chat.scrollToMessage(messageRenderKey(target))
-    clearExcerpt?.()
     focused.value = focus.messageId
-    clearTimeout(unmark)
     if (excerpt && chat.viewport) {
       clearExcerpt = revealExcerpt(
         chat.viewport,
@@ -1121,11 +1123,7 @@ watch(
         },
       )
     }
-    unmark = setTimeout(() => {
-      focused.value = null
-      clearExcerpt?.()
-      clearExcerpt = undefined
-    }, 2000)
+    unmark = setTimeout(clearMessageFocus, 2000)
   },
   { flush: 'post' },
 )

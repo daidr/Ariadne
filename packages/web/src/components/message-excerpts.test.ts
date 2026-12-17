@@ -35,6 +35,7 @@ function select(start: Node, from: number, end: Node, to: number) {
   return selection
 }
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   window.getSelection()?.removeAllRanges()
   document.body.replaceChildren()
@@ -69,6 +70,49 @@ test.each([
   expect(position().bottom).toBeLessThanOrEqual(480)
   clear()
 })
+
+test.each(['match', 'cancel'] as const)(
+  'a delayed link label in a long history row: %s',
+  async (action) => {
+    vi.useFakeTimers()
+    const viewport = document.createElement('div')
+    document.body.append(viewport)
+    vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 600))
+    const position = () => new DOMRect(0, 1000 - viewport.scrollTop, 120, 24)
+    const measured = vi.spyOn(Range.prototype, 'getBoundingClientRect').mockImplementation(position)
+    const excerpt: MessageExcerpt = {
+      conversationId: source.conversationId,
+      messageId: source.id,
+      author: source.author,
+      citeId: '',
+      text: '处理 #31 后再发布',
+      note: '',
+      offset: 0,
+      editedAt: 42,
+    }
+    const clear = revealExcerpt(viewport, source.id, excerpt, false, 120, () => {})
+    await vi.advanceTimersByTimeAsync(64)
+    const el = row(source.id, '处理 <a>https://github.com/daidr/dou-ui/issues/31</a> 后再发布')
+    viewport.append(el)
+    viewport.scrollTop = 1810
+    await vi.advanceTimersByTimeAsync(210)
+    expect(position().top).toBe(-810)
+    if (action === 'cancel') clear()
+    el.querySelector('a')!.innerHTML = '<span>#31</span>'
+    await vi.advanceTimersByTimeAsync(48)
+    if (action === 'match') {
+      expect(position().top).toBeGreaterThanOrEqual(0)
+      expect(position().bottom).toBeLessThanOrEqual(480)
+      expect(measured).toHaveBeenCalledTimes(1)
+    }
+    // Neither a finished jump nor one superseded by a new target may scroll again.
+    viewport.scrollTop = 1810
+    el.querySelector('a')!.textContent = '#31'
+    await vi.advanceTimersByTimeAsync(48)
+    expect(position().top).toBe(-810)
+    clear()
+  },
+)
 
 test('captures a selection across formatted runs and finds the same occurrence', () => {
   const el = row(source.id, '🪴开门时间 / <strong>开门</strong>时间 ')

@@ -123,6 +123,7 @@ export function revealExcerpt(
   onMatch: () => void,
 ) {
   let release: (() => void) | undefined
+  let observer: MutationObserver | undefined
   let frame: number
   let tries = 0
   const reveal = () => {
@@ -138,7 +139,20 @@ export function revealExcerpt(
       return
     }
     const range = excerptRange(row, excerpt, changed)
-    if (!range) return
+    if (!range) {
+      // An asynchronously resolved link can replace the URL with the short
+      // label in the excerpt. Watch only this message until the focus expires.
+      observer ??= new MutationObserver(() => {
+        observer?.disconnect()
+        frame = requestAnimationFrame(reveal)
+      })
+      observer.observe(row.querySelector(bodySelector) ?? row, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+      })
+      return
+    }
     release = highlightExcerpt(range, 'chat-source')
     if (release) onMatch()
     const bounds = viewport.getBoundingClientRect()
@@ -149,6 +163,7 @@ export function revealExcerpt(
   }
   frame = requestAnimationFrame(reveal)
   return () => {
+    observer?.disconnect()
     cancelAnimationFrame(frame)
     release?.()
   }
