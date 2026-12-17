@@ -1,5 +1,6 @@
 import type { FlowDocument, FlowNode } from '@dou-ui/flow'
 import type { OptionNodeData } from './option-node'
+import type { PrototypeNodeData } from './prototype-tweaks'
 
 export interface DecisionGroupData {
   [key: string]: unknown
@@ -16,10 +17,10 @@ export interface DecisionGroupSummary {
   totalGroups: number
   /** Active groups where the user manually picked at least one option. */
   pickedGroups: number
-  /** Active unpicked groups that have at least one recommended option. */
-  recommendedFallbackGroups: number
-  /** Active unpicked groups that have no recommended option. */
-  remainingGroups: number
+  /** Used to guard sends against out-of-order collaboration updates. */
+  selectedOptionIds: string[]
+  choicesChanged: boolean
+  editsChanged: boolean
   /** True when the board has at least one active decision group. */
   hasActiveDecisionGroups: boolean
 }
@@ -79,63 +80,88 @@ export function groupOptionsMap(doc: FlowDocument): {
   return { byId, optionsByGroup }
 }
 
-export function summarizeDecisionGroups(doc: FlowDocument): DecisionGroupSummary {
-  const { optionsByGroup } = groupOptionsMap(doc)
+function tweakScalar(value: unknown): string | undefined {
+  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+    ? String(value)
+    : undefined
+}
+
+// Match describePrototypeTweaks, not the local preview. The current definitions
+// supply defaults on both sides; old keys with no remaining definition count too.
+function savedTweaksChanged(data?: PrototypeNodeData, before?: PrototypeNodeData): boolean {
+  const current = data?.tweakValues
+  const previous = before?.tweakValues
+  if (!current && !previous) return false
+  const specs = Array.isArray(data?.tweaks) ? data.tweaks : []
+  const defaults = new Map(specs.map((spec) => [spec.key, spec.default]))
+  const keys = new Set([...Object.keys(current ?? {}), ...Object.keys(previous ?? {})])
+  for (const key of keys) {
+    const fallback = tweakScalar(defaults.get(key)) ?? ''
+    if ((tweakScalar(current?.[key]) ?? fallback) !== (tweakScalar(previous?.[key]) ?? fallback))
+      return true
+  }
+  return false
+}
+
+export function summarizeDecisionGroups(
+  doc: FlowDocument,
+  baseline?: ReadonlyMap<string, FlowNode>,
+): DecisionGroupSummary {
+  const { byId, optionsByGroup } = groupOptionsMap(doc)
   let totalGroups = 0
   let pickedGroups = 0
-  let recommendedFallbackGroups = 0
-  let remainingGroups = 0
+  const selectedOptionIds: string[] = []
   for (const node of doc.nodes) {
+    if (node.type === 'option' && node.data?.chosen === true) selectedOptionIds.push(node.id)
     if (!isDecisionGroupNode(node, optionsByGroup)) continue
-    const data = node.data as DecisionGroupData | undefined
-    if (data?.confirmed) continue
+    if ((node.data as DecisionGroupData | undefined)?.confirmed) continue
     totalGroups++
-    const options = optionsByGroup.get(node.id) ?? []
-    const hasChosen = options.some((opt) => (opt.data as OptionNodeData | undefined)?.chosen)
-    if (hasChosen) {
-      pickedGroups++
-      continue
+    if (optionsByGroup.get(node.id)?.some((opt) => opt.data?.chosen === true)) pickedGroups++
+  }
+
+  // Match describeBoardChanges: compare actual choices and marks, not the number of
+  // Yjs writes. Undo, layout changes and comment pins alone do not submit answers.
+  let choicesChanged = false
+  let editsChanged = false
+  if (totalGroups && baseline) {
+    editsChanged = baseline.size !== byId.size
+    for (const node of doc.nodes) {
+      const prev = baseline.get(node.id)
+      if (!prev) editsChanged = true
+      if (node.type === 'option') {
+        if (
+          (node.data?.chosen === true) !== (prev?.data?.chosen === true) ||
+          (node.data?.chosen === true &&
+            prev &&
+            optionGroupId(node, byId) !== optionGroupId(prev, baseline))
+        ) {
+          choicesChanged = true
+        }
+        if (node.data?.title !== prev?.data?.title) editsChanged = true
+      } else if (
+        (node.data?.text ?? '') !== (prev?.data?.text ?? '') ||
+        (node.type === 'prototype' && savedTweaksChanged(node.data, prev?.data))
+      ) {
+        editsChanged = true
+      }
     }
-    const hasRecommended = options.some(
-      (opt) => (opt.data as OptionNodeData | undefined)?.recommended,
-    )
-    if (hasRecommended) recommendedFallbackGroups++
-    else remainingGroups++
+    if (editsChanged && !choicesChanged) {
+      for (const prev of baseline.values()) {
+        if (prev.type === 'option' && prev.data?.chosen === true && !byId.has(prev.id)) {
+          choicesChanged = true
+          break
+        }
+      }
+    }
   }
   return {
     totalGroups,
     pickedGroups,
-    recommendedFallbackGroups,
-    remainingGroups,
+    selectedOptionIds,
+    choicesChanged,
+    editsChanged,
     hasActiveDecisionGroups: totalGroups > 0,
   }
-}
-
-/**
- * Returns option node IDs that should be auto-selected from `recommended: true` when the
- * user submits an active decision round without manually clicking those groups.
- */
-export function collectAutoRecommendedOptionIds(doc: FlowDocument): string[] {
-  const { byId, optionsByGroup } = groupOptionsMap(doc)
-  const ids: string[] = []
-  for (const node of doc.nodes) {
-    if (!isDecisionGroupNode(node, optionsByGroup)) continue
-    const data = node.data as DecisionGroupData | undefined
-    if (data?.confirmed) continue
-    const options = optionsByGroup.get(node.id) ?? []
-    if (options.some((opt) => (opt.data as OptionNodeData | undefined)?.chosen)) continue
-    const recommended = options.filter(
-      (opt) => (opt.data as OptionNodeData | undefined)?.recommended,
-    )
-    if (!recommended.length) continue
-    const pick = optionPickMode(recommended[0]!, byId)
-    if (pick === 'many') {
-      for (const opt of recommended) ids.push(opt.id)
-    } else {
-      ids.push(recommended[0]!.id)
-    }
-  }
-  return ids
 }
 
 export interface ViewportRect {

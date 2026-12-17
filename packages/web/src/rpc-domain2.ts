@@ -169,6 +169,11 @@ export interface PaginatedArtifactVersionsResult {
   hasMore?: boolean
 }
 
+export interface WhiteboardSelection {
+  optionIds: string[]
+  baseline?: ArtifactDetailResult['whiteboardBaseline']
+}
+
 export interface ArtifactDetailResult {
   artifact: ArtifactView
   versions: ArtifactVersionView[]
@@ -176,6 +181,7 @@ export interface ArtifactDetailResult {
   nextVersionPageToken?: string
   hasMoreVersions?: boolean
   askBaseline?: DocumentAskBaseline | null
+  whiteboardBaseline?: { version: number; pendingComments: number }
 }
 
 export interface PlanPageResult {
@@ -1888,6 +1894,10 @@ export function createDomain2Api(transport: Transport = rpcTransport) {
         nextVersionPageToken: response.nextVersionPageToken,
         hasMoreVersions: response.hasMoreVersions,
         askBaseline: fromProtoDocumentAskBaseline(response.askBaseline),
+        whiteboardBaseline: response.whiteboardBaseline && {
+          version: Number(response.whiteboardBaseline.version),
+          pendingComments: response.whiteboardBaseline.pendingComments,
+        },
       }
     },
 
@@ -1945,12 +1955,23 @@ export function createDomain2Api(transport: Transport = rpcTransport) {
     async sendArtifactFeedback(
       id: string,
       images: string[],
-    ): Promise<{ feedback: ArtifactFeedbackView | null }> {
+      expectedSelection?: WhiteboardSelection,
+    ): Promise<{ feedback: ArtifactFeedbackView | null; baselineChanged?: boolean }> {
       const response = await clients.artifacts.sendArtifactFeedback({
         artifactId: id,
+        expectedSelection: expectedSelection && {
+          optionIds: expectedSelection.optionIds,
+          baseline: expectedSelection.baseline && {
+            version: BigInt(expectedSelection.baseline.version),
+            pendingComments: expectedSelection.baseline.pendingComments,
+          },
+        },
         images: [...images],
       })
-      return { feedback: fromProtoArtifactFeedback(response.feedback) }
+      return {
+        feedback: fromProtoArtifactFeedback(response.feedback),
+        baselineChanged: response.baselineChanged,
+      }
     },
 
     async withdrawArtifactFeedback(id: string, round: number): Promise<{ withdrawn: boolean }> {

@@ -6,13 +6,183 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/daidr/Ariadne/internal/collab"
 	"github.com/daidr/Ariadne/internal/core"
 	"github.com/daidr/Ariadne/internal/files"
+	"github.com/daidr/Ariadne/internal/trace"
+	"github.com/daidr/Ariadne/internal/transcript"
 )
+
+func TestWhiteboardFeedbackModelInput(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		picks []string
+	}{
+		{"comment alone", []string{}},
+		{"partial answer", []string{"files"}},
+		{"multiple manual picks including one recommendation", []string{"files", "photos"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			repo, err := core.Open(ctx, core.Options{Path: ":memory:"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer repo.Close()
+			project, err := repo.CreateProject(ctx, new("Fixture"), core.ProjectStart{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			board := whiteboard{Version: 1, Edges: []args{}, Nodes: []args{
+				{"id": "sync", "type": "group", "data": args{"label": "Sync", "round": 1, "pick": "many"}},
+				{"id": "photos", "type": "option", "parent": "sync", "data": args{"title": "Photos", "recommended": true}},
+				{"id": "notes", "type": "option", "parent": "sync", "data": args{"title": "Notes", "recommended": true}},
+				{"id": "files", "type": "option", "parent": "sync", "data": args{"title": "Files"}},
+				{"id": "policy", "type": "group", "data": args{"label": "Policy", "round": 1, "pick": "one"}},
+				{"id": "overwrite", "type": "option", "parent": "policy", "data": args{"title": "Overwrite", "recommended": true}},
+			}}
+			for i, node := range board.Nodes {
+				node["x"], node["y"] = 0, i*200
+			}
+			initial, _ := json.Marshal(board)
+			a, err := repo.CreateArtifact(ctx, project.ID, core.NewArtifact{Kind: "whiteboard", Title: "Sync setup", Author: project.CoordinatorID, Content: string(initial)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			byID := boardItems(board.Nodes)
+			// A deselection used to round-trip through shared JSON as an empty object.
+			objectField(byID["overwrite"], "data")["chosen"] = args{}
+			items, _ := board.summary(false)
+			if _, present := boardItems(items)["overwrite"]["chosen"]; present {
+				t.Fatal("read_artifact must not show a cleared answer as chosen")
+			}
+			for _, id := range tc.picks {
+				objectField(byID[id], "data")["chosen"] = true
+			}
+			byID["policy"]["commentPins"] = args{"question": args{"x": 0.2, "y": 0.3}}
+			draft, _ := json.Marshal(board)
+			updated, err := repo.ReviseArtifact(ctx, a.ID, core.ArtifactRevision{Author: "user", BaseVersion: &a.Version, Content: string(draft), Shared: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			const question = "What does the second question mean?"
+			if _, err := repo.CommentOnArtifact(ctx, a.ID, "user", args{"type": "create", "threadId": "question", "commentId": "comment", "anchor": args{"node": "policy"}, "body": question}); err != nil {
+				t.Fatal(err)
+			}
+			checkBaseline := func(version int64, notes int) {
+				t.Helper()
+				detail, err := repo.GetArtifactDetail(ctx, a.ID, nil, false, 0, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if b := detail.WhiteboardBaseline; b == nil || b.Version != version || b.PendingComments != notes {
+					t.Fatalf("expected baseline version %d with %d notes, got %+v", version, notes, b)
+				}
+			}
+			checkBaseline(a.Version, 1)
+			if fb, err := repo.SendAutoPendingArtifactFeedback(ctx, a.ID, nil); err != nil || fb != nil {
+				t.Fatalf("idle send: %v, %v", fb, err)
+			}
+			// The comment must not go out separately or with a stale pick when the
+			// send request arrives before the last selection update.
+			mismatch := []string{}
+			if len(tc.picks) == 0 {
+				mismatch = []string{"files"}
+			}
+			if fb, err := repo.SendPendingArtifactFeedbackForSelection(ctx, a.ID, nil, &core.WhiteboardSelection{OptionIDs: mismatch}); err != nil || fb != nil {
+				t.Fatalf("out-of-sync send: %v, %v", fb, err)
+			}
+			checkBaseline(a.Version, 1)
+			if fb, err := repo.SendPendingArtifactFeedbackForSelection(ctx, a.ID, nil, &core.WhiteboardSelection{OptionIDs: tc.picks, Baseline: &core.WhiteboardFeedbackBaseline{Version: a.Version, PendingComments: 1}}); err != nil || fb == nil {
+				t.Fatalf("explicit send: %v, %v", fb, err)
+			}
+			checkBaseline(updated.Version, 0)
+			if fb, err := repo.SendPendingArtifactFeedback(ctx, a.ID, nil); err != nil || fb != nil {
+				t.Fatalf("unchanged resubmission: %v, %v", fb, err)
+			}
+			rows, err := repo.ListTranscript(ctx, project.CoordinatorID, core.TranscriptOptions{ModelContext: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			entries := make([]transcript.Entry, 0, len(rows))
+			for _, row := range rows {
+				entries = append(entries, row)
+			}
+			options, title := trace.ModelInput(ctx, repo, project.ID, nil, true)
+			var input string
+			for _, msg := range transcript.ToMessages(entries, title, options) {
+				input += msg.Content
+			}
+			if strings.Count(input, question) != 1 || strings.Contains(input, "They picked") != (len(tc.picks) > 0) {
+				t.Fatalf("unexpected answers or missing comment in model input: %s", input)
+			}
+			for _, id := range []string{"files", "photos", "notes", "overwrite"} {
+				if strings.Contains(input, "("+id+")") != slices.Contains(tc.picks, id) {
+					t.Errorf("expected only %v in model input: %s", tc.picks, input)
+				}
+			}
+			if ok, err := repo.WithdrawArtifactFeedback(ctx, a.ID, 1); err != nil || !ok {
+				t.Fatalf("withdraw: %t, %v", ok, err)
+			}
+			checkBaseline(a.Version, 1)
+		})
+	}
+}
+
+func TestWhiteboardNewRoundDoesNotConfirmAnAnswerClearedSinceBaseVersion(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo, err := core.Open(ctx, core.Options{Path: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	project, err := repo.CreateProject(ctx, new("Fixture"), core.ProjectStart{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := `{"version":1,"nodes":[
+		{"id":"layout","type":"group","x":0,"y":0,"data":{"label":"Layout","round":1,"pick":"one"}},
+		{"id":"list","type":"option","x":20,"y":50,"parent":"layout","data":{"title":"List","recommended":true,"chosen":false}}
+	],"edges":[]}`
+	a, err := repo.CreateArtifact(ctx, project.ID, core.NewArtifact{Kind: "whiteboard", Title: "Layout", Author: project.CoordinatorID, Content: initial})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, content := range []string{strings.Replace(initial, `"chosen":false`, `"chosen":true`, 1), initial} {
+		a, err = repo.ReviseArtifact(ctx, a.ID, core.ArtifactRevision{Author: "user", BaseVersion: &a.Version, Content: content, Shared: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	rooms := collab.NewRooms(repo, nil)
+	defer rooms.Close()
+	agent := &turn{Runner: &Runner{Repository: repo, Rooms: rooms}, conversation: core.ConversationView{ID: project.CoordinatorID, ProjectID: project.ID, Role: "coordinator"}}
+	if _, err := agent.updateWhiteboard(ctx, args{
+		"artifactId": a.ID, "baseVersion": float64(a.Version - 1), "reason": "Add density",
+		"groups":  []any{args{"id": "density", "title": "Density", "round": float64(2), "pick": "one"}},
+		"options": []any{args{"id": "compact", "title": "Compact", "group": "density"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := repo.GetArtifact(ctx, a.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var merged whiteboard
+	if err := json.Unmarshal([]byte(updated.Content), &merged); err != nil {
+		t.Fatal(err)
+	}
+	nodes := boardItems(merged.Nodes)
+	if objectField(nodes["list"], "data")["chosen"] == true || objectField(nodes["layout"], "data")["confirmed"] == true || core.CountPendingDecisionGroups(updated.Content) != 2 {
+		t.Fatalf("expected both questions to stay open after clearing the only pick: %s", updated.Content)
+	}
+}
 
 func TestWhiteboardDecisionGroupsAndRounds(t *testing.T) {
 	t.Parallel()
@@ -64,6 +234,27 @@ func TestWhiteboardDecisionGroupsAndRounds(t *testing.T) {
 		t.Fatalf("missing artifactId in reply: %s", created)
 	}
 
+	// The user picks a non-recommended option for Navigation but leaves Accents open.
+	initial, err := repo.GetArtifact(ctx, artifactID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first whiteboard
+	if err := json.Unmarshal([]byte(initial.Content), &first); err != nil {
+		t.Fatal(err)
+	}
+	objectField(boardItems(first.Nodes)["nav-top"], "data")["chosen"] = true
+	content, err := json.Marshal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.ReviseArtifact(ctx, artifactID, core.ArtifactRevision{Author: "user", BaseVersion: &initial.Version, Content: string(content), Shared: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SendPendingArtifactFeedback(ctx, artifactID, nil); err != nil {
+		t.Fatal(err)
+	}
+
 	// Round 2: append a new round group via update_whiteboard.
 	if _, err := agent.updateWhiteboard(ctx, args{
 		"artifactId": artifactID,
@@ -104,6 +295,9 @@ func TestWhiteboardDecisionGroupsAndRounds(t *testing.T) {
 	densityGroup := doc.Nodes[byID["grp-density"]]
 	if confirmed, _ := navGroup.Data["confirmed"].(bool); !confirmed {
 		t.Fatalf("expected round 1 group grp-nav to be auto-confirmed when round 2 is appended, data=%+v", navGroup.Data)
+	}
+	if doc.Nodes[byID["grp-accent"]].Data["confirmed"] == true || core.CountPendingDecisionGroups(artifact.Content) != 2 {
+		t.Fatal("an unanswered group must remain open alongside round 2")
 	}
 	if confirmed, _ := densityGroup.Data["confirmed"].(bool); confirmed {
 		t.Fatalf("expected round 2 group grp-density to remain unconfirmed, data=%+v", densityGroup.Data)

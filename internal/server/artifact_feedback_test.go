@@ -101,6 +101,71 @@ func TestArtifactFeedbackReportsStoredEditsAndCommentsOnce(t *testing.T) {
 	}
 }
 
+func TestWhiteboardCommentSendAfterAnotherTabWithdrawsChoice(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo, err := core.Open(ctx, core.Options{Path: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	project, err := repo.CreateProject(ctx, new("Fixture"), core.ProjectStart{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	board := `{"version":1,"nodes":[
+		{"id":"layout","type":"group","x":0,"y":0,"data":{"round":1}},
+		{"id":"list","type":"option","parent":"layout","x":10,"y":30,"data":{"title":"List","chosen":false}}
+	],"edges":[]}`
+	a, err := repo.CreateArtifact(ctx, project.ID, core.NewArtifact{Kind: "whiteboard", Title: "Layout", Author: project.CoordinatorID, Content: board})
+	if err != nil {
+		t.Fatal(err)
+	}
+	picked, err := repo.ReviseArtifact(ctx, a.ID, core.ArtifactRevision{Author: "user", BaseVersion: &a.Version, Content: strings.Replace(board, "false", "true", 1), Shared: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := New(Options{Repository: repo, Token: "fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.Close()
+	server := httptest.NewServer(api)
+	defer server.Close()
+	client := ariadnev1connect.NewArtifactServiceClient(server.Client(), server.URL+rpcPrefix, connect.WithInterceptors(bearerClientInterceptor("fixture")))
+	first, err := client.SendArtifactFeedback(ctx, connect.NewRequest(&ariadnev1.SendArtifactFeedbackRequest{ArtifactId: a.ID}))
+	if err != nil || first.Msg.GetFeedback() == nil {
+		t.Fatalf("initial send: %v, %v", first, err)
+	}
+	if _, err := repo.CommentOnArtifact(ctx, a.ID, "user", map[string]any{"type": "create", "threadId": "question", "commentId": "note", "anchor": map[string]any{"node": "layout"}, "body": "Please explain"}); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := client.GetArtifact(ctx, connect.NewRequest(&ariadnev1.GetArtifactRequest{ArtifactId: a.ID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := detail.Msg.WhiteboardBaseline
+	if base == nil || base.Version != picked.Version || base.PendingComments != 1 {
+		t.Fatalf("expected only the new comment to be pending, got %v", base)
+	}
+	if ok, err := repo.WithdrawArtifactFeedback(ctx, a.ID, first.Msg.Feedback.Round); err != nil || !ok {
+		t.Fatalf("withdraw: %v, %v", ok, err)
+	}
+	// The board itself and the selected option IDs are still identical in both tabs.
+	request := &ariadnev1.SendArtifactFeedbackRequest{ArtifactId: a.ID, ExpectedSelection: &ariadnev1.WhiteboardSelection{OptionIds: []string{"list"}, Baseline: base}}
+	stale, err := client.SendArtifactFeedback(ctx, connect.NewRequest(request))
+	if err != nil || !stale.Msg.BaselineChanged || stale.Msg.Feedback != nil {
+		t.Fatalf("stale comment-only send: %v, %v", stale, err)
+	}
+	if rounds, err := repo.ListArtifactFeedback(ctx, a.ID); err != nil || len(rounds) != 0 {
+		t.Fatalf("unexpected delivered feedback: %v, %v", rounds, err)
+	}
+	refreshed, err := client.GetArtifact(ctx, connect.NewRequest(&ariadnev1.GetArtifactRequest{ArtifactId: a.ID}))
+	if err != nil || refreshed.Msg.WhiteboardBaseline.GetVersion() != a.Version || refreshed.Msg.WhiteboardBaseline.GetPendingComments() != 1 {
+		t.Fatalf("expected the answer and comment to remain pending: %v, %v", refreshed, err)
+	}
+}
+
 func TestWithdrawArtifactFeedbackRPC(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

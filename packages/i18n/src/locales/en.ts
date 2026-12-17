@@ -770,7 +770,6 @@ export const en: Record<MessageKey, string> = {
   'artifact.group.multi': 'Multi-select',
   'artifact.group.confirmed': 'Confirmed',
   'artifact.group.pickedCount': '{count} picked',
-  'artifact.group.defaultRecommended': 'Recommended',
   'artifact.group.unpicked': 'To pick',
   'artifact.ask.badge': 'Question',
   'artifact.ask.confirmed': 'Resolved',
@@ -796,19 +795,17 @@ export const en: Record<MessageKey, string> = {
   'artifact.feedback.pause': 'Pause',
   'artifact.feedback.resume': 'Resume',
   'artifact.feedback.sendNow': 'Send now',
-  'artifact.feedback.decisionAllPicked': 'This round: {picked}/{total} picked',
-  'artifact.feedback.decisionWithRecommended':
-    'This round: {picked}/{total} picked (rest use recommended)',
-  'artifact.feedback.decisionAllRecommended':
-    'This round: {total} groups (unpicked use recommended)',
-  'artifact.feedback.decisionRemaining': 'This round: {picked}/{total} picked ({remaining} left)',
+  'artifact.feedback.decisionProgress': '{picked}/{total} picked',
+  'artifact.feedback.sendChoices': 'Send choices',
+  'artifact.feedback.sendChoicesAndNotes': 'Send choices and comments',
+  'artifact.feedback.sendNotes': 'Send comments',
+  'artifact.feedback.sendFeedback': 'Send feedback',
   'artifact.feedback.askProgress': 'Document questions: {answered}/{total} answered',
   'artifact.feedback.askWithRecommended':
     'Document questions: {answered}/{total} answered (rest use recommended)',
   'artifact.feedback.askAllRecommended':
     'Document questions: {total} questions (unpicked use recommended)',
   'artifact.feedback.withNotes': ', {count} notes',
-  'artifact.feedback.submitRound': 'Submit round',
   'artifact.feedback.submitAnswers': 'Submit answers',
   'artifact.feedback.sentRound': 'Feedback round {round} sent',
   'artifact.feedback.withdraw': 'Withdraw',

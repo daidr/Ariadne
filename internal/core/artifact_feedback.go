@@ -105,11 +105,13 @@ func artifactCommentStates(ctx context.Context, db queryer, id string) ([]object
 			return nil, err
 		}
 		item := object{
-			"id":        row["id"],
-			"quote":     row["quote"],
-			"anchor":    anchor,
-			"comments":  comments,
-			"createdAt": row["created_at"],
+			"id":         row["id"],
+			"artifactId": row["artifact_id"],
+			"resolved":   nil,
+			"quote":      row["quote"],
+			"anchor":     anchor,
+			"comments":   comments,
+			"createdAt":  row["created_at"],
 		}
 		if row.text("resolved_by") != "" {
 			item["resolved"] = object{"by": row["resolved_by"], "at": row.integer("resolved_at")}
@@ -344,7 +346,7 @@ func documentAskBaseline(ctx context.Context, tx *sql.Tx, artifact ArtifactView)
 // Document edits start from the latest known version. Comments use content
 // fingerprints so edited comments and user-reopened threads trigger feedback
 // idempotently while user-resolved threads stay quiet.
-func pendingArtifactFeedback(w *projectionWriter, artifact ArtifactView) ([]any, []string, error) {
+func pendingArtifactFeedback(w *projectionWriter, artifact ArtifactView, expectedSelection *WhiteboardSelection) ([]any, []string, error) {
 	if artifact.Kind != "document" && artifact.Kind != "whiteboard" {
 		return nil, nil, nil
 	}
@@ -352,6 +354,82 @@ func pendingArtifactFeedback(w *projectionWriter, artifact ArtifactView) ([]any,
 	if err != nil {
 		return nil, nil, err
 	}
+	var expectedBaseline *WhiteboardFeedbackBaseline
+	if artifact.Kind == "whiteboard" && expectedSelection != nil {
+		expectedBaseline = expectedSelection.Baseline
+		if expectedBaseline != nil && expectedBaseline.Version != version {
+			return nil, nil, ErrWhiteboardBaselineChanged
+		}
+	}
+	base, err := getArtifact(w.ctx, w.tx, artifact.ID, &version)
+	if err != nil {
+		return nil, nil, err
+	}
+	items := []any{}
+	var board []object
+	if artifact.Kind == "document" {
+		answers, baseNorm, currentNorm := describeDocumentAskChanges(base.Content, artifact.Content)
+		if len(answers) > 0 {
+			items = append(items, object{"kind": "answer", "answers": answers})
+		}
+		if diff := LineDiff(baseNorm, currentNorm, 4000); diff != nil {
+			items = append(items, object{"kind": "edit", "diff": *diff})
+		}
+	} else {
+		board, err = boardNodes(artifact.Content)
+		if err != nil {
+			return nil, nil, err
+		}
+		// The HTTP request can overtake a pick or deselection on the WebSocket.
+		// Never forward the comment with a stale set of answers in that case.
+		if expectedSelection != nil {
+			var selected []string
+			for _, node := range board {
+				if node.str("type") == "option" && node.obj("data").yes("chosen") {
+					selected = append(selected, node.str("id"))
+				}
+			}
+			slices.Sort(selected)
+			if !slices.Equal(selected, slices.Sorted(slices.Values(expectedSelection.OptionIDs))) {
+				return nil, nil, nil
+			}
+		}
+		if base.Content != artifact.Content {
+			previous, err := boardNodes(base.Content)
+			if err != nil {
+				return nil, nil, err
+			}
+			items = append(items, describeBoardChanges(previous, board)...)
+		}
+	}
+	threads, err := artifactCommentStates(w.ctx, w.tx, artifact.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	commentItems, fingerprints, err := pendingCommentFeedback(w, round, threads, func(thread object) string {
+		anchor := thread.obj("anchor")
+		switch {
+		case anchor.str("block") != "":
+			return fmt.Sprintf("in whiteboard block %s, on %s", anchor.str("block"), anchorItem(anchor))
+		case artifact.Kind == "whiteboard":
+			return boardAnchor(board, anchor, thread.str("id"))
+		default:
+			return fmt.Sprintf("on the text %q", thread.str("quote"))
+		}
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	if expectedBaseline != nil && expectedBaseline.PendingComments != len(commentItems) {
+		return nil, nil, ErrWhiteboardBaselineChanged
+	}
+	return append(items, commentItems...), fingerprints, nil
+}
+
+// The editor needs the same unsent comments as the next feedback round, including
+// edits and reopened threads. Counting them does not require resolving anchors.
+func pendingCommentFeedback(w *projectionWriter, round record, threads []object, location func(object) string) ([]any, []string, error) {
+	items := []any{}
 	created := round.integer("created_at")
 	seen := map[string]bool{}
 	seenCommentPrefix := map[string]bool{}
@@ -373,47 +451,12 @@ func pendingArtifactFeedback(w *projectionWriter, artifact ArtifactView) ([]any,
 		return nil, nil, w.err
 	}
 	legacyBaseline := len(seen) == 0 && created > 0
-	base, err := getArtifact(w.ctx, w.tx, artifact.ID, &version)
-	if err != nil {
-		return nil, nil, err
-	}
-	items := []any{}
-	var board []object
-	if artifact.Kind == "document" {
-		answers, baseNorm, currentNorm := describeDocumentAskChanges(base.Content, artifact.Content)
-		if len(answers) > 0 {
-			items = append(items, object{"kind": "answer", "answers": answers})
-		}
-		if diff := LineDiff(baseNorm, currentNorm, 4000); diff != nil {
-			items = append(items, object{"kind": "edit", "diff": *diff})
-		}
-	} else {
-		board, err = boardNodes(artifact.Content)
-		if err != nil {
-			return nil, nil, err
-		}
-		if base.Content != artifact.Content {
-			previous, err := boardNodes(base.Content)
-			if err != nil {
-				return nil, nil, err
-			}
-			items = append(items, describeBoardChanges(previous, board)...)
-		}
-	}
-	threads, err := artifactCommentStates(w.ctx, w.tx, artifact.ID)
-	if err != nil {
-		return nil, nil, err
-	}
 	currentFingerprints := []string{}
 	for _, thread := range threads {
 		threadID := thread.str("id")
-		where := fmt.Sprintf("on the text %q", thread.str("quote"))
-		anchor := thread.obj("anchor")
-		switch {
-		case anchor.str("block") != "":
-			where = fmt.Sprintf("in whiteboard block %s, on %s", anchor.str("block"), anchorItem(anchor))
-		case artifact.Kind == "whiteboard":
-			where = boardAnchor(board, anchor, threadID)
+		where := ""
+		if location != nil {
+			where = location(thread)
 		}
 		for i, comment := range objects(thread["comments"]) {
 			if comment.str("author") != "user" {

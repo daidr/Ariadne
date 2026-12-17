@@ -697,6 +697,12 @@ func (rooms *Rooms) Content(ctx context.Context, id string) (string, error) {
 // Edit computes an agent's change with the room locked. Pending browser work
 // becomes its own version first, and a rejected change leaves that work intact.
 func (rooms *Rooms) Edit(ctx context.Context, id string, input core.ArtifactRevision, from *int64, edit func(string) (string, error)) (core.ArtifactView, error) {
+	return rooms.EditWithCurrent(ctx, id, input, from, func(base, _ string) (string, error) { return edit(base) })
+}
+
+// EditWithCurrent also exposes the latest saved content under the room lock.
+// The edit is still relative to base, so unrelated user changes can be merged.
+func (rooms *Rooms) EditWithCurrent(ctx context.Context, id string, input core.ArtifactRevision, from *int64, edit func(base, current string) (string, error)) (core.ArtifactView, error) {
 	return rooms.revise(ctx, id, input, func(active *room) error {
 		current := active.artifact.Content
 		base := current
@@ -707,7 +713,7 @@ func (rooms *Rooms) Edit(ctx context.Context, id string, input core.ArtifactRevi
 			}
 			base = read.Content
 		}
-		content, err := edit(base)
+		content, err := edit(base, current)
 		if err != nil {
 			return err
 		}

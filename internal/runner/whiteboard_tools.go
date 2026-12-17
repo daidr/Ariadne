@@ -28,7 +28,8 @@ func (turn *turn) createWhiteboard(ctx context.Context, input args) (string, err
 	if err != nil {
 		return "", err
 	}
-	content, err := change(`{"version":1,"nodes":[],"edges":[]}`)
+	const empty = `{"version":1,"nodes":[],"edges":[]}`
+	content, err := change(empty, empty)
 	if err != nil {
 		return "", err
 	}
@@ -55,7 +56,7 @@ func isPrototypeHTMLPath(p string) bool {
 	return ext == ".html" || ext == ".htm"
 }
 
-func (turn *turn) whiteboardChange(ctx context.Context, input args, baseContent string) (func(string) (string, error), error) {
+func (turn *turn) whiteboardChange(ctx context.Context, input args, baseContent string) (func(base, current string) (string, error), error) {
 	items, err := artifactObjects(input["items"])
 	if err != nil {
 		return nil, err
@@ -125,7 +126,7 @@ func (turn *turn) whiteboardChange(ctx context.Context, input args, baseContent 
 			}
 		}
 	}
-	return func(base string) (string, error) {
+	return func(base, current string) (string, error) {
 		var board whiteboard
 		if err := json.Unmarshal([]byte(base), &board); err != nil {
 			return "", err
@@ -133,7 +134,13 @@ func (turn *turn) whiteboardChange(ctx context.Context, input args, baseContent 
 		if err := board.change(items, connectors, removeItems, removeEdges, direction, input["relayout"] == true, resolvedImages, resolvedPrototypes); err != nil {
 			return "", err
 		}
-		if err := board.placeGroupsAndOptions(groups, options, pick); err != nil {
+		var live whiteboard
+		if len(groups) > 0 && current != base {
+			if err := json.Unmarshal([]byte(current), &live); err != nil {
+				return "", err
+			}
+		}
+		if err := board.placeGroupsAndOptions(groups, options, pick, live.Nodes); err != nil {
 			return "", err
 		}
 		encoded, err := jsonutil.Encode(board)

@@ -128,20 +128,24 @@ const embeddedHeaderLayout = computed(() =>
   }),
 )
 
+const isChosen = computed(() => props.data.chosen === true)
+
 function pick() {
-  const chosen = !props.data.chosen
+  const chosen = !isChosen.value
   const nodesById = byId.value
   const myGroup = optionGroupId(props.node, nodesById)
   const pickMode = optionPickMode(props.node, nodesById)
   transact((tr) => {
-    tr.updateData(props.node.id, { chosen: chosen || undefined })
+    // Use a boolean: an undefined property can round-trip through shared JSON as {}.
+    tr.updateData(props.node.id, { chosen })
     // Single-select options mutually exclude only within the same decision group (or
     // among ungrouped options when no group is assigned).
     if (!chosen || pickMode === 'many') return
     for (const other of doc.value.nodes) {
-      if (other.id === props.node.id || other.type !== 'option' || !other.data?.chosen) continue
+      if (other.id === props.node.id || other.type !== 'option' || other.data?.chosen !== true)
+        continue
       if (optionGroupId(other, nodesById) !== myGroup) continue
-      tr.updateData(other.id, { chosen: undefined })
+      tr.updateData(other.id, { chosen: false })
     }
   })
 }
@@ -151,9 +155,9 @@ function pick() {
   <div
     class="option"
     :class="{
-      'is-chosen': data.chosen,
-      'is-recommended': data.recommended && !data.chosen,
-      'is-confirmed-dim': groupConfirmed && !data.chosen,
+      'is-chosen': isChosen,
+      'is-recommended': data.recommended && !isChosen,
+      'is-confirmed-dim': groupConfirmed && !isChosen,
       'has-inline-body': hasInlineBody,
       'has-embedded-proto': Boolean(embeddedProto),
     }"
@@ -330,14 +334,14 @@ function pick() {
         <DouButton
           size="sm"
           class="option-pick"
-          :variant="data.chosen ? 'soft' : 'ghost'"
-          :tone="data.chosen ? 'primary' : 'neutral'"
+          :variant="isChosen ? 'soft' : 'ghost'"
+          :tone="isChosen ? 'primary' : 'neutral'"
           :disabled="readonly"
-          :aria-pressed="!!data.chosen"
+          :aria-pressed="isChosen"
           @click.stop="pick"
         >
-          <template v-if="data.chosen" #leading><CheckCircleIcon /></template>
-          {{ data.chosen ? t('artifact.option.chosen') : t('artifact.option.choose') }}
+          <template v-if="isChosen" #leading><CheckCircleIcon /></template>
+          {{ isChosen ? t('artifact.option.chosen') : t('artifact.option.choose') }}
         </DouButton>
       </div>
     </div>

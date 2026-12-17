@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -227,7 +228,25 @@ func (repo *Repository) SendArtifactFeedback(ctx context.Context, artifactID str
 }
 
 func (repo *Repository) SendPendingArtifactFeedback(ctx context.Context, artifactID string, images []string) (object, error) {
-	return repo.sendArtifactFeedback(ctx, artifactID, images, pendingArtifactFeedback)
+	return repo.SendPendingArtifactFeedbackForSelection(ctx, artifactID, images, nil)
+}
+
+// A different feedback baseline can change a comment-only submission into an
+// answer even when the visible board has not changed (e.g. another tab withdrew).
+var ErrWhiteboardBaselineChanged = errors.New("whiteboard feedback baseline changed")
+
+type WhiteboardSelection struct {
+	OptionIDs []string
+	Baseline  *WhiteboardFeedbackBaseline
+}
+
+// SendPendingArtifactFeedbackForSelection checks the shared board against what
+// the user saw at submit time. A nil selection skips the check; an empty one checks
+// that no answer is selected. On mismatch nothing is sent, so the client can retry.
+func (repo *Repository) SendPendingArtifactFeedbackForSelection(ctx context.Context, artifactID string, images []string, selected *WhiteboardSelection) (object, error) {
+	return repo.sendArtifactFeedback(ctx, artifactID, images, func(w *projectionWriter, artifact ArtifactView) ([]any, []string, error) {
+		return pendingArtifactFeedback(w, artifact, selected)
+	})
 }
 
 // SendAutoPendingArtifactFeedback is used by background idle fallback; it skips
@@ -241,7 +260,7 @@ func (repo *Repository) SendAutoPendingArtifactFeedback(ctx context.Context, art
 		if artifact.Kind == "document" && HasPendingDocumentAsks(artifact.Content) {
 			return nil, nil, nil
 		}
-		return pendingArtifactFeedback(w, artifact)
+		return pendingArtifactFeedback(w, artifact, nil)
 	})
 }
 

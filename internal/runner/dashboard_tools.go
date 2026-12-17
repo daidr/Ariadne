@@ -58,7 +58,7 @@ func (turn *turn) updateDashboard(ctx context.Context, input args) (string, erro
 	if err != nil {
 		return "", err
 	}
-	return turn.editArtifact(ctx, "dashboard", input, true, merge)
+	return turn.editArtifact(ctx, "dashboard", input, true, func(base, _ string) (string, error) { return merge(base) })
 }
 
 func (turn *turn) dashboardChange(ctx context.Context, input args) (func(string) (string, error), error) {

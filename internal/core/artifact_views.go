@@ -40,6 +40,12 @@ type ArtifactDetail struct {
 	NextVersionPageToken string
 	HasMoreVersions      bool
 	AskBaseline          *DocumentAskBaseline
+	WhiteboardBaseline   *WhiteboardFeedbackBaseline
+}
+
+type WhiteboardFeedbackBaseline struct {
+	Version         int64
+	PendingComments int
 }
 
 func normalizePageSize(pageSize, fallback int) (int, error) {
@@ -271,7 +277,7 @@ func (reader Reader) GetArtifactDetail(ctx context.Context, id string, version *
 			nextVersionPageToken = page.NextPageToken
 			hasMoreVersions = page.HasMore
 		}
-		comments, err := artifactComments(ctx, tx, id)
+		comments, err := artifactCommentStates(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -282,13 +288,27 @@ func (reader Reader) GetArtifactDetail(ctx context.Context, id string, version *
 				return err
 			}
 		}
+		var whiteboardBaseline *WhiteboardFeedbackBaseline
+		if version == nil && artifact.Kind == "whiteboard" {
+			w := &projectionWriter{ctx: ctx, tx: tx}
+			base, round, err := artifactFeedbackBaseline(w, id)
+			if err != nil {
+				return err
+			}
+			pending, _, err := pendingCommentFeedback(w, round, comments, nil)
+			if err != nil {
+				return err
+			}
+			whiteboardBaseline = &WhiteboardFeedbackBaseline{Version: base, PendingComments: len(pending)}
+		}
 		result = ArtifactDetail{
 			Artifact:             artifact,
 			Versions:             versions,
-			Comments:             comments,
+			Comments:             publicArtifactComments(comments),
 			NextVersionPageToken: nextVersionPageToken,
 			HasMoreVersions:      hasMoreVersions,
 			AskBaseline:          askBaseline,
+			WhiteboardBaseline:   whiteboardBaseline,
 		}
 		return nil
 	})
@@ -333,27 +353,15 @@ func (reader Reader) ListArtifactComments(ctx context.Context, id string) ([]obj
 	return artifactComments(ctx, reader.DB, id)
 }
 func artifactComments(ctx context.Context, db queryer, id string) ([]object, error) {
-	rows, err := records(ctx, db, "SELECT * FROM artifact_comments WHERE artifact_id = ? ORDER BY created_at, rowid", id)
-	if err != nil {
-		return nil, err
+	threads, err := artifactCommentStates(ctx, db, id)
+	return publicArtifactComments(threads), err
+}
+
+func publicArtifactComments(threads []object) []object {
+	for _, thread := range threads {
+		delete(thread, "reopened")
 	}
-	result := []object{}
-	for _, row := range rows {
-		anchor, err := row.json("anchor", nil)
-		if err != nil {
-			return nil, err
-		}
-		comments, err := row.json("comments", []any{})
-		if err != nil {
-			return nil, err
-		}
-		var resolved any
-		if row.text("resolved_by") != "" {
-			resolved = object{"by": row["resolved_by"], "at": row.integer("resolved_at")}
-		}
-		result = append(result, object{"id": row["id"], "artifactId": row["artifact_id"], "quote": row["quote"], "anchor": anchor, "comments": comments, "resolved": resolved, "createdAt": row["created_at"]})
-	}
-	return result, nil
+	return threads
 }
 func (reader Reader) ListArtifactFeedback(ctx context.Context, id string) ([]object, error) {
 	return artifactFeedback(ctx, reader.DB, id)

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 
@@ -129,19 +130,24 @@ func (s *artifactService) GetArtifact(
 		int(req.Msg.VersionPageSize),
 		req.Msg.VersionPageToken,
 	)
-		if err != nil {
-			return nil, err
-		}
-		if req.Msg.Lightweight {
-			detail.Artifact.Content = core.LightweightArtifactContent(detail.Artifact.Kind, detail.Artifact.Content)
-		}
-		return connect.NewResponse(&ariadnev1.GetArtifactResponse{
+	if err != nil {
+		return nil, err
+	}
+	if req.Msg.Lightweight {
+		detail.Artifact.Content = core.LightweightArtifactContent(detail.Artifact.Kind, detail.Artifact.Content)
+	}
+	var baseline *ariadnev1.WhiteboardFeedbackBaseline
+	if b := detail.WhiteboardBaseline; b != nil {
+		baseline = &ariadnev1.WhiteboardFeedbackBaseline{Version: b.Version, PendingComments: int32(b.PendingComments)}
+	}
+	return connect.NewResponse(&ariadnev1.GetArtifactResponse{
 		Artifact:             toProtoArtifactView(detail.Artifact),
 		Versions:             toProtoArtifactVersions(detail.Versions),
 		Comments:             toProtoArtifactCommentThreads(detail.Comments),
 		NextVersionPageToken: detail.NextVersionPageToken,
 		HasMoreVersions:      detail.HasMoreVersions,
 		AskBaseline:          toProtoDocumentAskBaseline(detail.AskBaseline),
+		WhiteboardBaseline:   baseline,
 	}), nil
 }
 
@@ -285,7 +291,17 @@ func (s *artifactService) SendArtifactFeedback(
 	if images == nil {
 		images = []string{}
 	}
-	feedback, err := repo.SendPendingArtifactFeedback(ctx, id, images)
+	var expected *core.WhiteboardSelection
+	if selection := req.Msg.ExpectedSelection; selection != nil {
+		expected = &core.WhiteboardSelection{OptionIDs: selection.OptionIds}
+		if base := selection.Baseline; base != nil {
+			expected.Baseline = &core.WhiteboardFeedbackBaseline{Version: base.Version, PendingComments: int(base.PendingComments)}
+		}
+	}
+	feedback, err := repo.SendPendingArtifactFeedbackForSelection(ctx, id, images, expected)
+	if errors.Is(err, core.ErrWhiteboardBaselineChanged) {
+		return connect.NewResponse(&ariadnev1.SendArtifactFeedbackResponse{BaselineChanged: true}), nil
+	}
 	if err != nil {
 		return nil, err
 	}

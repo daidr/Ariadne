@@ -10,6 +10,7 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"maps"
 	"math"
 	"mime"
 	"path/filepath"
@@ -285,7 +286,26 @@ func (board *whiteboard) resizeGroupToChildren(group args) {
 	group["height"] = max(minHeight, maxBottom-gy+padding)
 }
 
-func (board *whiteboard) placeGroupsAndOptions(groups []boardGroup, options []boardOption, pick string) error {
+func groupSelections(nodes []args) map[string]map[string]bool {
+	selected := map[string]map[string]bool{}
+	for _, node := range nodes {
+		data := objectField(node, "data")
+		if text(node, "type") != "option" || data["chosen"] != true {
+			continue
+		}
+		group := text(data, "group")
+		if group == "" {
+			group = text(node, "parent")
+		}
+		if selected[group] == nil {
+			selected[group] = map[string]bool{}
+		}
+		selected[group][text(node, "id")] = true
+	}
+	return selected
+}
+
+func (board *whiteboard) placeGroupsAndOptions(groups []boardGroup, options []boardOption, pick string, live []args) error {
 	maxExistingRound := 0
 	for _, node := range board.Nodes {
 		if text(node, "type") == "group" {
@@ -307,8 +327,16 @@ func (board *whiteboard) placeGroupsAndOptions(groups []boardGroup, options []bo
 		}
 	}
 	if maxNewRound > maxExistingRound && maxExistingRound > 0 {
+		// A later round cannot confirm an unanswered group or an answer that
+		// the user changed since the agent's base version.
+		selected := groupSelections(board.Nodes)
+		current := selected
+		if live != nil {
+			current = groupSelections(live)
+		}
 		for _, node := range board.Nodes {
-			if text(node, "type") != "group" || explicitConfirmed[text(node, "id")] {
+			id := text(node, "id")
+			if text(node, "type") != "group" || explicitConfirmed[id] || len(selected[id]) == 0 || !maps.Equal(selected[id], current[id]) {
 				continue
 			}
 			data := objectField(node, "data")
