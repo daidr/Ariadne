@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	CompactionTodoLead = "Todo list when earlier history was summarised (update_todo replaces the full list; any later update_todo call below supersedes this):"
+	CompactionTodoLead = "Todo list when earlier history was summarised (only a later successful update_todo call replaces the full list):"
 	CurrentTodoLead    = "Your current todo list in Ariadne (update_todo replaces the full list):"
 
 	maxTodoLabelUnits  = 240

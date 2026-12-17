@@ -110,6 +110,7 @@ const (
 	todoStaleAfter              = 10
 	compactionLoopHintAfter     = 2
 	compactionLoopLimit         = 3
+	todoUpdateFailureHint       = "\n\nNo todo items were updated. The user cannot see these changes. If a previous list exists, it stays unchanged; otherwise the user sees no list. Fix the error and retry update_todo with the full list."
 	todoMissingHint             = "[Ariadne: you are working without a todo list, so the user cannot see what you are doing or what comes next. Write your steps with update_todo now, before your next step, and keep it current as you go. A rough outline is enough; change it as you learn more.]"
 	todoFinishedHint            = "[Ariadne: your todo list is the finished one of earlier work, so the user cannot see what you are doing now. Write the steps of this work with update_todo now, before your next step (keep the earlier ones as done if they still matter), and keep it current as you go. A rough outline is enough; change it as you learn more.]"
 	todoStaleHint               = "[Ariadne: your todo list has not changed for many steps. If it no longer shows where you are, bring it up to date with update_todo: mark finished steps done and the one you are on as doing.]"
@@ -926,7 +927,9 @@ func (turn *turn) executeStep(ctx context.Context, tools []tool, calls []sdk.Too
 				outcome.isError = outcome.err != nil
 				if outcome.err != nil && outcome.content == "" {
 					hint := ""
-					if _, available := byName[fileSourceToolName]; available {
+					if call.Name == "update_todo" && hasTodo {
+						hint = todoUpdateFailureHint
+					} else if _, available := byName[fileSourceToolName]; available {
 						hint = referenceReadHint(call.Name, outcome.err)
 					}
 					outcome.content = textutil.HeadUnits(toolErrorText(outcome.err), 2000-len(hint)) + hint
