@@ -2,14 +2,17 @@ package server
 
 import (
 	"context"
+	"maps"
 	"math"
 	"net/http"
+	"slices"
 
 	"connectrpc.com/connect"
 
 	"github.com/daidr/Ariadne/internal/core"
 	ariadnev1 "github.com/daidr/Ariadne/internal/gen/proto/ariadne/v1"
 	"github.com/daidr/Ariadne/internal/gen/proto/ariadne/v1/ariadnev1connect"
+	"github.com/daidr/Ariadne/internal/links"
 	"github.com/daidr/Ariadne/internal/projectsettings"
 	"github.com/daidr/Ariadne/internal/skills"
 	"github.com/daidr/Ariadne/internal/trace"
@@ -150,11 +153,21 @@ func (h *conversationServiceHandler) PostMessage(
 		}
 	}
 	var excerpts []core.ExcerptInput
+	linkCount := 0
 	for _, e := range req.Msg.Excerpts {
-		excerpts = append(excerpts, core.ExcerptInput{
+		input := core.ExcerptInput{
 			MessageID: e.GetMessageId(), CiteID: e.GetCiteId(), Text: e.GetText(), Note: e.GetNote(),
-			Offset: e.GetOffset(), EditedAt: e.GetEditedAt(),
-		})
+			Offset: e.GetOffset(), EditedAt: e.GetEditedAt(), LinkLabels: e.GetLinkLabels(),
+		}
+		if len(input.LinkLabels) > 0 {
+			linkCount += len(input.LinkLabels)
+			if linkCount > links.MaxLinks {
+				return nil, badInput("excerpts")
+			}
+			// Use the same local link matchers as SummarizeLinks, outside the DB transaction.
+			input.LinkMatches = h.api.links.Summarize(slices.Collect(maps.Keys(input.LinkLabels)))
+		}
+		excerpts = append(excerpts, input)
 	}
 	message, err := h.api.options.Repository.PostMessage(ctx, req.Msg.GetProjectId(), core.MessageInput{
 		ConversationID: conversationID,

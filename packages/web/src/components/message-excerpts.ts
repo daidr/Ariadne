@@ -56,6 +56,14 @@ export function selectedExcerpt(
     offset: prefix.toString().length + selected.length - selected.trimStart().length,
     editedAt: message.editedAt ?? 0,
   }
+  // Keep the entire label even when the selection starts or ends inside it.
+  for (const link of body.querySelectorAll<HTMLElement>('[data-excerpt-url]')) {
+    const url = link.dataset.excerptUrl
+    if (url && link.textContent && range.intersectsNode(link)) {
+      excerpt.linkLabels ??= {}
+      excerpt.linkLabels[url] = link.textContent
+    }
+  }
   return { excerpt, range: range.cloneRange() }
 }
 

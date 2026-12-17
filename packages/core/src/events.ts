@@ -43,6 +43,8 @@ export interface MessageExcerpt {
   offset: number
   /** Zero for the initial version. */
   editedAt: number
+  /** Draft only: shortened links used to verify the visible text against the source. */
+  linkLabels?: Record<string, string>
 }
 
 /**

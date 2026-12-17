@@ -63,6 +63,24 @@ test('captures a selection across formatted runs and finds the same occurrence',
   expect(excerptRange(el, picked.excerpt, true)).toBeUndefined()
 })
 
+test('only shortened links touched by the selection supply their URL and complete label', () => {
+  const pr = 'https://github.com/daidr/dou-ui/pull/472'
+  const issue = 'https://github.com/daidr/dou-ui/issues/31'
+  const el = row(
+    source.id,
+    `参见 <a data-excerpt-url="${pr}">#472</a> 的更新，处理 <a data-excerpt-url="${issue}">#31</a>。`,
+  )
+  const [first, second] = el.querySelectorAll('a')
+  const start = el.firstElementChild!.firstChild!
+  const both = selectedExcerpt(el, messages, select(start, 0, second!.firstChild!, 2))!.excerpt
+  expect(both).toMatchObject({
+    text: '参见 #472 的更新，处理 #3',
+    linkLabels: { [pr]: '#472', [issue]: '#31' },
+  })
+  const one = selectedExcerpt(el, messages, select(start, 0, first!.firstChild!, 4))!.excerpt
+  expect(one.linkLabels).toEqual({ [pr]: '#472' })
+})
+
 test('ignores other panes, uncommitted rows, cross-message ranges, buttons and whitespace', () => {
   const a = row(source.id, '  你好<button>复制</button>世界')
   const b = row('msg_b', '新消息')

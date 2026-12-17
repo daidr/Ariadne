@@ -2,10 +2,14 @@ package core
 
 import (
 	"bytes"
+	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/daidr/Ariadne/internal/domainerr"
 	"github.com/daidr/Ariadne/internal/textutil"
+	"github.com/daidr/Ariadne/sdk"
 	cjkfriendly "github.com/tats-u/goldmark-cjk-friendly/v2"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
@@ -14,12 +18,45 @@ import (
 
 // Offset is a hint in the browser's rendered text, never an index into Markdown.
 type ExcerptInput struct {
-	MessageID string `json:"messageId"`
-	CiteID    string `json:"citeId"`
-	Text      string `json:"text"`
-	Note      string `json:"note"`
-	Offset    int32  `json:"offset"`
-	EditedAt  int64  `json:"editedAt"`
+	MessageID   string                    `json:"messageId"`
+	CiteID      string                    `json:"citeId"`
+	Text        string                    `json:"text"`
+	Note        string                    `json:"note"`
+	Offset      int32                     `json:"offset"`
+	EditedAt    int64                     `json:"editedAt"`
+	LinkLabels  map[string]string         `json:"linkLabels,omitempty"`
+	LinkMatches map[string]*sdk.LinkMatch `json:"-"` // server-resolved, never supplied by a client
+}
+
+// Match tracked-pull-requests.ts: fragments, query strings and trailing slashes
+// don't change the tracked PR, and GitHub paths are case insensitive.
+func excerptPRKey(address string) string {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Host == "" {
+		return ""
+	}
+	path := strings.TrimRight(u.EscapedPath(), "/")
+	if strings.EqualFold(u.Hostname(), "github.com") {
+		path = strings.ToLower(path)
+	}
+	return strings.TrimSuffix(strings.ToLower(u.Host), ":443") + path
+}
+
+// Tracked PRs display their project-local reference even without a link provider.
+func excerptPRLabels(w *projectionWriter, projectID string) map[string]string {
+	tracked := make(map[string]string)
+	for _, pr := range w.all(`SELECT json_extract(pull_request,'$.url') AS url,
+	 json_extract(pull_request,'$.number') AS number, json_extract(pull_request,'$.reference') AS reference
+	 FROM threads WHERE project_id = ? AND pull_request IS NOT NULL`, projectID) {
+		if key := excerptPRKey(pr.text("url")); key != "" {
+			ref := pr.text("reference")
+			if ref == "" {
+				ref = "#" + strconv.FormatInt(pr.integer("number"), 10)
+			}
+			tracked[key] = ref
+		}
+	}
+	return tracked
 }
 
 func messageExcerpts(w *projectionWriter, projectID, conversationID string, inputs []ExcerptInput) ([]object, error) {
@@ -27,6 +64,7 @@ func messageExcerpts(w *projectionWriter, projectID, conversationID string, inpu
 		return nil, domainerr.New("error.tooManyExcerpts", map[string]any{"max": 10})
 	}
 	var result []object
+	var tracked map[string]string
 	for _, input := range inputs {
 		text, note := textutil.Trim(input.Text), textutil.Trim(input.Note)
 		if text == "" || input.Offset < 0 || input.EditedAt < 0 || utf16Length(text) > 16000 || utf16Length(note) > 4000 {
@@ -81,7 +119,24 @@ func messageExcerpts(w *projectionWriter, projectID, conversationID string, inpu
 		if w.err != nil {
 			return nil, w.err
 		}
-		if !containsExcerpt(source, text, author != "user") {
+		for address, label := range input.LinkLabels {
+			if label == "" || author == "user" {
+				return nil, badInput("excerpts")
+			}
+			if match := input.LinkMatches[address]; match != nil && (label == match.Label || label == match.Reference) {
+				continue
+			}
+			if tracked == nil {
+				tracked = excerptPRLabels(w, projectID)
+				if w.err != nil {
+					return nil, w.err
+				}
+			}
+			if tracked[excerptPRKey(address)] != label {
+				return nil, domainerr.New("error.invalidExcerpt", nil)
+			}
+		}
+		if !containsExcerpt(source, text, author != "user", input.LinkLabels) {
 			return nil, domainerr.New("error.invalidExcerpt", nil)
 		}
 		result = append(result, object{"conversationId": conversationID, "messageId": input.MessageID, "citeId": input.CiteID,
@@ -90,9 +145,16 @@ func messageExcerpts(w *projectionWriter, projectID, conversationID string, inpu
 	return result, nil
 }
 
-var excerptMarkdown = goldmark.New(goldmark.WithExtensions(extension.Table, extension.TaskList, cjkfriendly.CJKFriendlyEmphasisAndStrikethrough))
+var excerptMarkdown = goldmark.New(goldmark.WithExtensions(
+	extension.Table, extension.TaskList, cjkfriendly.CJKFriendlyEmphasisAndStrikethrough,
+	extension.NewCJK(extension.WithEastAsianLineBreaks()),
+))
 
-func containsExcerpt(source, selection string, markdown bool) bool {
+// DouMarkdown recognises bare URLs next to CJK text. Match whole addresses,
+// never a client-supplied prefix (e.g. /pull/47 inside /pull/472).
+var excerptURL = regexp.MustCompile(`(?i)https://[^\s<\x{3000}-\x{30ff}\x{3400}-\x{9fff}\x{ac00}-\x{d7ff}\x{f900}-\x{faff}\x{fe30}-\x{fe4f}\x{ff00}-\x{ffef}]+`)
+
+func containsExcerpt(source, selection string, markdown bool, labels map[string]string) bool {
 	// Browsers insert line breaks between paragraphs and tabs between table cells.
 	compact := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	if strings.Contains(source, selection) {
@@ -115,13 +177,31 @@ func containsExcerpt(source, selection string, markdown bool) bool {
 	}
 	z := html.NewTokenizer(&rendered)
 	var plain strings.Builder
+	inCode := false
 	for {
 		switch z.Next() {
 		case html.TextToken:
-			plain.Write(z.Text())
+			text := string(z.Text())
+			if len(labels) != 0 && !inCode {
+				text = excerptURL.ReplaceAllStringFunc(text, func(raw string) string {
+					address := strings.TrimRight(raw, `?!.,:*_~'")`)
+					if label := labels[address]; label != "" {
+						return label + raw[len(address):]
+					}
+					return raw
+				})
+			}
+			plain.WriteString(text)
 		case html.StartTagToken, html.SelfClosingTagToken:
-			if name, _ := z.TagName(); string(name) == "br" {
+			switch name, _ := z.TagName(); string(name) {
+			case "br":
 				plain.WriteByte(' ')
+			case "code":
+				inCode = true
+			}
+		case html.EndTagToken:
+			if name, _ := z.TagName(); string(name) == "code" {
+				inCode = false
 			}
 		case html.ErrorToken:
 			return strings.Contains(compact(plain.String()), needle)

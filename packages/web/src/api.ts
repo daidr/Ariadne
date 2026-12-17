@@ -1454,14 +1454,17 @@ export const api = {
         attachments: extras.attachments ?? [],
         mentions: (extras.mentions ?? []).map(toProtoMentionInput),
         comments: (extras.comments ?? []).map(toProtoLineComment),
-        excerpts: extras.excerpts?.map(({ messageId, citeId, text, note, offset, editedAt }) => ({
-          messageId,
-          citeId,
-          text,
-          note,
-          offset,
-          editedAt: BigInt(editedAt),
-        })),
+        excerpts: extras.excerpts?.map(
+          ({ messageId, citeId, text, note, offset, editedAt, linkLabels }) => ({
+            messageId,
+            citeId,
+            text,
+            note,
+            offset,
+            editedAt: BigInt(editedAt),
+            linkLabels,
+          }),
+        ),
       },
       undefined,
     )

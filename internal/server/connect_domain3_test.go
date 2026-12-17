@@ -12,7 +12,72 @@ import (
 	"github.com/daidr/Ariadne/internal/eventstore"
 	ariadnev1 "github.com/daidr/Ariadne/internal/gen/proto/ariadne/v1"
 	"github.com/daidr/Ariadne/internal/gen/proto/ariadne/v1/ariadnev1connect"
+	"github.com/daidr/Ariadne/internal/hosting/github"
 )
+
+func TestPostMessageWithRenderedExcerpts(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo, err := core.Open(ctx, core.Options{Path: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	project, err := repo.CreateProject(ctx, new("Fixture"), core.ProjectStart{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, err := repo.CreateThread(ctx, project.ID, core.NewThread{Title: "Updates"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pr = "https://github.com/daidr/dou-ui/pull/472"
+	const issue = "https://github.com/daidr/dou-ui/issues/31"
+	if err := repo.SyncPullRequest(ctx, thread.ID, map[string]any{"number": 472, "url": pr, "state": "open"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	source, err := repo.PostMessage(ctx, project.ID, core.MessageInput{
+		ConversationID: thread.ID, Author: "thread",
+		Content: "今天开始\n发布新版。参见 " + pr + " 的**更新**，处理 " + issue + "。",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := New(Options{Repository: repo, Token: "test-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.Close()
+	if _, err := api.links.Register(github.Links(github.Options{})); err != nil {
+		t.Fatal(err)
+	}
+	h := conversationServiceHandler{api: api}
+	for _, tc := range []struct {
+		text    string
+		labels  map[string]string
+		invalid bool
+	}{
+		{"今天开始发布新版", nil, false},
+		{"参见 #472 的更新，处理 #31。", map[string]string{pr: "#472", issue: "#31"}, false},
+		{"处理 daidr/dou-ui#31", map[string]string{issue: "daidr/dou-ui#31"}, false},
+		{"参见 #473 的更新", map[string]string{pr: "#473"}, true},
+		{"参见 #31 的更新", map[string]string{issue: "#31"}, true},
+		{"处理 #3", map[string]string{issue: "#3"}, true},
+		{"处理 daidr/dou-ui#31", map[string]string{issue[:len(issue)-1]: "daidr/dou-ui#3"}, true},
+	} {
+		resp, err := h.PostMessage(ctx, connect.NewRequest(&ariadnev1.PostMessageRequest{
+			ProjectId: project.ID, ConversationId: thread.ID,
+			Excerpts: []*ariadnev1.MessageExcerpt{{MessageId: source.ID, Text: tc.text, LinkLabels: tc.labels}},
+		}))
+		if tc.invalid {
+			if err == nil {
+				t.Errorf("accepted altered source or label: %+v", tc)
+			}
+		} else if err != nil || len(resp.Msg.Message.Excerpts) != 1 || resp.Msg.Message.Excerpts[0].Text != tc.text {
+			t.Errorf("failed to preserve %q: %v, %v", tc.text, resp, err)
+		}
+	}
+}
 
 func TestDomain3ConnectServices(t *testing.T) {
 	t.Parallel()

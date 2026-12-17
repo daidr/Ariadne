@@ -1047,4 +1047,6 @@ message MessageExcerpt {
   // Resolved from the source by the server, not trusted on input.
   string author = 7;
   string conversation_id = 8;
+  // Input only: original bare URL -> rendered label for shortened PR/issue links.
+  map<string, string> link_labels = 9;
 }
