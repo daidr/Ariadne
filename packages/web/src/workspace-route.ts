@@ -27,7 +27,7 @@ export interface WorkspaceSnapshot {
   full: FullView | null
   planWide: boolean
   usage?: UsageState
-  projectUsageOpen?: boolean
+  projectUsageId?: string
   mainTrail: {
     view: MainView
     level: WorkspaceLevel

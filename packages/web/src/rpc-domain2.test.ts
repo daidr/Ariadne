@@ -489,7 +489,10 @@ describe('Domain 2 ConnectRPC client (Projects, Plans, Artifacts, Issues)', () =
     })
 
     try {
+      await saveProjectSettings('prj_stale', { settings: baseSettings }, 5, ['srv_other'])
+      expect(updateSpy).not.toHaveBeenCalled()
       const err = await saveProjectSettings(
+        'prj_atomic',
         { settings: baseSettings, env: [{ name: 'FOO', value: 'bar' }] },
         5,
         ['srv_new'],

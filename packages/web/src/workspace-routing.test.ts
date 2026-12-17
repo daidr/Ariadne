@@ -252,6 +252,80 @@ describe('workspace routes', () => {
     expect(state.workspaceLevel).toBe('side')
   })
 
+  test('a second Back from restored usage settings closes the old project dialog', async () => {
+    const { router, history } = await enter('/projects/prj_first?tab=threads')
+    const previous = router.currentRoute.value.fullPath
+    // On first load the project has threads and no plan, so its default tab
+    // changes once the server responds. This is still a single visit.
+    await openProject('prj_second')
+    await vi.waitFor(() =>
+      expect(router.currentRoute.value.fullPath).toBe('/projects/prj_second?tab=threads'),
+    )
+    expect(history.state.back).toBe(previous)
+    openProjectSettings('usage')
+    await nextTick()
+    openUsage('prj_second')
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('usage'))
+    router.back()
+    await vi.waitFor(() => expect(state.projectSettingsOpen).toBe(true))
+    expect(state.detail?.project.id).toBe('prj_second')
+    expect(state.projectSettingsTab).toBe('usage')
+    router.back()
+    await vi.waitFor(() => expect(state.detail?.project.id).toBe('prj_first'))
+    expect(router.currentRoute.value.fullPath).toBe(previous)
+    expect(state.projectSettingsOpen).toBe(false)
+    expect(
+      JSON.parse(String(history.state.ariadneWorkspace)).snapshot.projectUsageId,
+    ).toBeUndefined()
+    router.forward()
+    await vi.waitFor(() => expect(state.projectSettingsOpen).toBe(true))
+    expect(state.detail?.project.id).toBe('prj_second')
+  })
+
+  test('a manually selected tab keeps its own history entry after the default settles', async () => {
+    const { router, history } = await enter('/projects/prj_first?tab=threads')
+    await openProject('prj_second')
+    await vi.waitFor(() =>
+      expect(router.currentRoute.value.fullPath).toBe('/projects/prj_second?tab=threads'),
+    )
+    setSide(side.activate(state.side, 'plan'))
+    await vi.waitFor(() => expect(router.currentRoute.value.query.tab).toBe('plan'))
+    expect(history.state.back).toBe('/projects/prj_second?tab=threads')
+    router.back()
+    await vi.waitFor(() => expect(side.activeOf(side.focusedGroup(state.side))).toBe('threads'))
+    expect(state.currentId).toBe('prj_second')
+  })
+
+  test('closing a direct conversation replaces it when its parent is not in history', async () => {
+    const { router, history } = await enter('/projects/prj_first?tab=threads')
+    const source = router.currentRoute.value.fullPath
+    await router.push('/usage?conversation=thr_second')
+    await vi.waitFor(() =>
+      expect(captureWorkspace().snapshot.usage?.conversationId).toBe(thread.id),
+    )
+    backMain()
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/usage'))
+    expect(history.state.back).toBe(source)
+    router.back()
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe(source))
+    expect(state.main.kind).toBe('conversation')
+  })
+
+  test('closing a drawer opened in analysis consumes the matching history entry', async () => {
+    const { router, history } = await enter('/projects/prj_first?tab=threads')
+    const source = router.currentRoute.value.fullPath
+    openUsage()
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/usage'))
+    if (state.main.kind !== 'usage') throw Error('missing usage view')
+    state.main.usage.conversationId = thread.id
+    await vi.waitFor(() => expect(router.currentRoute.value.query.conversation).toBe(thread.id))
+    backMain()
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/usage'))
+    expect(history.state.back).toBe(source)
+    router.back()
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe(source))
+  })
+
   test('browser Back returns to project usage only if it was open at the source', async () => {
     const { router } = await enter('/projects/prj_first')
     openProjectSettings('usage')

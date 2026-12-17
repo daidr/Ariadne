@@ -757,6 +757,7 @@ export async function openMessage(conversationId: string, messageId: string) {
 }
 
 function prepareProject(id: string | null) {
+  state.projectSettingsOpen = false
   parts.clear()
   clearLinkCaches()
   messageRenderKeys.clear()
@@ -1438,8 +1439,13 @@ export function backMain() {
   }
 }
 
-export function captureWorkspace(): { location: WorkspaceLocation; snapshot: WorkspaceSnapshot } {
+export function captureWorkspace(): {
+  location: WorkspaceLocation
+  snapshot: WorkspaceSnapshot
+  automaticTab: boolean
+} {
   return {
+    automaticTab: sideUntouched,
     location: {
       projectId: state.currentId,
       level: state.workspaceLevel,
@@ -1456,7 +1462,7 @@ export function captureWorkspace(): { location: WorkspaceLocation; snapshot: Wor
       planWide: state.planWide,
       mainTrail,
       ...(state.main.kind === 'usage' && { usage: state.main.usage }),
-      ...(projectUsageOpen() && { projectUsageOpen: true }),
+      ...(projectUsageOpen() && state.currentId && { projectUsageId: state.currentId }),
       ...(captureArtifactHistory() ? { artifactHistory: captureArtifactHistory() } : {}),
     },
   }
@@ -1464,6 +1470,8 @@ export function captureWorkspace(): { location: WorkspaceLocation; snapshot: Wor
 
 /** Apply a URL before loading its project, so all its open conversations load together. */
 export async function restoreWorkspace(location: WorkspaceLocation, saved?: WorkspaceSnapshot) {
+  // The dialog belongs to the project in this history entry, not the last one.
+  state.projectSettingsOpen = false
   if (location.main.kind === 'gallery') {
     state.full = null
     state.starting = false
@@ -1488,7 +1496,6 @@ export async function restoreWorkspace(location: WorkspaceLocation, saved?: Work
       ...location,
       projectId: origin?.projectId ?? state.currentId ?? state.projects[0]?.id ?? null,
     }
-    state.projectSettingsOpen = false
   }
   const exists = (id: string | null) => state.projects.some((project) => project.id === id)
   const projectId = exists(location.projectId)
@@ -1553,7 +1560,12 @@ export async function restoreWorkspace(location: WorkspaceLocation, saved?: Work
     )
     syncThreads()
   }
-  if (saved?.projectUsageOpen && useProject && state.detail?.project.id === projectId)
+  if (
+    saved?.projectUsageId === projectId &&
+    useProject &&
+    state.currentId === projectId &&
+    state.detail?.project.id === projectId
+  )
     openProjectSettings('usage')
 }
 
@@ -1785,19 +1797,22 @@ export async function createArtifact(kind: ArtifactKind) {
 
 /** Save the open project's settings in one atomic update; returns why they were refused, or `null`. */
 export async function saveProjectSettings(
+  projectId: string,
   input: Parameters<typeof api.saveProjectSettings>[1],
   slots: number | null,
   mcp: string[],
 ): Promise<string | null> {
   const project = state.detail?.project
-  if (!project) return null
+  // Never retarget a form to the project selected while a source was saving.
+  if (state.currentId !== projectId || project?.id !== projectId) return null
   try {
-    await api.updateProject(project.id, {
+    await api.updateProject(projectId, {
       settings: input.settings,
       ...(input.env === undefined ? {} : { env: input.env }),
       ...(slots !== project.slots ? { slots } : {}),
       ...(JSON.stringify(mcp) !== JSON.stringify(project.mcp) ? { mcp } : {}),
     })
+    if (state.currentId !== projectId) return null
     const modelsChanged =
       JSON.stringify(input.settings.models) !== JSON.stringify(project.settings.models)
     await refreshCurrent(modelsChanged ? ['detail', 'conversations'] : ['detail'])

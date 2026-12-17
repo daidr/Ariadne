@@ -32,7 +32,7 @@ export function connectWorkspaceRouter(router: Router) {
 
   function write(replace = false) {
     if (stopped || !ready || restoring || writing) return
-    const { location, snapshot } = captureWorkspace()
+    const { location, snapshot, automaticTab } = captureWorkspace()
     const address = workspaceAddress(location)
     const path = router.resolve(address).fullPath
     const entry = JSON.stringify({ path, snapshot })
@@ -58,13 +58,17 @@ export function connectWorkspaceRouter(router: Router) {
       return
     }
     saveResize()
-    // Leaving usage or closing a layer must not push the same page again:
-    // pressing Back next should not reopen the layer just dismissed.
+    // A direct link need not have its parent in history. Close it in place
+    // in that case, so pressing Back won't reopen the dismissed drawer.
+    const sameVisit = withinUsage && visitDelta === 0
+    const closingLayer =
+      visitDelta < 0 ||
+      (sameVisit && !!from.query.trace && !address.query?.trace) ||
+      (sameVisit && !!from.query.conversation && !address.query?.conversation)
     if (
       !replace &&
       from.name === 'usage' &&
-      visitDelta <= 0 &&
-      (visitDelta < 0 || from.query.trace || from.query.conversation || !withinUsage) &&
+      (!withinUsage || closingLayer) &&
       history.state.back === path
     ) {
       router.back()
@@ -72,13 +76,21 @@ export function connectWorkspaceRouter(router: Router) {
     }
     writing = path
     const sameLayer =
-      withinUsage &&
-      !visitDelta &&
+      sameVisit &&
       from.query.conversation === address.query?.conversation &&
       from.query.trace === address.query?.trace
+    // The default tab can change from plan to threads after a project's
+    // first fetch. Only a user-selected tab should add a history entry.
+    const settlingTab =
+      automaticTab &&
+      from.name === 'workspace' &&
+      address.name === 'workspace' &&
+      from.query.tab !== address.query?.tab &&
+      router.resolve({ ...address, query: { ...address.query, tab: from.query.tab } }).fullPath ===
+        from.fullPath
     const route = {
       ...address,
-      replace: replace || sameLayer || visitDelta < 0,
+      replace: replace || sameLayer || closingLayer || settlingTab,
       force: visitDelta > 0,
       state: { [HISTORY_KEY]: entry },
     }

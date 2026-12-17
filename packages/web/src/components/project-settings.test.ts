@@ -75,6 +75,7 @@ function makeProjectDetail(): ProjectDetail {
 beforeEach(() => {
   locale.value = 'zh-CN'
   state.detail = makeProjectDetail()
+  state.currentId = state.detail.project.id
   state.projectSettingsOpen = false
   state.projectSettingsTab = 'source'
 })
@@ -82,6 +83,7 @@ beforeEach(() => {
 afterEach(() => {
   state.projectSettingsOpen = false
   state.detail = null
+  state.currentId = null
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
   vi.restoreAllMocks()
 })
@@ -194,6 +196,79 @@ describe('ProjectSettings', () => {
     expect(getProjectSettings).toHaveBeenCalledWith('prj_test')
     expect(wrapper.findAll('[role="tab"]')).toHaveLength(6)
   })
+
+  test.each(['load', 'save'])(
+    'switching projects discards a late %s from the previous settings dialog',
+    async (phase) => {
+      const first = makeProjectSettingsView()
+      first.settings.instructions = 'only for A'
+      state.detail!.project.mcp = ['a-only']
+      const second = makeProjectSettingsView()
+      second.settings.instructions = 'only for B'
+      const pending = Promise.withResolvers<ProjectSettingsView>()
+      const sourceSave = Promise.withResolvers<boolean>()
+      const save = vi.fn(() => sourceSave.promise)
+      const get = vi
+        .spyOn(api, 'getProjectSettings')
+        .mockReturnValueOnce(pending.promise)
+        .mockResolvedValue(second)
+      vi.spyOn(api, 'getMcpSettings').mockResolvedValue({ servers: [], status: [] })
+      vi.spyOn(api, 'getConcurrency').mockResolvedValue({ slots: 3, reserved: 0 })
+      const update = vi
+        .spyOn(api, 'updateProject')
+        .mockResolvedValue({ ...second, project: state.detail!.project })
+      const source = defineComponent({
+        name: 'FileSourcesForm',
+        setup() {
+          return { save, dirty: false }
+        },
+        render() {
+          return h('div')
+        },
+      })
+      state.projectSettingsOpen = true
+      const wrapper = mount(ProjectSettingsDialog, {
+        props: { layoutMode: 'wide' },
+        global: {
+          stubs: {
+            FileSourcesForm: source,
+            SourceNotes: true,
+            MemoryList: true,
+            ProjectUsage: true,
+            SecretPairs: true,
+            teleport: true,
+          },
+        },
+      })
+      wrappers.push(wrapper)
+      if (phase === 'save') {
+        pending.resolve(first)
+        await flushPromises()
+        const button = wrapper.findAll('button').find((btn) => btn.text().trim() === '保存')
+        await button!.trigger('click')
+        expect(save).toHaveBeenCalledOnce()
+      }
+      const b = makeProjectDetail()
+      b.project.id = 'prj_b'
+      b.project.name = 'B'
+      b.project.mcp = ['b-only']
+      // The dialog can close and reopen in the same Vue tick on navigation.
+      state.projectSettingsOpen = false
+      state.detail = b
+      state.currentId = b.project.id
+      state.projectSettingsTab = 'instructions'
+      state.projectSettingsOpen = true
+      await flushPromises()
+      if (phase === 'load') pending.resolve(first)
+      else sourceSave.resolve(true)
+      await flushPromises()
+      expect(update).not.toHaveBeenCalled()
+      expect(get).toHaveBeenLastCalledWith('prj_b')
+      expect(state.projectSettingsOpen).toBe(true)
+      expect(wrapper.findAll('textarea').map((x) => x.element.value)).toContain('only for B')
+      expect(wrapper.findAll('textarea').map((x) => x.element.value)).not.toContain('only for A')
+    },
+  )
 
   test('tracks FileSourcesForm dirty state on usage tab and across close/reopen', async () => {
     const getProjectSettings = vi
