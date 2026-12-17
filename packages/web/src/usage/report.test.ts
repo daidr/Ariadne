@@ -95,6 +95,12 @@ describe('usage analysis', () => {
     expect(tokens({ ...stats, missingUsage: 3 })).toBeNull()
     expect(cache(stats)).toContain('16.7')
     expect(cache({ ...stats, missingCache: 1 })).toBe('—')
+    const mixed = { ...stats, count: 1, input: 15, missingCache: 1 }
+    expect(cache({ ...mixed, cached: 7 })).toBe('—')
+    expect(cache({ ...mixed, cached: 0 })).toBe('—')
+    const empty = { ...stats, count: 1, input: 0, output: 0 }
+    expect(tokenText({ ...empty, missingUsage: 1 })).toBe('—')
+    expect(tokenText(empty)).toBe('0')
     expect(cache({ ...stats, input: 0 })).toBe('—')
     expect(formatValue(valueOf({ ...stats, usdCount: 0 }, dollars), dollars)).toBe('—')
     expect(valueOf({ ...stats, usd: 0 }, dollars)).toBe(0)

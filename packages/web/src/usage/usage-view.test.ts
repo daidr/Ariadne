@@ -8,7 +8,7 @@ import { nextTick, reactive } from 'vue'
 import { createMemoryHistory } from 'vue-router'
 import { api } from '../api'
 import { state } from '../store'
-import { createWorkspaceRouter } from '../workspace-route'
+import { createWorkspaceRouter, workspaceLocation } from '../workspace-route'
 import { usageState, usageReport } from './report'
 import UsageView from './UsageView.vue'
 import UsageTable from './UsageTable.vue'
@@ -74,6 +74,61 @@ test('changing scope cancels stale reads and pins the same snapshot for drill-do
       selected: 0,
       projectId: 'p',
     })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('a direct conversation retries its failed summary from the drawer before requesting turns', async () => {
+  const router = createWorkspaceRouter(createMemoryHistory(), { render: () => null })
+  await router.push('/usage?conversation=thread')
+  const { main } = workspaceLocation(router.currentRoute.value)
+  if (main.kind !== 'usage') throw Error('missing usage view')
+  const view = reactive(main.usage)
+  const next = Promise.withResolvers<ReturnType<typeof sample>>()
+  const get = vi
+    .spyOn(api, 'getUsage')
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockReturnValueOnce(next.promise)
+    .mockRejectedValueOnce(new Error('turns offline'))
+    .mockResolvedValue(sample(99n))
+  const wrapper = mount(UsageView, {
+    attachTo: document.body,
+    props: { view, narrow: true },
+    global: { plugins: [router], stubs: { DouChart: true, transition: true } },
+  })
+  try {
+    await flushPromises()
+    const drawer = document.querySelector('[role=dialog]')
+    const retry = () => {
+      expect(drawer?.textContent).toContain('用量加载失败')
+      const button = [...(drawer?.querySelectorAll('button') ?? [])].find((el) =>
+        el.textContent?.includes('重试'),
+      )
+      expect(button).toBeDefined()
+      button!.click()
+    }
+    expect(drawer?.textContent).not.toContain('协调器')
+    retry()
+    await flushPromises()
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(get.mock.calls[1]?.[0]).toEqual(get.mock.calls[0]?.[0])
+    expect(view.conversationId).toBe('thread')
+    next.resolve(sample(99n))
+    await flushPromises()
+    expect(get).toHaveBeenCalledTimes(3)
+    expect(get.mock.calls[2]?.[0]).toMatchObject({
+      group: 'turn',
+      through: 99,
+      conversationId: 'thread',
+    })
+    expect(drawer?.textContent).toContain('Testing')
+    retry()
+    await flushPromises()
+    expect(get).toHaveBeenCalledTimes(4)
+    expect(get.mock.calls[3]?.[0]).toEqual(get.mock.calls[2]?.[0])
+    expect(view.conversationId).toBe('thread')
+    expect(drawer?.textContent).toContain('104')
   } finally {
     wrapper.unmount()
   }

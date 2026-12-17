@@ -75,9 +75,13 @@ afterEach(() => {
 
 async function enter(path: string, saved = {}) {
   const history = createMemoryHistory()
+  // Match createWebHistory: preserve the predecessor across replaceState.
+  const { push, replace } = history
+  history.push = (to, data) => push(to, { back: history.location, ...data })
+  history.replace = (to, data) => replace(to, { ...history.state, ...data })
   const router = createWorkspaceRouter(history, app)
   const url = router.resolve(path)
-  await router.replace({ path: url.path, query: url.query, state: saved })
+  await router.replace({ path: url.path, query: url.query, state: { ...saved, back: null } })
   const binding = connectWorkspaceRouter(router)
   bindings.push(binding)
   await binding.restore()
@@ -159,6 +163,62 @@ describe('workspace routes', () => {
     expect(state.side).toEqual(side.parseLayout(source, true))
     expect(state.projectSettingsOpen).toBe(false)
   })
+
+  test('changing the project filter does not reopen usage after exiting to the source', async () => {
+    const { router, history } = await enter('/projects/prj_second')
+    const previous = router.currentRoute.value.fullPath
+    await router.push('/projects/prj_first?tab=threads')
+    await vi.waitFor(() => expect(state.detail?.project.id).toBe('prj_first'))
+    const source = router.currentRoute.value.fullPath
+    openUsage()
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/usage'))
+    if (state.main.kind !== 'usage') throw Error('missing usage view')
+    state.main.usage.projectId = 'prj_second'
+    await vi.waitFor(() => expect(router.currentRoute.value.query.project).toBe('prj_second'))
+    expect(history.state.back).toBe(source)
+    backMain()
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe(source))
+    router.back()
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe(previous))
+    expect(state.main.kind).toBe('conversation')
+  })
+
+  test.each(['', 'prj_first'])(
+    'project usage opened from search over analysis restores its underlying scope %s',
+    async (scope) => {
+      const { router, history } = await enter('/projects/prj_first')
+      openUsage(scope)
+      await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('usage'))
+      if (state.main.kind !== 'usage') throw Error('missing usage view')
+      const source = router.currentRoute.value.fullPath
+      Object.assign(state.main.usage, { model: 'custom', selected: 2, scrollTop: 480 })
+      openProjectSettings('usage') // The command menu action.
+      await nextTick()
+      openUsage('prj_first')
+      expect(state.projectSettingsOpen).toBe(false)
+      await vi.waitFor(() => expect(history.state.back).toBe(source))
+      expect(state.main.usage.projectId).toBe('prj_first')
+      expect(state.main.usage.model).toBeUndefined()
+      backMain()
+      await vi.waitFor(() => expect(history.state.back).not.toBe(source))
+      expect(state.projectSettingsOpen).toBe(true)
+      expect(state.projectSettingsTab).toBe('usage')
+      expect(state.main).toMatchObject({
+        kind: 'usage',
+        usage: { projectId: scope, model: 'custom', selected: 2, scrollTop: 480 },
+      })
+      openUsage('prj_first')
+      await vi.waitFor(() => expect(history.state.back).toBe(source))
+      router.back()
+      await vi.waitFor(() => expect(state.projectSettingsOpen).toBe(true))
+      expect(state.main.usage.model).toBe('custom')
+      state.projectSettingsOpen = false
+      await nextTick()
+      backMain()
+      await vi.waitFor(() => expect(router.currentRoute.value.params.projectId).toBe('prj_first'))
+      expect(state.projectSettingsOpen).toBe(false)
+    },
+  )
 
   test('refresh preserves the source project, layout and usage settings independently from filters', async () => {
     const { router, history, binding } = await enter('/projects/prj_second')

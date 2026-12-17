@@ -36,12 +36,17 @@ export function connectWorkspaceRouter(router: Router) {
     const address = workspaceAddress(location)
     const path = router.resolve(address).fullPath
     const entry = JSON.stringify({ path, snapshot })
-    if (path === router.currentRoute.value.fullPath) {
+    const from = router.currentRoute.value
+    const withinUsage = from.name === 'usage' && address.name === 'usage'
+    // Re-entering from project settings creates a new visit even when its
+    // URL matches the previous analysis. Filter changes stay on one entry.
+    const saved = savedFor(from.fullPath)
+    const visitDelta = withinUsage && saved ? snapshot.mainTrail.length - saved.mainTrail.length : 0
+    if (path === from.fullPath && !visitDelta) {
       if (history.state[HISTORY_KEY] === entry) {
         clearResize()
         return
       }
-      const saved = savedFor(path)
       // Splitters can emit on every pointermove. Tabs and other state still save immediately.
       if (saved && snapshotWithoutSplitWidths(saved) === snapshotWithoutSplitWidths(snapshot)) {
         pendingResize = { path, entry }
@@ -55,18 +60,28 @@ export function connectWorkspaceRouter(router: Router) {
     saveResize()
     // Leaving usage or closing a layer must not push the same page again:
     // pressing Back next should not reopen the layer just dismissed.
-    const from = router.currentRoute.value
     if (
       !replace &&
       from.name === 'usage' &&
-      (from.query.trace || from.query.conversation || address.name !== 'usage') &&
+      visitDelta <= 0 &&
+      (visitDelta < 0 || from.query.trace || from.query.conversation || !withinUsage) &&
       history.state.back === path
     ) {
       router.back()
       return
     }
     writing = path
-    const route = { ...address, replace, state: { [HISTORY_KEY]: entry } }
+    const sameLayer =
+      withinUsage &&
+      !visitDelta &&
+      from.query.conversation === address.query?.conversation &&
+      from.query.trace === address.query?.trace
+    const route = {
+      ...address,
+      replace: replace || sameLayer || visitDelta < 0,
+      force: visitDelta > 0,
+      state: { [HISTORY_KEY]: entry },
+    }
     void router.push(route).then(
       (failure) => {
         writing = undefined

@@ -1356,7 +1356,9 @@ const projectUsageOpen = () => state.projectSettingsOpen && state.projectSetting
 
 /** An analysis scope is independent of the working project. */
 export function openUsage(projectId = '') {
-  if (state.main.kind === 'usage') {
+  // Opening the analysis from a settings dialog over another analysis is
+  // a new visit: keep that dialog and its underlying filters on the trail.
+  if (state.main.kind === 'usage' && !projectUsageOpen()) {
     state.main.usage = usageState(projectId)
     showWorkspace('coordinator')
     return
@@ -1384,12 +1386,13 @@ function resetMain() {
 
 /** Show the plan graph large, or an artifact, in the middle column. */
 export function openMain(view: MainView) {
+  const fromUsageSettings = view.kind === 'usage' && projectUsageOpen()
   if (view.kind === 'conversation') mainTrail = []
-  else if (!sameView(view, state.main)) {
-    mainTrail = mainTrail.filter((seen) => !sameView(seen.view, view))
+  else if (fromUsageSettings || !sameView(view, state.main)) {
+    if (!fromUsageSettings) mainTrail = mainTrail.filter((seen) => !sameView(seen.view, view))
     const usageOrigin = view.kind === 'usage' && {
       projectId: state.currentId,
-      projectUsageOpen: projectUsageOpen(),
+      projectUsageOpen: fromUsageSettings,
       starting: state.starting,
       planWide: state.planWide,
       full: state.full,
@@ -1550,7 +1553,7 @@ export async function restoreWorkspace(location: WorkspaceLocation, saved?: Work
     )
     syncThreads()
   }
-  if (!usage && saved?.projectUsageOpen && useProject && state.detail?.project.id === projectId)
+  if (saved?.projectUsageOpen && useProject && state.detail?.project.id === projectId)
     openProjectSettings('usage')
 }
 

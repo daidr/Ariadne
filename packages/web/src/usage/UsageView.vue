@@ -170,9 +170,10 @@ const query = computed<UsageQuery>((last) =>
 )
 // A single watermark pins the trend, the selected bucket and its eventual turn
 // drawer to the same snapshot. Editing a filter cancels the previous flight.
+const summaryRetry = ref(0)
 watch(
-  query,
-  async (params, _, cleanup) => {
+  [query, summaryRetry],
+  async ([params], _, cleanup) => {
     const controller = new AbortController()
     cleanup(() => controller.abort())
     busy.value = true
@@ -200,9 +201,12 @@ watch(
   },
   { immediate: true },
 )
-const retry = ref(0)
+const detailRetry = ref(0)
+// A direct link has no snapshot yet. Retry the summary first; the new
+// watermark then triggers the turn request for the original conversation.
+const needsSummary = computed(() => failed.value && current.value.through === undefined)
 watch(
-  [query, () => current.value.conversationId, () => current.value.through, retry],
+  [query, () => current.value.conversationId, () => current.value.through, detailRetry],
   async ([params, id, through], _, cleanup) => {
     detail.value = undefined
     detailFailed.value = false
@@ -226,6 +230,9 @@ watch(
 )
 const conversation = computed(() =>
   data.value?.groups.find((row) => row.key === current.value.conversationId),
+)
+const conversationProject = computed(
+  () => state.projects.find((p) => p.id === conversation.value?.projectId)?.name,
 )
 const flagged = computed(() => {
   if (timing(metric.value)) return undefined
@@ -455,16 +462,22 @@ function openConversation() {
     <DouDrawer
       :open="!!view.conversationId && !view.trace"
       :size="narrow ? '100%' : 496"
-      :title="conversation?.title || t('coordinator.title')"
+      :title="
+        conversation ? conversation.title || t('coordinator.title') : t('insights.conversation')
+      "
       class="analysis-drawer"
       @update:open="!$event && adjust({ conversationId: undefined })"
     >
       <DouSpace direction="vertical" :size="16" block>
-        <DouText variant="secondary" size="sm"
-          >{{ state.projects.find((p) => p.id === conversation?.projectId)?.name }} ·
-          {{ timeLabel(view, bounds) }}</DouText
-        >
-        <DouButton v-if="detailFailed" @click="retry++">{{ t('conversation.retry') }}</DouButton>
+        <DouText variant="secondary" size="sm">
+          <template v-if="conversationProject">{{ conversationProject }} · </template>
+          {{ timeLabel(view, bounds) }}
+        </DouText>
+        <DouEmpty v-if="needsSummary || detailFailed" :title="t('insights.failed')">
+          <DouButton variant="outline" @click="needsSummary ? summaryRetry++ : detailRetry++">{{
+            t('conversation.retry')
+          }}</DouButton>
+        </DouEmpty>
         <DouSpinner v-else-if="!detail" />
         <template v-else>
           <DouGrid :cols="2" :gap="12">
