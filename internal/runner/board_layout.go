@@ -184,13 +184,71 @@ type boardOuterLane struct {
 	crossHalf float64
 }
 
+func boardOuterPorts(horizontal, near bool) (string, string) {
+	if horizontal {
+		if near {
+			return "top", "top-in"
+		}
+		return "bottom", "bottom-in"
+	}
+	if near {
+		return "left", "left-in"
+	}
+	return "right", "right-in"
+}
+
 const boardMaxLabelWidth = 200.0
 
 func boardLabelWidth(label string) float64 {
 	if label == "" {
 		return 0
 	}
-	return min(boardMaxLabelWidth, boardTextWidth(label, 12)+16)
+	// @dou-ui/flow: 13px text, 6px padding and a 1px border on each side.
+	return min(boardMaxLabelWidth, boardTextWidth(label, 13)+14)
+}
+
+func boardLabelBox(at boardPoint, width float64) boardBox {
+	return boardBox{at.x - width/2, at.y - 11, width, 22}
+}
+
+// For two branches sharing a port, the distance between label centers is
+// half the distance between the other two endpoints. Widen only the gap
+// between those siblings, not the whole layer or every gap in the board.
+func (board *whiteboard) siblingGaps(rows [][]string, ranks map[string]int, nodes map[string]args, horizontal bool) map[string]float64 {
+	labels := make(map[string]map[string]float64)
+	for _, edge := range board.Edges {
+		from, to := boardEndpoint(edge, "source"), boardEndpoint(edge, "target")
+		a, okA := ranks[from]
+		b, okB := ranks[to]
+		if !okA || !okB || b-a != 1 || text(edge, "label") == "" {
+			continue
+		}
+		width := 2 * boardLabelCrossHalf(text(edge, "label"), horizontal)
+		for _, pair := range [][2]string{{from, to}, {to, from}} {
+			id, other := pair[0], pair[1]
+			if labels[id] == nil {
+				labels[id] = make(map[string]float64)
+			}
+			labels[id][other] = max(labels[id][other], width)
+		}
+	}
+	gaps := make(map[string]float64)
+	for _, row := range rows {
+		for i := 1; i < len(row); i++ {
+			prev, id := row[i-1], row[i]
+			_, left := boardAxes(bounds(nodes[prev]), horizontal)
+			_, right := boardAxes(bounds(nodes[id]), horizontal)
+			gap := 48.0
+			for shared, w := range labels[prev] {
+				if other, ok := labels[id][shared]; ok {
+					// Leave 12px between labels, allowing for pixel rounding.
+					gap = max(gap, math.Ceil(w+other+24-(left+right)/2))
+				}
+			}
+			gaps[id] = gap
+		}
+	}
+	return gaps
 }
 
 func boardRankGap(label, direction string) float64 {
@@ -200,7 +258,7 @@ func boardRankGap(label, direction string) float64 {
 	if direction == "down" {
 		return 104
 	}
-	return max(80, min(boardMaxLabelWidth, boardTextWidth(label, 13)+14)+48)
+	return max(80, boardLabelWidth(label)+48)
 }
 
 func boardLabelCrossHalf(label string, horizontal bool) float64 {
@@ -389,7 +447,7 @@ func (board *whiteboard) layOutRanks(movable []string, nodes map[string]args, fi
 		rows = minimizeBoardCrossings(rows, ranks, unique, movable)
 	}
 
-	const crossGap = 48.0
+	crossGaps := board.siblingGaps(rows, ranks, nodes, horizontal)
 	rankGaps := make([]float64, len(rows))
 	for i := range rankGaps {
 		rankGaps[i] = 80
@@ -411,10 +469,7 @@ func (board *whiteboard) layOutRanks(movable []string, nodes map[string]args, fi
 	for rank, ids := range rows {
 		for _, id := range ids {
 			_, cross := boardAxes(bounds(nodes[id]), horizontal)
-			widths[rank] += cross
-		}
-		if len(ids) > 1 {
-			widths[rank] += crossGap * float64(len(ids)-1)
+			widths[rank] += crossGaps[id] + cross
 		}
 		widest = max(widest, widths[rank])
 	}
@@ -439,8 +494,9 @@ func (board *whiteboard) layOutRanks(movable []string, nodes map[string]args, fi
 			node := nodes[id]
 			size, breadth := boardAxes(bounds(node), horizontal)
 			nodeMajor := major + (thickness-size)/2
+			cross += crossGaps[id]
 			writeBoardPosition(node, nodeMajor, cross, horizontal)
-			cross += breadth + crossGap
+			cross += breadth
 		}
 		rankMaxCross[rank] = startCross + widths[rank]
 		gapMids[rank] = major + thickness + rankGaps[rank]/2
@@ -452,19 +508,6 @@ func (board *whiteboard) layOutRanks(movable []string, nodes map[string]args, fi
 	if horizontal {
 		fwdFrom, fwdTo = "right", "left-in"
 		revFrom, revTo = "left", "right-in"
-	}
-
-	outerPorts := func(side string) (fromPort, toPort string) {
-		if horizontal {
-			if side == "near" {
-				return "top", "top-in"
-			}
-			return "bottom", "bottom-in"
-		}
-		if side == "near" {
-			return "left", "left-in"
-		}
-		return "right", "right-in"
 	}
 
 	isOuterBoundary := func(rank int, nodeID, side string) bool {
@@ -680,7 +723,7 @@ func (board *whiteboard) layOutRanks(movable []string, nodes map[string]args, fi
 			}
 			lane := allocateOuterLaneOn(side, rTo, rFrom, toOuter, fromOuter, laneLo, laneHi, midCross, crossHalf)
 			fromPort, toPort := revFrom, revTo
-			outerFrom, outerTo := outerPorts(side)
+			outerFrom, outerTo := boardOuterPorts(horizontal, side == "near")
 			if fromOuter {
 				fromPort = outerFrom
 			}
@@ -716,7 +759,7 @@ func (board *whiteboard) layOutRanks(movable []string, nodes map[string]args, fi
 				}
 				lane := allocateOuterLaneOn(side, rTo, rFrom, toOuter, fromOuter, laneLo, laneHi, midCross, crossHalf)
 				fromPort, toPort := revFrom, revTo
-				outerFrom, outerTo := outerPorts(side)
+				outerFrom, outerTo := boardOuterPorts(horizontal, side == "near")
 				if fromOuter {
 					fromPort = outerFrom
 				}

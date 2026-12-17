@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/daidr/Ariadne/internal/jsonutil"
 )
@@ -750,9 +749,13 @@ func (board *whiteboard) change(items, connectors []args, removeItems, removeEdg
 				}
 			} else {
 				fromPort, toPort = boardPorts(nodes[from], nodes[to], resolvedDirection)
+				reroute[id] = true
 			}
 			objectField(edge, "source")["port"], objectField(edge, "target")["port"] = fromPort, toPort
 		}
+	}
+	if !relaid && len(reroute) > 0 {
+		board.routePlacedEdges(nodes, reroute)
 	}
 	return nil
 }
@@ -832,6 +835,17 @@ func inferBoardDirection(edges []args) string {
 			oppRight++
 		case (src == "bottom" && dst == "top") || (src == "top" && dst == "bottom"):
 			oppDown++
+		case src != "" && src == dst:
+			// With only bypasses, the lane runs along the flow, while the
+			// ports face out of it. Opposite-port links still take priority.
+			if pts := boardEdgePoints(edge); len(pts) >= 2 {
+				if boardStepVertical(pts[0], pts[len(pts)-1], boardSideVertical(src)) {
+					fallbackDown++
+				} else {
+					fallbackRight++
+				}
+				continue
+			}
 		}
 		side := src
 		if side == "" {
@@ -914,7 +928,7 @@ func (board *whiteboard) layout(nodes map[string]args, direction string, relayou
 		at.x, at.y = 0, bottom
 		if predecessor != nil {
 			from := bounds(nodes[boardEndpoint(predecessor, "source")])
-			gap := max(72.0, float64(utf8.RuneCountInString(text(predecessor, "label"))*8+28))
+			gap := boardRankGap(text(predecessor, "label"), direction)
 			at.x, at.y = from.x, from.y+from.h+gap
 			if direction == "right" {
 				at.x, at.y = from.x+from.w+gap, from.y

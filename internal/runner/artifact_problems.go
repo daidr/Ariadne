@@ -513,8 +513,10 @@ func (b boardBox) crosses(from, to boardPoint) bool {
 	return true
 }
 
+const maxBoardLayoutCheck = 768
+
 func (board whiteboard) problems() []string {
-	if len(board.Nodes)+len(board.Edges) > 768 {
+	if len(board.Nodes)+len(board.Edges) > maxBoardLayoutCheck {
 		return []string{"the whiteboard has too many items to check its layout"}
 	}
 	nodes, boxes := boardItems(board.Nodes), map[string]boardBox{}
@@ -596,8 +598,7 @@ func (board whiteboard) problems() []string {
 		if label == "" {
 			continue
 		}
-		w := boardLabelWidth(label)
-		labelBox := boardBox{labelAt.x - w/2, labelAt.y - 10, w, 20}
+		labelBox := boardLabelBox(labelAt, boardLabelWidth(label))
 		for _, item := range ids {
 			if labelBox.overlaps(boxes[item]) {
 				problems = append(problems, fmt.Sprintf("the label of connector %q lies on item %q", id, item))
