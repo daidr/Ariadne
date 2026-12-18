@@ -24,6 +24,7 @@ type Message struct {
 	IsError    bool            `json:"isError,omitempty"`
 }
 type ChatOptions struct {
+	NativeHistory bool
 	Images        bool
 	ReadText      func(string) (string, bool)
 	KeepReasoning func(string) bool

@@ -89,6 +89,10 @@ func TestBuiltinProviderMetadataDiscoveryAndTracing(t *testing.T) {
 
 	native := []any{}
 	for _, provider := range reg.Providers() {
+		wantNative := slices.Contains([]string{"codex", "acp", "antigravity", "claude-code"}, provider.Info.Kind)
+		if provider.NativeHistory != wantNative || provider.AutoCompact != (wantNative && provider.Info.Kind != "acp") {
+			t.Errorf("unexpected history policy for %s: native=%t auto=%t", provider.Info.Kind, provider.NativeHistory, provider.AutoCompact)
+		}
 		found := []sdk.FoundProvider{}
 		if provider.Find != nil {
 			found = append(found, provider.Find(sdk.FindContext{Env: env, Home: home, Which: func(string) bool { return true }})...)

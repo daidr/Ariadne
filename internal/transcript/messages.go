@@ -353,6 +353,11 @@ func ToMessages(entries []Entry, titleOf func(string) string, options ChatOption
 		}
 	}
 	closeStep()
+	if options.NativeHistory {
+		// Native history is compared before selecting images for this delivery.
+		// A rolling request window would invalidate an otherwise unchanged prefix.
+		return out
+	}
 	return keepNewestImages(out)
 }
 func keepNewestImages(messages []Message) []Message {
@@ -394,6 +399,8 @@ func keepNewestImages(messages []Message) []Message {
 	}
 	return messages
 }
+
+// A nil loader prepares only text and tool identities for a native prefix check.
 func WithImageData(messages []Message, load func(Attachment) (sdk.Image, bool)) []sdk.Message {
 	out := make([]sdk.Message, 0, len(messages))
 	for _, message := range messages {
@@ -403,6 +410,9 @@ func WithImageData(messages []Message, load func(Attachment) (sdk.Image, bool)) 
 			converted.Reasoning = message.Reasoning
 		} else {
 			for _, file := range message.Images {
+				if load == nil {
+					break
+				}
 				image, ok := load(file)
 				if ok {
 					converted.Images = append(converted.Images, image)

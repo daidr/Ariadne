@@ -67,6 +67,8 @@ func findProviders(ctx sdk.FindContext) []sdk.FoundProvider {
 
 func ModelProvider(sessions *agentruntime.Sessions, dataDir string) sdk.ModelProvider {
 	return sdk.ModelProvider{
+		NativeHistory: true,
+		AutoCompact:   true,
 		Info: sdk.ModelProviderInfo{
 			Kind:         ProviderKind,
 			Title:        agentruntime.Localized("Claude Code", "Claude Code"),

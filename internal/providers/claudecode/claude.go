@@ -163,7 +163,7 @@ func ListModels(ctx context.Context, settings Settings, directory string) ([]sdk
 	}
 }
 func Kind(bridge *agentruntime.ToolBridge) agentruntime.Kind {
-	return agentruntime.Kind{Name: ProviderKind, Create: func(ctx agentruntime.DriverContext) (agentruntime.Driver, error) {
+	return agentruntime.Kind{Name: ProviderKind, Fingerprint: agentruntime.NativeFingerprint, Create: func(ctx agentruntime.DriverContext) (agentruntime.Driver, error) {
 		settings := Settings{Env: agentruntime.EnvSetting(ctx.Settings)}
 		if command, ok := ctx.Settings["command"].(string); ok {
 			settings.Command = command
@@ -359,6 +359,10 @@ func (d *claudeDriver) onLine(data []byte) error {
 	}
 	d.sawOutput = true
 	emit := d.ctx.Emit
+	if line.Type == "system" && line.Subtype == "compact_boundary" {
+		emit(agentruntime.Event{Type: "context-compacted"})
+		return nil
+	}
 	if line.Type == "system" && line.Subtype == "init" {
 		if !d.sawModelOutput {
 			emit(agentruntime.Event{Type: "request-start", StartedAt: d.now().UnixMilli()})

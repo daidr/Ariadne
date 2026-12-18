@@ -13,6 +13,7 @@ const ProviderKind = "acp"
 
 func ModelProvider(sessions *agentruntime.Sessions, dataDir string) sdk.ModelProvider {
 	return sdk.ModelProvider{
+		NativeHistory: true,
 		Info: sdk.ModelProviderInfo{
 			Kind:         ProviderKind,
 			Title:        agentruntime.Localized("ACP agent", "ACP agent"),

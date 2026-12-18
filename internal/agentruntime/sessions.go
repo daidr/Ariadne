@@ -113,6 +113,9 @@ func endedOutput(text string) ToolOutput {
 	return ToolOutput{Content: text, IsError: true, Images: []sdk.Image{}}
 }
 func (s *session) call(ctx context.Context, name string, args any) ToolOutput {
+	return s.callWithID(ctx, name, args, "")
+}
+func (s *session) callWithID(ctx context.Context, name string, args any, remoteID string) ToolOutput {
 	data, err := jsonutil.Encode(args)
 	if err != nil {
 		return endedOutput(err.Error())
@@ -135,7 +138,7 @@ func (s *session) call(ctx context.Context, name string, args any) ToolOutput {
 	s.pending[id] = result
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.pending, id); s.mu.Unlock() }()
-	if !s.queue.push(Event{Type: "call", ID: id, Name: name, Arguments: string(data)}) {
+	if !s.queue.push(Event{Type: "call", ID: id, RemoteID: remoteID, Name: name, Arguments: string(data)}) {
 		return endedOutput("The session event queue is full.")
 	}
 	select {
@@ -507,7 +510,7 @@ func (m *Sessions) open(ctx context.Context, s *session, settings map[string]any
 		System:     system,
 		Directory:  s.dir,
 		Persistent: m.checkpoints != nil && s.key != "",
-		Tools:      AgentTools{Specs: request.Tools, Call: s.call},
+		Tools:      AgentTools{Specs: request.Tools, Call: s.call, CallWithID: s.callWithID},
 		Now:        m.options.Now,
 		Emit: func(event Event) {
 			if !s.queue.push(event) && event.Type == "usage" && s.key != "" {
@@ -554,7 +557,15 @@ func (m *Sessions) open(ctx context.Context, s *session, settings map[string]any
 	}
 	return nil
 }
-func (m *Sessions) continuation(s *session, rest []sdk.Message, fps []string, system, effort string) func(context.Context) error {
+func deliveredMessages(ctx context.Context, request sdk.Request, remaining int) []sdk.Message {
+	from := len(request.Messages) - remaining
+	if request.Native != nil && request.Native.LoadImages != nil {
+		return request.Native.LoadImages(ctx, from)
+	}
+	return request.Messages[from:]
+}
+
+func (m *Sessions) continuation(ctx context.Context, s *session, request sdk.Request, fps []string, system string) func(context.Context) error {
 	if len(fps) <= len(s.fps) {
 		return nil
 	}
@@ -563,7 +574,7 @@ func (m *Sessions) continuation(s *session, rest []sdk.Message, fps []string, sy
 			return nil
 		}
 	}
-	tail := rest[len(s.fps):]
+	tail := deliveredMessages(ctx, request, len(fps)-len(s.fps))
 	results := map[string]sdk.Message{}
 	inputs := []sdk.Message{}
 	count := 0
@@ -588,7 +599,9 @@ func (m *Sessions) continuation(s *session, rest []sdk.Message, fps []string, sy
 			return nil
 		}
 		s.system = system
-		return func(ctx context.Context) error { return s.driver.Prompt(ctx, JoinInput(inputs, prefix), effort) }
+		return func(ctx context.Context) error {
+			return s.driver.Prompt(ctx, JoinInput(inputs, prefix), request.Effort)
+		}
 	}
 	if count != len(s.awaiting) {
 		return nil
@@ -658,8 +671,19 @@ func (m *Sessions) Stream(ctx context.Context, settings map[string]any, request 
 			system += PlaceNote
 		}
 		fps := make([]string, len(rest))
+		native := request.Native
+		if native != nil && len(native.ImageKeys) > 0 && len(native.ImageKeys) != len(request.Messages) {
+			yield(failure(errors.New("invalid native history image keys"), false, false))
+			return
+		}
 		for i, message := range rest {
 			fps[i] = m.kind.Fingerprint(message)
+			if native != nil && len(native.ImageKeys) > 0 {
+				if keys := native.ImageKeys[len(request.Messages)-len(rest)+i]; len(keys) > 0 {
+					encoded, _ := jsonutil.Encode(keys)
+					fps[i] += ":" + hash(string(encoded))
+				}
+			}
 		}
 		config, err := m.config(settings, request)
 		if err != nil {
@@ -689,7 +713,7 @@ func (m *Sessions) Stream(ctx context.Context, settings map[string]any, request 
 		var deliver func(context.Context) error
 		if !fresh {
 			if s.config == config {
-				deliver = m.continuation(s, rest, fps, system, request.Effort)
+				deliver = m.continuation(ctx, s, request, fps, system)
 			}
 			if deliver == nil {
 				m.forget(s, false)
@@ -725,8 +749,16 @@ func (m *Sessions) Stream(ctx context.Context, settings map[string]any, request 
 			} else {
 				saved = nil
 			}
+			if saved == nil && native != nil && native.RequireResume {
+				yield(sdk.Part{Type: "replay-required"})
+				return
+			}
 			err = m.open(ctx, s, settings, request, initial, saved)
 			if err != nil && saved != nil {
+				if native != nil && native.RequireResume {
+					yield(sdk.Part{Type: "replay-required"})
+					return
+				}
 				m.forget(s, false)
 				s, _, err = m.claim(request.Conversation, config)
 				if err == nil {
@@ -745,9 +777,14 @@ func (m *Sessions) Stream(ctx context.Context, settings map[string]any, request 
 				return
 			}
 			if compatible && len(s.fps) > 0 {
-				deliver = m.continuation(s, rest, fps, system, request.Effort)
+				deliver = m.continuation(ctx, s, request, fps, system)
 			}
 			if deliver == nil {
+				if native != nil && native.RequireResume {
+					yield(sdk.Part{Type: "replay-required"})
+					return
+				}
+				rest = deliveredMessages(ctx, request, len(rest))
 				var input Input
 				if seeder, ok := s.driver.(HistorySeeder); ok {
 					input, err = seeder.Seed(ctx, rest)
@@ -801,8 +838,7 @@ func (m *Sessions) Stream(ctx context.Context, settings map[string]any, request 
 }
 
 func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request, stepStartedAt int64, yield func(sdk.Part) bool) bool {
-	calls := []sdk.ToolCall{}
-	callStartedAt := []int64{}
+	var batch responseBatch
 	var text strings.Builder
 	var usage Usage
 	counted := false
@@ -859,12 +895,14 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 			timeout bool
 			err     error
 		)
-		if len(calls) > 0 && m.options.DisableQuiet {
+		if len(batch.received) > 0 && batch.ready() {
+			timeout = true
+		} else if len(batch.received) > 0 && m.options.DisableQuiet {
 			event, timeout, err = s.queue.tryNext(ctx)
 		} else {
 			wait := time.Duration(0)
-			if len(calls) > 0 {
-				wait = m.options.Quiet
+			if len(batch.received) > 0 {
+				wait = batch.wait(m.options.Quiet)
 			}
 			event, timeout, err = s.queue.next(ctx, wait)
 		}
@@ -875,8 +913,11 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 			return false
 		}
 		if timeout {
-			for i, call := range calls {
-				if !yield(sdk.Part{Type: "tool-call", ID: call.ID, Name: call.Name, Arguments: call.Arguments, StartedAt: callStartedAt[i]}) {
+			batch.order()
+			calls := make([]sdk.ToolCall, len(batch.received))
+			for i, call := range batch.received {
+				calls[i] = sdk.ToolCall{ID: call.ID, Name: call.Name, Arguments: call.Arguments}
+				if !yield(sdk.Part{Type: "tool-call", ID: call.ID, Name: call.Name, Arguments: call.Arguments, StartedAt: call.StartedAt}) {
 					return false
 				}
 			}
@@ -891,6 +932,10 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 			return yield(sdk.Part{Type: "finish", Reason: "tool-calls", FinishedAt: lastOutputAt}) && s.key != ""
 		}
 		switch event.Type {
+		case "context-compacted":
+			if !yield(sdk.Part{Type: "context-compacted"}) {
+				return false
+			}
 		case "request-start":
 			ts := event.StartedAt
 			if ts == 0 {
@@ -908,13 +953,33 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 			if !yield(sdk.Part{Type: "output-start", StartedAt: ts, Reason: event.StopReason}) {
 				return false
 			}
+		case "call-announced", "call-started":
+			if event.Type == "call-started" && batch.raw {
+				break
+			}
+			batch.raw = batch.raw || event.Type == "call-announced"
+			if err := batch.announce(event.RemoteID); err != nil {
+				yield(failure(err, false, false))
+				return false
+			}
+		case "response-complete":
+			if len(batch.expected) > 0 {
+				batch.complete = true
+			}
 		case "call":
-			if len(calls) >= 128 {
+			if event.RemoteID != "" {
+				for _, previous := range batch.received {
+					if previous.RemoteID == event.RemoteID {
+						yield(failure(errors.New("duplicate native tool RPC"), false, false))
+						return false
+					}
+				}
+			}
+			if len(batch.received) >= 128 {
 				yield(failure(errors.New("agent tool calls exceeded their limit"), false, false))
 				return false
 			}
-			calls = append(calls, sdk.ToolCall{ID: event.ID, Name: event.Name, Arguments: event.Arguments})
-			callStartedAt = append(callStartedAt, event.StartedAt)
+			batch.received = append(batch.received, event)
 			lastOutputAt = m.options.Now().UnixMilli()
 			if !yield(sdk.Part{Type: "alive"}) {
 				return false
@@ -979,7 +1044,7 @@ func (m *Sessions) consume(ctx context.Context, s *session, request sdk.Request,
 			return false
 		case "done":
 			doneAt := m.options.Now().UnixMilli()
-			for _, call := range calls {
+			for _, call := range batch.received {
 				s.resolve(call.ID, endedOutput("The turn ended before the call ran."))
 			}
 			if !usagePart() {

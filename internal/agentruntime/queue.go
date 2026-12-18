@@ -26,7 +26,7 @@ func newEventQueue() *eventQueue {
 	return &eventQueue{wake: make(chan struct{}, 1), limit: 512, maxSize: 16 << 20}
 }
 func eventSize(event Event) int {
-	return len(event.Text) + len(event.ID) + len(event.Name) + len(event.Arguments) + len(event.Detail) + 128
+	return len(event.RemoteID) + len(event.Text) + len(event.ID) + len(event.Name) + len(event.Arguments) + len(event.Detail) + 128
 }
 func (q *eventQueue) push(event Event) bool {
 	q.mu.Lock()

@@ -3,6 +3,8 @@
 // persistent model session independently of the currently running turn.
 package sdk
 
+import "context"
+
 type ToolCall struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
@@ -46,6 +48,17 @@ type Request struct {
 	Headers      map[string]string `json:"headers,omitempty"`
 	ExtraBody    map[string]any    `json:"extraBody,omitempty"`
 	Conversation string            `json:"conversation,omitempty"`
+	Native       *NativeInput      `json:"-"`
+}
+
+// NativeInput is local to one invocation. ImageKeys and LoadImages use the
+// indices of Messages, including the optional system message. The session
+// compares immutable attachment identities before loading the delivered suffix.
+type NativeInput struct {
+	ImageKeys  [][]string
+	LoadImages func(context.Context, int) []Message
+	// Refuse a cold replay until the caller has compacted an oversized history.
+	RequireResume bool
 }
 
 type Part struct {

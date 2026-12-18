@@ -20,6 +20,7 @@ import (
 )
 
 type RecordedCall struct {
+	NativeHistory    bool               `json:"nativeHistory,omitempty"`
 	Provider         string             `json:"provider"`
 	Model            string             `json:"model"`
 	Effort           *string            `json:"effort"`
@@ -55,6 +56,7 @@ func ModelInput(ctx context.Context, repo *core.Repository, project string, call
 	reader := requestReader{ctx: ctx, repo: repo}
 	options := transcript.ChatOptions{Images: images, ReadText: reader.readText}
 	if call != nil {
+		options.NativeHistory = call.NativeHistory
 		options.KeepReasoning = reader.writtenBy(project, call)
 		if call.StatefulSessions || call.Program {
 			options.PromptUpdates = new(false)

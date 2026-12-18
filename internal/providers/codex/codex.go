@@ -303,6 +303,7 @@ func (d *codexDriver) now() time.Time {
 func dataURL(image sdk.Image) string { return "data:" + image.MIME + ";base64," + image.Data }
 func (d *codexDriver) request(ctx context.Context, method string, raw json.RawMessage) (any, error) {
 	var params struct {
+		CallID    string `json:"callId"`
 		Tool      string `json:"tool"`
 		Arguments any    `json:"arguments"`
 	}
@@ -340,7 +341,12 @@ func (d *codexDriver) request(ctx context.Context, method string, raw json.RawMe
 			}
 			d.mu.Unlock()
 		}()
-		output := d.ctx.Tools.Call(ctx, params.Tool, params.Arguments)
+		var output agentruntime.ToolOutput
+		if d.ctx.Tools.CallWithID != nil && params.CallID != "" {
+			output = d.ctx.Tools.CallWithID(ctx, params.Tool, params.Arguments, params.CallID)
+		} else {
+			output = d.ctx.Tools.Call(ctx, params.Tool, params.Arguments)
+		}
 		items := []any{map[string]any{"type": "inputText", "text": output.Content}}
 		for _, image := range output.Images {
 			items = append(items, map[string]any{"type": "inputImage", "imageUrl": dataURL(image)})
@@ -381,6 +387,29 @@ func (d *codexDriver) notification(method string, raw json.RawMessage) {
 	}
 	emit := d.ctx.Emit
 	switch method {
+	case "rawResponseItem/completed", "rawResponse/completed":
+		// Only take ordering metadata. Tool arguments and authority always
+		// come from item/tool/call, never from replayed or generated items.
+		var p struct {
+			ThreadID, TurnID string
+			Item             struct {
+				Type, Name string
+				CallID     string `json:"call_id"`
+			}
+		}
+		if json.Unmarshal(raw, &p) != nil || p.ThreadID != d.threadID || p.TurnID == "" || (d.activeTurn != "" && d.activeTurn != p.TurnID) {
+			return
+		}
+		if method == "rawResponse/completed" {
+			emit(agentruntime.Event{Type: "response-complete"})
+		} else if p.Item.Type == "function_call" && p.Item.CallID != "" {
+			for _, spec := range d.ctx.Tools.Specs {
+				if spec.Name == p.Item.Name {
+					emit(agentruntime.Event{Type: "call-announced", RemoteID: p.Item.CallID})
+					break
+				}
+			}
+		}
 	case "item/started":
 		var params struct {
 			Item struct {
@@ -391,7 +420,11 @@ func (d *codexDriver) notification(method string, raw json.RawMessage) {
 		if json.Unmarshal(raw, &params) != nil {
 			return
 		}
-		if params.Item.Type == "reasoning" {
+		if params.Item.Type == "dynamicToolCall" && params.Item.ID != "" && len(d.ctx.Resume) > 0 {
+			// 0.167.1 only opts into raw events on thread/start. Resumed
+			// threads still announce each RPC before dispatching it.
+			emit(agentruntime.Event{Type: "call-started", RemoteID: params.Item.ID})
+		} else if params.Item.Type == "reasoning" {
 			startedAt := d.now().UnixMilli()
 			d.stepSawModelOutput = true
 			if params.Item.ID != "" {
@@ -486,7 +519,9 @@ func (d *codexDriver) notification(method string, raw json.RawMessage) {
 			return
 		}
 		item := params.Item
-		if item.Type == "agentMessage" && item.Text != "" {
+		if item.Type == "contextCompaction" {
+			emit(agentruntime.Event{Type: "context-compacted"})
+		} else if item.Type == "agentMessage" && item.Text != "" {
 			if item.ID != "" && d.streamed[item.ID] {
 				delete(d.streamed, item.ID)
 				emit(agentruntime.Event{Type: "alive"})
@@ -694,6 +729,7 @@ func (d *codexDriver) Start(life context.Context) error {
 		params["threadId"] = saved.ThreadID
 		params["excludeTurns"] = true
 	} else {
+		params["experimentalRawEvents"] = true
 		params["ephemeral"] = !d.ctx.Persistent
 	}
 	var result struct {

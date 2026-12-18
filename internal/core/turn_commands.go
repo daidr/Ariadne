@@ -46,15 +46,16 @@ type StepInput struct {
 	Images bool   `json:"images"`
 }
 type Step struct {
-	Text      string
-	Reasoning []sdk.Reasoning
-	ToolCalls []sdk.ToolCall
-	SawSeq    int64
-	Usage     *TokenUsage
-	Input     StepInput
-	Timing    CallTiming
-	Cut       bool
-	Quiet     bool
+	NativeCompactions int
+	Text              string
+	Reasoning         []sdk.Reasoning
+	ToolCalls         []sdk.ToolCall
+	SawSeq            int64
+	Usage             *TokenUsage
+	Input             StepInput
+	Timing            CallTiming
+	Cut               bool
+	Quiet             bool
 }
 type Compaction struct {
 	Summary    string
@@ -179,6 +180,9 @@ func (repo *Repository) RecordStep(ctx context.Context, id, turnID string, step 
 			calls = []sdk.ToolCall{}
 		}
 		data := object{"conversationId": id, "turnId": turnID, "text": step.Text, "reasoning": reasoning, "toolCalls": calls, "finish": finish, "sawSeq": step.SawSeq, "usage": step.Usage, "input": input, "timing": step.Timing}
+		if step.NativeCompactions > 0 {
+			data["nativeCompactions"] = step.NativeCompactions
+		}
 		if step.Quiet {
 			data["quiet"] = true
 		}

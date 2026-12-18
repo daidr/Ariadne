@@ -50,6 +50,8 @@ func ModelProvider(sessions *agentruntime.Sessions, dataDir string) sdk.ModelPro
 	capabilities := agentruntime.ProgramCapabilities()
 	capabilities.SupportsEnv = false
 	return sdk.ModelProvider{
+		NativeHistory: true,
+		AutoCompact:   true,
 		Info: sdk.ModelProviderInfo{
 			Kind:         ProviderKind,
 			Title:        agentruntime.Localized("Codex", "Codex"),
@@ -112,9 +114,8 @@ func Plugin(opts agentruntime.PluginOptions) sdk.Plugin {
 				DataDir: dataDir,
 				Context: pc.Context,
 				Now:     opts.Now,
-				// app-server forwards dynamic calls as each finishes streaming.
-				// Allow adjacent calls from the same response to reach one step.
-				Quiet: 200 * time.Millisecond,
+				// Only the fallback for threads without raw response events.
+				Quiet: 500 * time.Millisecond,
 			})
 			if err != nil {
 				return nil, err

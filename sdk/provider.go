@@ -26,6 +26,10 @@ type FoundProvider struct {
 
 // ModelProvider is the contract used by built-in and external model providers.
 type ModelProvider struct {
+	// NativeHistory opts an in-process session provider into deferred delivery.
+	// AutoCompact applies only to a matching live or restored native session.
+	NativeHistory    bool
+	AutoCompact      bool
 	Info             ModelProviderInfo
 	ValidateSettings func(map[string]any) error
 	Stream           func(context.Context, map[string]any, Request) iter.Seq[Part]

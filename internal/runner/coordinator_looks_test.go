@@ -30,6 +30,16 @@ func runToolTurn(
 	stream func(req sdk.Request) iter.Seq[sdk.Part],
 ) []recordedToolResult {
 	t.Helper()
+	return runProviderTurn(t, repo, store, conv, external, sdk.ModelProvider{
+		Info: sdk.ModelProviderInfo{Kind: "mock", Program: true},
+		Stream: func(_ context.Context, _ map[string]any, req sdk.Request) iter.Seq[sdk.Part] {
+			return stream(req)
+		},
+	}, "mock")
+}
+
+func runProviderTurn(t *testing.T, repo *core.Repository, store *settings.Store, conv core.ConversationView, external []tool, provider sdk.ModelProvider, modelName string) []recordedToolResult {
+	t.Helper()
 	ctx := t.Context()
 	beforeSeq, err := repo.Store.LastSeq(ctx)
 	if err != nil {
@@ -45,15 +55,8 @@ func runToolTurn(
 		t.Fatalf("StartScheduledTurn: id=%q err=%v", turnID, err)
 	}
 
-	const providerName = "mock"
-	info := sdk.ModelProviderInfo{Kind: providerName, Program: true}
 	registry := models.New()
-	if _, err := registry.Register(sdk.ModelProvider{
-		Info: info,
-		Stream: func(_ context.Context, _ map[string]any, req sdk.Request) iter.Seq[sdk.Part] {
-			return stream(req)
-		},
-	}); err != nil {
+	if _, err := registry.Register(provider); err != nil {
 		t.Fatal(err)
 	}
 
@@ -63,7 +66,7 @@ func runToolTurn(
 		external:     external,
 		conversation: conv,
 	}
-	model := &settings.ResolvedModel{Provider: info, Model: providerName, Label: providerName}
+	model := &settings.ResolvedModel{Provider: provider.Info, Model: modelName, Label: modelName, Images: provider.NativeHistory}
 	if err := active.run(ctx, model); err != nil {
 		t.Fatalf("turn.run failed: %v", err)
 	}

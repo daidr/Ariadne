@@ -50,6 +50,45 @@ type Info struct {
 	MIME string `json:"mime"`
 	Size int64  `json:"size"`
 }
+
+type AttachmentInfo struct {
+	Info
+	Digest string
+}
+
+// AttachmentMetadata revalidates project ownership and immutable content
+// identities without fetching the inline BLOBs or opening external files.
+func (store Store) AttachmentMetadata(ctx context.Context, project string, ids []string) (map[string]AttachmentInfo, error) {
+	out := make(map[string]AttachmentInfo, len(ids))
+	for len(ids) != 0 {
+		n := min(len(ids), 500)
+		args := make([]any, n+1)
+		args[0] = project
+		for i, id := range ids[:n] {
+			args[i+1] = id
+		}
+		rows, err := store.Events.DB().QueryContext(ctx, "SELECT id, mime, size, sha256 FROM files WHERE project_id = ? AND id IN (?"+strings.Repeat(",?", n-1)+")", args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			var info AttachmentInfo
+			if err := rows.Scan(&id, &info.MIME, &info.Size, &info.Digest); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = info
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		ids = ids[n:]
+	}
+	return out, nil
+}
+
 type Content struct {
 	MIME string
 	Data []byte

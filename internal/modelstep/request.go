@@ -23,6 +23,9 @@ const maxCalls = 1024
 const maxRetryDelay = time.Minute
 
 var errSilent = errors.New("model response timed out")
+
+// ErrReplayRequired is a preflight result, not a failed inference or a retry.
+var ErrReplayRequired = errors.New("native session needs a compacted replay")
 var contextLimit = regexp.MustCompile(`(?i)context_length_exceeded|maximum context length|context (window|length) (is )?(exceeded|full|too (large|long))|input token count[^\n]*(exceeds|above) (the )?(maximum|limit)|prompt is too long`)
 
 type Failure struct {
@@ -52,12 +55,13 @@ type AttemptFailure struct {
 	AgentError *sdk.AgentError `json:"agentError,omitempty"`
 }
 type Result struct {
-	Text      string           `json:"text"`
-	Reasoning []sdk.Reasoning  `json:"reasoning"`
-	ToolCalls []sdk.ToolCall   `json:"toolCalls"`
-	Usage     *core.TokenUsage `json:"usage"`
-	Timing    core.CallTiming  `json:"timing"`
-	Cut       bool             `json:"cut"`
+	NativeCompactions int              `json:"nativeCompactions,omitempty"`
+	Text              string           `json:"text"`
+	Reasoning         []sdk.Reasoning  `json:"reasoning"`
+	ToolCalls         []sdk.ToolCall   `json:"toolCalls"`
+	Usage             *core.TokenUsage `json:"usage"`
+	Timing            core.CallTiming  `json:"timing"`
+	Cut               bool             `json:"cut"`
 }
 type Progress struct {
 	StartedAt      int64
@@ -145,8 +149,9 @@ func fail(detail string, busy bool, request sdk.Request) *Failure {
 	tooLarge := contextLimit.MatchString(detail)
 	detail = strings.Clone(textutil.HeadUnits(detail, 500))
 	key := "error.modelRequest"
-	for _, message := range request.Messages {
-		if (message.Role == "user" || message.Role == "tool") && len(message.Images) > 0 {
+	for i, message := range request.Messages {
+		deferred := request.Native != nil && i < len(request.Native.ImageKeys) && len(request.Native.ImageKeys[i]) > 0
+		if (message.Role == "user" || message.Role == "tool") && (len(message.Images) > 0 || deferred) {
 			key = "error.modelRequestImages"
 			break
 		}
@@ -204,6 +209,9 @@ func Request(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 		if ctx.Err() != nil {
 			reset(options)
 			return nil, ctx.Err()
+		}
+		if errors.Is(err, ErrReplayRequired) {
+			return nil, err
 		}
 		willRetry := failure != nil && failure.Retryable && attempt < retries && !contextLimit.MatchString(failure.Error)
 		if options.OnFailure != nil && (failure != nil || err != nil) {
@@ -368,6 +376,12 @@ func collect(ctx context.Context, provider sdk.ModelProvider, settings map[strin
 		}
 		deltaTokens := 0.0
 		switch part.Type {
+		case "replay-required":
+			if request.Native != nil && request.Native.RequireResume && last == "" {
+				return nil, nil, ErrReplayRequired
+			}
+		case "context-compacted":
+			result.NativeCompactions++
 		case "request-start":
 			if result.Timing.FirstOutputAt == nil && part.StartedAt > result.Timing.StartedAt {
 				result.Timing.StartedAt = part.StartedAt

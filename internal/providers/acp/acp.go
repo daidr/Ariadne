@@ -380,6 +380,7 @@ func (d *acpDriver) notification(method string, raw json.RawMessage) {
 		SessionID string `json:"sessionId"`
 		Update    struct {
 			Type    string                      `json:"sessionUpdate"`
+			Status  string                      `json:"status"`
 			Content struct{ Type, Text string } `json:"content"`
 			Options []acpConfigOption           `json:"configOptions"`
 			Used    *int64                      `json:"used"`
@@ -402,6 +403,10 @@ func (d *acpDriver) notification(method string, raw json.RawMessage) {
 		d.contextUsed = &used
 	}
 	if !d.active {
+		return
+	}
+	if update.Type == "compaction_update" && update.Status == "completed" {
+		d.emitLocked(agentruntime.Event{Type: "context-compacted"})
 		return
 	}
 	if update.Type == "usage_update" {

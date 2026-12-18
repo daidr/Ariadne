@@ -4,7 +4,6 @@ package runner
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,7 +20,6 @@ import (
 	"github.com/daidr/Ariadne/internal/core"
 	"github.com/daidr/Ariadne/internal/dashboard"
 	"github.com/daidr/Ariadne/internal/domainerr"
-	"github.com/daidr/Ariadne/internal/files"
 	"github.com/daidr/Ariadne/internal/mcp"
 	"github.com/daidr/Ariadne/internal/models"
 	"github.com/daidr/Ariadne/internal/modelstep"
@@ -89,6 +87,7 @@ type turn struct {
 	quietMessageThreads   map[string]string
 	routedToOtherThread   bool
 	statefulSession       bool
+	imageCache            map[imageKey]sdk.Image
 	changes               *turnChanges
 	looks                 coordinatorLookState
 	todo                  todoHintState
@@ -438,23 +437,6 @@ func (turn *turn) history(ctx context.Context) (int64, []transcript.Entry, error
 	return seq, out, nil
 }
 
-func (turn *turn) withImages(ctx context.Context, messages []transcript.Message) []sdk.Message {
-	store := files.Store{Events: turn.Repository.Store}
-	left := int64(transcript.MaxInputImageBytes)
-	return transcript.WithImageData(messages, func(attachment transcript.Attachment) (sdk.Image, bool) {
-		size, err := store.Info(ctx, turn.conversation.ProjectID, attachment.FileID)
-		if err != nil || size == nil || size.Size > left || !files.IsImage(size.MIME) {
-			return sdk.Image{}, false
-		}
-		file, err := store.Read(ctx, attachment.FileID)
-		if err != nil {
-			return sdk.Image{}, false
-		}
-		left -= int64(len(file.Data))
-		return sdk.Image{MIME: file.MIME, Data: base64.StdEncoding.EncodeToString(file.Data)}, true
-	})
-}
-
 func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error {
 	conversation := turn.conversation
 	turn.statefulSession = model != nil && model.Provider.HasStatefulSessions()
@@ -469,6 +451,7 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 	hintedUnsent, compactionFailed, compactedBeforeStep := false, false, false
 	remindedFeedback := false
 	recoveredContext := false
+	forceReplay := false
 
 	for {
 		if err := ctx.Err(); err != nil {
@@ -528,6 +511,7 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 		}
 		request := requestFor(model, conversation.ID, turn.requestVars(conversation.ID, turn.requestRole(ctx), model.Model))
 		record := recordCall(model, model.Effort, request.ExtraBody)
+		record.NativeHistory = provider.NativeHistory && turn.statefulSession
 		called, err := json.Marshal(record)
 		if err != nil {
 			return err
@@ -565,9 +549,21 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 			_ = json.Unmarshal(priceJSON, price)
 		}
 		estimate := transcript.EstimateTokens(messages)
-		if size := effectiveContextSize(lastInput, lastInputEstimate, estimate); size >= threshold {
+		requireResume := false
+		size := effectiveContextSize(lastInput, lastInputEstimate, estimate)
+		nativeCompaction := record.NativeHistory && provider.AutoCompact
+		if nativeCompaction {
+			// Even when the live window is small, a failed resume would
+			// reintroduce the full pre-compaction transcript.
+			size = max(size, estimate)
+		}
+		if size >= threshold || forceReplay {
 			cut := transcript.CompactionCut(entries, float64(threshold)/4)
-			if cut != nil && !compactionFailed && !compactedBeforeStep {
+			// A native agent may already have compacted its own window. The
+			// cumulative transcript size is only relevant for a cold replay.
+			canCompact := cut != nil && !compactionFailed && !compactedBeforeStep
+			requireResume = canCompact && nativeCompaction && !forceReplay
+			if canCompact && !requireResume {
 				if turn.staleCompactions >= compactionLoopLimit {
 					return domainerr.New("error.compactionLoop", map[string]any{"count": turn.staleCompactions})
 				}
@@ -592,6 +588,7 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 					}
 					lastInput, lastInputEstimate = 0, 0
 					compactedBeforeStep = true
+					forceReplay = false
 					continue
 				}
 				compactionFailed = true
@@ -601,14 +598,21 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 			}
 		}
 
-		request.Messages = turn.withImages(ctx, messages)
+		if err := turn.prepareImages(ctx, &request, messages, record.NativeHistory, requireResume); err != nil {
+			return err
+		}
 		answer, err := modelstep.Request(ctx, provider, model.Settings, request, options)
 		if err != nil {
+			if requireResume && errors.Is(err, modelstep.ErrReplayRequired) {
+				forceReplay = true
+				continue
+			}
 			var failure *modelstep.Failure
 			if ctx.Err() == nil && errors.As(err, &failure) && model.Provider.HasStatefulSessions() && failure.ContextLimit && !recoveredContext {
 				// The failed native session has been released. Compact if there is
 				// enough history, then resume the same discussion with a fresh session.
 				recoveredContext = true
+				forceReplay = true
 				compactedBeforeStep = false
 				lastInput = max(lastInput, threshold)
 				lastInputEstimate = estimate
@@ -617,6 +621,13 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 			return err
 		}
 		compactedBeforeStep = false
+		forceReplay = false
+		recoveredContext = false
+		if answer.NativeCompactions > 0 {
+			turn.fileTracker().forgetReads(conversation.ID)
+			turn.todo.hintedStale = false
+			lastInput, lastInputEstimate = 0, 0
+		}
 		if answer.Usage != nil {
 			if answer.Usage.ContextInput != nil {
 				if *answer.Usage.ContextInput > 0 {
@@ -629,7 +640,8 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 			}
 		}
 		if err := turn.Repository.RecordStep(ctx, conversation.ID, turn.id, core.Step{
-			Text: answer.Text, Reasoning: answer.Reasoning, ToolCalls: answer.ToolCalls, SawSeq: saw, Usage: modelstep.WithCost(answer.Usage, price),
+			NativeCompactions: answer.NativeCompactions,
+			Text:              answer.Text, Reasoning: answer.Reasoning, ToolCalls: answer.ToolCalls, SawSeq: saw, Usage: modelstep.WithCost(answer.Usage, price),
 			Input: stepInput, Timing: answer.Timing, Cut: answer.Cut, Quiet: turn.quiet,
 		}); err != nil {
 			return err

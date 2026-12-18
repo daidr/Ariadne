@@ -24,6 +24,7 @@ type Usage struct {
 	CostUSD                                     *float64
 }
 type Event struct {
+	RemoteID                                string
 	Type, Text, ID, Name, Arguments, Detail string
 	Usage                                   Usage
 	StopReason                              string
@@ -35,6 +36,9 @@ type Event struct {
 type AgentTools struct {
 	Specs []sdk.Tool
 	Call  func(context.Context, string, any) ToolOutput
+	// CallWithID correlates an RPC with an ordered provider announcement.
+	// Only the RPC authorizes execution. The local call ID remains unique.
+	CallWithID func(context.Context, string, any, string) ToolOutput
 }
 type DriverContext struct {
 	Settings   map[string]any
