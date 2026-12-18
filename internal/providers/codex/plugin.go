@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 
 	"github.com/daidr/Ariadne/internal/agentruntime"
 	"github.com/daidr/Ariadne/internal/textutil"
@@ -111,6 +112,9 @@ func Plugin(opts agentruntime.PluginOptions) sdk.Plugin {
 				DataDir: dataDir,
 				Context: pc.Context,
 				Now:     opts.Now,
+				// app-server forwards dynamic calls as each finishes streaming.
+				// Allow adjacent calls from the same response to reach one step.
+				Quiet: 200 * time.Millisecond,
 			})
 			if err != nil {
 				return nil, err

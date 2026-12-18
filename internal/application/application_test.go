@@ -28,7 +28,36 @@ import (
 	"github.com/daidr/Ariadne/internal/files"
 	ariadnev1 "github.com/daidr/Ariadne/internal/gen/proto/ariadne/v1"
 	"github.com/daidr/Ariadne/internal/gen/proto/ariadne/v1/ariadnev1connect"
+	"github.com/daidr/Ariadne/internal/process"
+	"github.com/daidr/Ariadne/internal/service"
 )
+
+func TestManagedRestartWaitsForLedgerRelease(t *testing.T) {
+	home := t.TempDir()
+	old, next := process.NewLedger(), process.NewLedger()
+	defer old.Close()
+	defer next.Close()
+	if left, err := old.Open(t.Context(), filepath.Join(home, "processes.json")); err != nil || left.OwnerAlive {
+		t.Fatal(left, err)
+	}
+	if err := openLedger(t.Context(), next, home, nil); err == nil {
+		t.Fatal("foreground instance took over a live home")
+	}
+	rt := &service.RuntimeInfo{ManagedBy: service.ManagedWindowsRun}
+	wait, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := openLedger(wait, next, home, rt); err != context.DeadlineExceeded {
+		t.Fatalf("managed instance did not wait for ownership: %v", err)
+	}
+	released := make(chan error, 1)
+	time.AfterFunc(50*time.Millisecond, func() { released <- old.Close() })
+	if err := openLedger(t.Context(), next, home, rt); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-released; err != nil {
+		t.Fatal(err)
+	}
+}
 
 func bearerInterceptor(token string) connect.UnaryInterceptorFunc {
 	return func(next connect.UnaryFunc) connect.UnaryFunc {

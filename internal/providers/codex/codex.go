@@ -88,6 +88,9 @@ func saveCodexToolFreeCatalog(directory string, data []byte) (string, error) {
 		model["experimental_supported_tools"] = json.RawMessage(`[]`)
 		model["supports_search_tool"] = json.RawMessage(`false`)
 		model["tool_mode"] = json.RawMessage(`"direct"`)
+		// Responses Lite disables parallel_tool_calls even for direct dynamic
+		// tools. Use the standard Responses tool list for Ariadne's functions.
+		model["use_responses_lite"] = json.RawMessage(`false`)
 		delete(model, "multi_agent_version")
 	}
 	entries, err := json.Marshal(models)

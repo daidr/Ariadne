@@ -65,7 +65,7 @@ func loadConfigWithOverrides(home, host string, port int, openFlag, noOpenFlag b
 	return cfg, err
 }
 
-func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) (serveErr error) {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { printServeHelp(stderr) }
@@ -102,6 +102,21 @@ func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	}
 	if openFlag && noOpen {
 		return errors.New("--open and --no-open cannot be used together")
+	}
+
+	// Detached processes have no stderr. Include errors before the normal
+	// logger opens (bind) and after it closes (respawn) in service logs.
+	if logFile != "" {
+		defer func() {
+			var exit *exitError
+			if serveErr == nil || (errors.As(serveErr, &exit) && exit.code == service.ExitCodeRestart) {
+				return
+			}
+			if file, err := service.OpenRotatingLog(logFile); err == nil {
+				defer file.Close()
+				log.New(file, "", log.LstdFlags).Printf("Ariadne (pid=%d) failed: %v", os.Getpid(), serveErr)
+			}
+		}()
 	}
 
 	defaultBundledOpen := managedBy == service.ManagedDirect
@@ -147,6 +162,7 @@ func serveWithOptions(ctx context.Context, cfg config.Config, listener net.Liste
 			return fmt.Errorf("open log file %s: %w", opts.LogFile, err)
 		}
 		log.SetOutput(rotatingLog)
+		log.Printf("Ariadne %s starting (managedBy=%s, pid=%d)", version, opts.ManagedBy, os.Getpid())
 		defer func() {
 			log.SetOutput(prevLogOutput)
 			if rotatingLog != nil {

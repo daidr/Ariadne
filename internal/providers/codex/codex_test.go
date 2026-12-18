@@ -60,7 +60,7 @@ func TestCodexChild(t *testing.T) {
 	if slices.Contains(os.Args, "debug") {
 		fmt.Fprintln(os.Stdout, `{"models":[
 			{"slug":"big","apply_patch_tool_type":"freeform","experimental_supported_tools":["clock"],
-			 "supports_search_tool":true,"tool_mode":"code_mode_only","multi_agent_version":"v2","context_window":32000},
+			 "supports_search_tool":true,"tool_mode":"code_mode_only","use_responses_lite":true,"multi_agent_version":"v2","context_window":32000},
 			{"slug":"small","apply_patch_tool_type":"function","context_window":16000}
 		]}`)
 		os.Exit(0)
@@ -80,7 +80,7 @@ func TestCodexChild(t *testing.T) {
 			for i, model := range catalog.Models {
 				tools, ok := model["experimental_supported_tools"].([]any)
 				if !ok || len(tools) != 0 || model["apply_patch_tool_type"] != nil || model["multi_agent_version"] != nil ||
-					model["context_window"] != []float64{32000, 16000}[i] || model["supports_search_tool"] != false || model["tool_mode"] != "direct" {
+					model["context_window"] != []float64{32000, 16000}[i] || model["supports_search_tool"] != false || model["tool_mode"] != "direct" || model["use_responses_lite"] != false {
 					os.Exit(4)
 				}
 			}

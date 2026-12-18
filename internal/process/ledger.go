@@ -104,6 +104,17 @@ func liveOwner(owner processOwner) bool {
 	identity, err := identityOf(owner.PID)
 	return err == nil && !identity.exited && sameProcess(owner.PID, owner.StartedAt, owner.StartToken)
 }
+
+// LiveLedgerOwner identifies a backend even while it is migrating the database,
+// before runtime.json or the HTTP control endpoint is available.
+func LiveLedgerOwner(home string) int {
+	file, err := readLedger(filepath.Join(home, "processes.json"))
+	if err != nil || !liveOwner(file.Owner) {
+		return 0
+	}
+	return file.Owner.PID
+}
+
 func (ledger *Ledger) Open(ctx context.Context, path string) (Leftovers, error) {
 	left := Leftovers{Killed: []TrackedProcess{}}
 	ledger.mu.Lock()

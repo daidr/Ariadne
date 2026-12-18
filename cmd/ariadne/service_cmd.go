@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/daidr/Ariadne/internal/config"
+	"github.com/daidr/Ariadne/internal/process"
 	"github.com/daidr/Ariadne/internal/service"
 )
 
@@ -76,23 +77,43 @@ func waitForProcessExit(ctx context.Context, pid int, timeout time.Duration) boo
 	}
 }
 
-func waitForServerReady(ctx context.Context, cfg config.Config, avoidPID int, timeout time.Duration) (*service.StatusSnapshot, error) {
-	deadline := time.Now().Add(timeout)
-	var lastErr error
+const (
+	startupGrace   = 15 * time.Second
+	startupTimeout = 2 * time.Minute
+)
+
+// SQLite migrations start after the process journal is claimed but before
+// runtime.json is published. Only extend the grace period for a live backend,
+// and only report success once the authenticated HTTP endpoint responds.
+func waitForStartup(ctx context.Context, cfg config.Config, avoidPID int, grace time.Duration, stdout io.Writer) (*service.StatusSnapshot, error) {
+	started := time.Now()
+	wait, cancel := context.WithTimeout(ctx, grace)
+	defer cancel()
+	var startingPID int
 	for {
-		_, snap, _ := discoverRunning(ctx, cfg)
+		_, snap, _ := discoverRunning(wait, cfg)
 		if snap != nil && snap.PID > 0 && (avoidPID == 0 || snap.PID != avoidPID) {
 			return snap, nil
 		}
-		if time.Now().After(deadline) {
-			if lastErr != nil {
-				return nil, fmt.Errorf("timed out waiting for Ariadne to start: %w", lastErr)
-			}
-			return nil, errors.New("timed out waiting for Ariadne to start (check logs with: ariadne service logs)")
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if startingPID != 0 && !service.ProcessAlive(startingPID) {
+			return nil, fmt.Errorf("Ariadne (PID %d) exited during startup (check logs with: ariadne service logs)", startingPID)
 		}
 		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		case <-wait.Done():
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			pid := process.LiveLedgerOwner(cfg.Home)
+			if startingPID != 0 || pid == 0 || pid == avoidPID {
+				return nil, errors.New("timed out waiting for Ariadne to start (check logs with: ariadne service logs)")
+			}
+			startingPID = pid
+			fmt.Fprintf(stdout, "Ariadne (PID %d) is still starting. Waiting for the service to become ready...\n", pid)
+			wait, cancel = context.WithDeadline(ctx, started.Add(startupTimeout))
+			defer cancel()
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
@@ -297,10 +318,12 @@ func startServiceIfStopped(ctx context.Context, cfg config.Config, mgr service.M
 		fmt.Fprintf(stdout, "Dashboard: %s\n", url)
 		return nil
 	}
-	if err := mgr.Start(ctx, opts); err != nil {
-		return fmt.Errorf("start Ariadne service: %w", err)
+	if process.LiveLedgerOwner(cfg.Home) == 0 {
+		if err := mgr.Start(ctx, opts); err != nil {
+			return fmt.Errorf("start Ariadne service: %w", err)
+		}
 	}
-	snap, err := waitForServerReady(ctx, cfg, 0, 15*time.Second)
+	snap, err := waitForStartup(ctx, cfg, 0, startupGrace, stdout)
 	if err != nil {
 		return err
 	}
@@ -537,7 +560,7 @@ func restartRunningService(ctx context.Context, cfg config.Config, mgr service.M
 		if err := mgr.Start(ctx, installOpts); err != nil {
 			return nil, err
 		}
-		started, err := waitForServerReady(ctx, cfg, rt.PID, 15*time.Second)
+		started, err := waitForStartup(ctx, cfg, rt.PID, startupGrace, stdout)
 		if err != nil {
 			return nil, err
 		}
@@ -584,7 +607,7 @@ func restartRunningService(ctx context.Context, cfg config.Config, mgr service.M
 		if err := mgr.Start(ctx, installOpts); err != nil {
 			return nil, err
 		}
-		started, err := waitForServerReady(ctx, cfg, oldPID, 15*time.Second)
+		started, err := waitForStartup(ctx, cfg, oldPID, startupGrace, stdout)
 		if err != nil {
 			return nil, err
 		}
@@ -593,16 +616,16 @@ func restartRunningService(ctx context.Context, cfg config.Config, mgr service.M
 		return started, nil
 	}
 
-	// Wait briefly for supervisor / self-respawn; fall back to manager.Start if it hasn't come up.
-	started, err := waitForServerReady(ctx, cfg, oldPID, 5*time.Second)
-	if err != nil {
+	// A supervisor or detached child may be running a migration without HTTP yet.
+	started, err := waitForStartup(ctx, cfg, oldPID, 5*time.Second, stdout)
+	if err != nil && ctx.Err() == nil && process.LiveLedgerOwner(cfg.Home) == 0 {
 		if startErr := mgr.Start(ctx, installOpts); startErr != nil {
 			return nil, fmt.Errorf("restart failed: %w (fallback start: %v)", err, startErr)
 		}
-		started, err = waitForServerReady(ctx, cfg, oldPID, 15*time.Second)
-		if err != nil {
-			return nil, err
-		}
+		started, err = waitForStartup(ctx, cfg, oldPID, startupGrace, stdout)
+	}
+	if err != nil {
+		return nil, err
 	}
 	fmt.Fprintf(stdout, "Ariadne restarted (PID %d, %s)\n", started.PID, started.Version)
 	fmt.Fprintf(stdout, "Dashboard: %s\n", service.DashboardURL(started.Host, started.Port, cfg.Token))

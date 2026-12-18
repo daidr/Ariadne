@@ -78,6 +78,29 @@ type Application struct {
 	closeErr       error
 }
 
+// A detached replacement can start after its parent released the journal lock
+// but before the parent's PID has exited. Keep the same ownership checks on
+// every attempt, including when upgrading from a version without a handoff.
+func openLedger(ctx context.Context, ledger *process.Ledger, home string, rt *service.RuntimeInfo) error {
+	path := filepath.Join(home, "processes.json")
+	canWait := rt != nil && (rt.ManagedBy == service.ManagedWindowsRun || rt.ManagedBy == service.ManagedWindowsTask || rt.ManagedBy == service.ManagedDetached)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		left, err := ledger.Open(ctx, path)
+		if err != nil || !left.OwnerAlive {
+			return err
+		}
+		if !canWait || time.Now().After(deadline) {
+			return errors.New("another backend already uses this Ariadne home")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 func Open(ctx context.Context, options Options) (_ *Application, err error) {
 	cfg := options.Config
 	if cfg.Home == "" || cfg.DatabasePath == "" || cfg.Token == "" {
@@ -107,12 +130,8 @@ func Open(ctx context.Context, options Options) (_ *Application, err error) {
 	addSimple := func(close func() error) { add(func(context.Context) error { return close() }) }
 
 	if options.Ledger != nil {
-		left, err := options.Ledger.Open(ctx, filepath.Join(home, "processes.json"))
-		if err != nil {
+		if err := openLedger(ctx, options.Ledger, home, options.ServiceRuntime); err != nil {
 			return nil, err
-		}
-		if left.OwnerAlive {
-			return nil, errors.New("another backend already uses this Ariadne home")
 		}
 		addSimple(options.Ledger.Close)
 	}
