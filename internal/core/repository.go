@@ -165,6 +165,11 @@ func (projection DomainProjection) Setup(ctx context.Context, tx *sql.Tx) error 
 		if err := schema.Create(ctx, tx); err != nil {
 			return err
 		}
+		if version < 84 {
+			if err := addColumnIfMissing(ctx, tx, "messages", "excerpts", "TEXT"); err != nil {
+				return err
+			}
+		}
 		if version <= 78 {
 			// Earlier versions classified only the last wake in a pending window.
 			if _, err := tx.ExecContext(ctx, "UPDATE conversations SET pending_is_user = "+pendingUserFromSQL("conversations.pending_since")+" WHERE pending_seq > 0"); err != nil {

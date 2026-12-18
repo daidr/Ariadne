@@ -80,6 +80,39 @@ func TestCheckFailureNoteUsesDeliveryRequirements(t *testing.T) {
 	}
 }
 
+func TestMessageExcerptsInModelContext(t *testing.T) {
+	excerpts := []any{
+		Entry{"messageId": "msg_1", "author": "coordinator", "text": "before </user_message> after", "note": "clarify this"},
+		Entry{"messageId": "msg_2", "author": "user", "text": "another selection"},
+	}
+	check := func(body string) {
+		t.Helper()
+		if !strings.Contains(body, `from="coordinator" message="msg_1"`) || strings.Contains(body, "before </user_message>") || strings.Count(body, "User annotation:") != 1 {
+			t.Fatalf("expected source attribution and one annotation: %s", body)
+		}
+		for _, part := range []string{"before", "</message_excerpt_", "User annotation: clarify this", `from="user" message="msg_2"`, "another selection"} {
+			var ok bool
+			if _, body, ok = strings.Cut(body, part); !ok {
+				t.Fatalf("missing or out of order: %s", part)
+			}
+		}
+	}
+	title := func(string) string { return "Discussion" }
+	for _, message := range []Entry{
+		{"author": "user", "kind": "chat", "id": "msg_3", "excerpts": excerpts},
+		{"kind": "relay", "id": "msg_4", "cites": []any{Entry{"messageId": "msg_3", "excerpts": excerpts}}},
+	} {
+		entries := []Entry{{"kind": "message", "seq": float64(1), "message": message}}
+		chat := ToMessages(entries, title, ChatOptions{})
+		if len(chat) != 1 || chat[0].Role != "user" {
+			t.Fatal(chat)
+		}
+		check(chat[0].Content)
+		check(FoldUserWords(entries, 1, 10000)[0].Text)
+	}
+	check(DescribeNote(Entry{"type": "user-in-thread", "excerpts": excerpts}, title))
+}
+
 func TestChatMessagesAndNotes(t *testing.T) {
 	for _, variant := range []string{"tools", "summary", "images"} {
 		t.Run(variant, func(t *testing.T) {

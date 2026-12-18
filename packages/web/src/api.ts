@@ -14,6 +14,7 @@ import type {
   BackgroundUpdate,
   BackgroundView,
   MessageView,
+  MessageExcerpt,
   NeedsMeItem,
   ProjectView,
   ReviewRoundView,
@@ -1453,6 +1454,17 @@ export const api = {
         attachments: extras.attachments ?? [],
         mentions: (extras.mentions ?? []).map(toProtoMentionInput),
         comments: (extras.comments ?? []).map(toProtoLineComment),
+        excerpts: extras.excerpts?.map(
+          ({ messageId, citeId, text, note, offset, editedAt, linkLabels }) => ({
+            messageId,
+            citeId,
+            text,
+            note,
+            offset,
+            editedAt: BigInt(editedAt),
+            linkLabels,
+          }),
+        ),
       },
       undefined,
     )
@@ -1945,6 +1957,7 @@ export const api = {
 
 /** What a message carries besides its text. */
 export interface MessageExtras {
+  excerpts?: MessageExcerpt[]
   attachments?: { fileId: string; name: string }[]
   mentions?: MentionInput[]
   comments?: LineComment[]

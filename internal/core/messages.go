@@ -18,17 +18,18 @@ var leadingDotPath = regexp.MustCompile(`^\./+`)
 var skillReference = regexp.MustCompile(`^[\p{L}\p{N}](?:[\p{L}\p{N}._-]{0,62}[\p{L}\p{N}])?(?:@[a-z][a-z0-9-]{0,31})?$`)
 
 type MessageInput struct {
-	ConversationID string   `json:"conversationId"`
-	Author         string   `json:"author"`
-	Content        string   `json:"content"`
-	Kind           string   `json:"kind"`
-	Blocks         []any    `json:"blocks"`
-	Attachments    []any    `json:"attachments"`
-	ReplyTo        *string  `json:"replyTo"`
-	Mentions       []any    `json:"mentions"`
-	Comments       []any    `json:"comments"`
-	Cites          []string `json:"cites"`
-	MessageID      *string  `json:"messageId"`
+	ConversationID string         `json:"conversationId"`
+	Author         string         `json:"author"`
+	Content        string         `json:"content"`
+	Kind           string         `json:"kind"`
+	Blocks         []any          `json:"blocks"`
+	Attachments    []any          `json:"attachments"`
+	ReplyTo        *string        `json:"replyTo"`
+	Mentions       []any          `json:"mentions"`
+	Comments       []any          `json:"comments"`
+	Excerpts       []ExcerptInput `json:"excerpts"`
+	Cites          []string       `json:"cites"`
+	MessageID      *string        `json:"messageId"`
 }
 
 func messageAttachments(w *projectionWriter, projectID string, given []any) ([]object, error) {
@@ -188,7 +189,7 @@ func messageCites(w *projectionWriter, projectID string, ids []string) ([]object
 	}
 	cites := []object{}
 	for _, id := range unique {
-		row := w.one("SELECT conversation_id, author, content, created_at, attachments, mentions FROM messages WHERE id = ? AND project_id = ?", id, projectID)
+		row := w.one("SELECT conversation_id, author, content, created_at, attachments, mentions, excerpts FROM messages WHERE id = ? AND project_id = ?", id, projectID)
 		if w.err != nil {
 			return nil, w.err
 		}
@@ -198,7 +199,7 @@ func messageCites(w *projectionWriter, projectID string, ids []string) ([]object
 			return nil, err
 		}
 		cite := object{"messageId": id, "conversationId": row["conversation_id"], "content": row["content"], "at": row["created_at"]}
-		for _, key := range []string{"attachments", "mentions"} {
+		for _, key := range []string{"attachments", "mentions", "excerpts"} {
 			if row.text(key) != "" {
 				cite[key] = w.parsed(row, key, nil)
 			}
@@ -330,6 +331,13 @@ func postMessage(ctx context.Context, tx *eventstore.Transaction, projectID stri
 	if kind == "relay" && input.Author != "coordinator" {
 		return MessageView{}, badInput("kind")
 	}
+	if len(input.Excerpts) > 0 && (input.Author != "user" || kind != "chat") {
+		return MessageView{}, badInput("excerpts")
+	}
+	excerpts, err := messageExcerpts(w, projectID, input.ConversationID, input.Excerpts)
+	if err != nil {
+		return MessageView{}, err
+	}
 	if len(input.Cites) > 0 && kind != "relay" {
 		return MessageView{}, badInput("cites")
 	}
@@ -376,7 +384,7 @@ func postMessage(ctx context.Context, tx *eventstore.Transaction, projectID stri
 	if input.Author != "user" && kind == "chat" {
 		input.Content = textutil.ChatMarkdown(input.Content)
 	}
-	if projectsettings.Trim(input.Content) == "" && len(blocks) == 0 && len(attachments) == 0 && len(comments) == 0 && len(cites) == 0 {
+	if projectsettings.Trim(input.Content) == "" && len(blocks) == 0 && len(attachments) == 0 && len(comments) == 0 && len(cites) == 0 && len(excerpts) == 0 {
 		return MessageView{}, badInput("content")
 	}
 	id := ""
@@ -396,7 +404,7 @@ func postMessage(ctx context.Context, tx *eventstore.Transaction, projectID stri
 	for _, field := range []struct {
 		key    string
 		values []object
-	}{{"blocks", shown}, {"attachments", attachments}, {"mentions", mentions}, {"comments", comments}, {"cites", cites}} {
+	}{{"blocks", shown}, {"attachments", attachments}, {"mentions", mentions}, {"comments", comments}, {"cites", cites}, {"excerpts", excerpts}} {
 		if len(field.values) > 0 {
 			data[field.key] = field.values
 		}

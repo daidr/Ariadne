@@ -124,6 +124,7 @@ const description = computed(() => {
     <DouLink
       ref="anchor"
       :href="href"
+      :data-excerpt-url="!children ? href : undefined"
       target="_blank"
       rel="noopener noreferrer"
       :variant="variant === 'pill' ? 'text' : variant"

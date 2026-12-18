@@ -27,6 +27,24 @@ export interface CitedMessage {
   at: number
   attachments?: Attachment[]
   mentions?: MessageMention[]
+  excerpts?: MessageExcerpt[]
+}
+
+/** A passage selected by the user, frozen before the source message can change. */
+export interface MessageExcerpt {
+  conversationId: string
+  messageId: string
+  /** The relayed user bubble, or an empty string for ordinary messages. */
+  citeId: string
+  author: Author
+  text: string
+  note: string
+  /** UTF-16 position in rendered text, not Markdown. */
+  offset: number
+  /** Zero for the initial version. */
+  editedAt: number
+  /** Draft only: shortened links used to verify the visible text against the source. */
+  linkLabels?: Record<string, string>
 }
 
 /**
@@ -761,6 +779,7 @@ export interface EventMap {
     mentions?: MessageMention[]
     /** The user's comments on lines of the thread's changes. */
     comments?: LineComment[]
+    excerpts?: MessageExcerpt[]
     /** On a relay: the user's messages it passes along, as they read when sent. */
     cites?: CitedMessage[]
     /** The earlier message of the conversation it answers, as that read when sent. */

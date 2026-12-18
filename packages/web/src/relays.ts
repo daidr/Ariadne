@@ -1,5 +1,9 @@
 import type { MessageView } from '@ariadne/core'
 
+/** Messages from this very thread already have their own bubbles in its log. */
+export const externalCites = (message: MessageView) =>
+  message.cites.filter((cite) => cite.conversationId !== message.conversationId)
+
 /**
  * How a message reads in a thread's panel. A relay that passes the user's own messages along
  * shows just those, as the user's bubbles: the coordinator's note to the thread is for the
@@ -9,7 +13,7 @@ import type { MessageView } from '@ariadne/core'
  * Any other message reads as it is.
  */
 export function shownAs(message: MessageView): MessageView[] {
-  const cites = message.cites.filter((cite) => cite.conversationId !== message.conversationId)
+  const cites = externalCites(message)
   // With none from elsewhere, it is the coordinator's message like any other.
   if (message.kind !== 'relay' || !cites.length) return [message]
   return cites.map((cite, index) => ({
@@ -21,6 +25,7 @@ export function shownAs(message: MessageView): MessageView[] {
     blocks: [],
     ask: null,
     attachments: cite.attachments ?? [],
+    ...(cite.excerpts?.length ? { excerpts: cite.excerpts } : {}),
     mentions: cite.mentions ?? [],
     comments: [],
     cites: [],

@@ -312,6 +312,19 @@ function estimateMessageHeight(
   }
 
   if (message.replyTo) addPart(22)
+  if (message.excerpts?.length) {
+    const width = Math.max(160, contentWidth * 0.8 - USER_BUBBLE_PADDING_X)
+    addPart(
+      message.excerpts.reduce(
+        (height, e) =>
+          height +
+          8 +
+          estimatePlainTextHeight(e.text, width, USER_LINE_HEIGHT) +
+          (e.note ? estimatePlainTextHeight(e.note, width, USER_LINE_HEIGHT) : 0),
+        0,
+      ),
+    )
+  }
   if (message.attachments.length) addPart(54)
 
   if (message.content) {

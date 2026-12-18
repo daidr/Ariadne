@@ -24,6 +24,7 @@ import {
 } from 'dou-ui'
 import type {
   ChangeTotals,
+  MessageExcerpt,
   MessageView,
   NoticeView,
   ReplyDraft,
@@ -34,6 +35,7 @@ import {
   ChevronDownIcon,
   CpuIcon,
   ListTreeIcon,
+  MessagePlusIcon,
   MoreHorizontalIcon,
   PaperclipIcon,
   PauseIcon,
@@ -64,6 +66,10 @@ import { openFilePreview } from '../files/preview'
 import { relayIdOf, shownAs } from '../relays'
 import RelayedTo from './RelayedTo.vue'
 import MessageQuote from './MessageQuote.vue'
+import MessageExcerpts from './MessageExcerpts.vue'
+import ExcerptAttachments from './ExcerptAttachments.vue'
+import ExcerptEditor from './ExcerptEditor.vue'
+import { excerptTarget, revealExcerpt, sourceChanged } from './message-excerpts'
 import { commonEmojis, shownReactions } from './reactions'
 import { clockText, t, tm } from '../i18n'
 import { placeTodo, todoPlan } from './todo'
@@ -81,6 +87,7 @@ import {
   renderKeyOf,
   retryTurn,
   sendMessage,
+  showWorkspace,
   state,
   reopenThread,
   resumeThread,
@@ -146,6 +153,24 @@ const composer = props.threadId
     : null
 const draft = composer?.draft ?? ref('')
 const attachments = useAttachments(() => state.detail?.project.id ?? null, composer?.files)
+const excerpts = composer?.excerpts ?? ref<MessageExcerpt[]>([])
+const excerptEditor = useTemplateRef<InstanceType<typeof ExcerptEditor>>('excerptEditor')
+const attachmentBar = useTemplateRef<HTMLElement>('attachmentBar')
+// On resize to one pane, keep the conversation being annotated on screen.
+watch(
+  () => excerptEditor.value?.editing,
+  (editing) => {
+    if (!editing || state.full) return
+    const level = props.threadId ? 'side' : 'coordinator'
+    if (state.workspaceLevel !== level) showWorkspace(level)
+  },
+)
+async function addedExcerpt(focus: boolean) {
+  await nextTick()
+  const bar = attachmentBar.value
+  if (bar) bar.scrollLeft = bar.scrollWidth
+  if (focus) input.value?.focus()
+}
 const picker = useTemplateRef<HTMLInputElement>('picker')
 function pick(event: Event) {
   const input = event.target as HTMLInputElement
@@ -153,7 +178,10 @@ function pick(event: Event) {
   input.value = ''
 }
 const canSubmit = computed(
-  () => (!!draft.value.trim() || attachments.files.value.length > 0) && attachments.ready(),
+  () =>
+    (!!draft.value.trim() || attachments.files.value.length > 0 || excerpts.value.length > 0) &&
+    attachments.ready() &&
+    !excerptEditor.value?.editing,
 )
 // `@` offers threads, artifacts and files; what was picked goes with the message.
 const mentions = useMentions(
@@ -463,13 +491,9 @@ type TimelineNoticeEntry = {
 
 type TimelineEntry = TimelineMessageEntry | TimelineNoticeEntry
 
-const committedMessageIds = computed(() => {
-  const ids = new Set<string>()
-  for (const message of view.value.messages) {
-    ids.add(message.id)
-  }
-  return ids
-})
+const committedMessages = computed(
+  () => new Map(view.value.messages.map((message) => [message.id, message])),
+)
 
 const rawDraft = computed<ReplyDraft | null>(() => {
   const id = conversationId.value
@@ -480,7 +504,7 @@ const rawDraft = computed<ReplyDraft | null>(() => {
 // Streaming text/block deltas keep these primitives equal so history computeds stay cached.
 const activeDraftId = computed<string | null>(() => {
   const reply = rawDraft.value
-  if (!reply || committedMessageIds.value.has(reply.messageId)) return null
+  if (!reply || committedMessages.value.has(reply.messageId)) return null
   return reply.messageId
 })
 
@@ -749,6 +773,7 @@ function partsOfMessage(message: MessageView): ChatMessageProps['parts'] {
   return [
     ...(message.replyTo ? [{ type: 'quote' }] : []),
     ...(own ? files : []),
+    ...(message.excerpts?.length ? [{ type: 'excerpts' }] : []),
     ...(message.content
       ? [{ type: 'text' as const, text: message.content, streaming: false }]
       : []),
@@ -837,11 +862,14 @@ async function submit(value: string) {
   offerNotifications()
   draft.value = ''
   const files = attachments.take()
+  const selected = excerpts.value
+  excerpts.value = []
   const request = sendMessage(
     id,
     value,
     {
       attachments: files.attachments,
+      ...(selected.length ? { excerpts: selected } : {}),
       mentions: [...mentions.inText(value), ...skills.inText(value)],
     },
     { attachments: files.previews },
@@ -849,6 +877,7 @@ async function submit(value: string) {
   void nextTick(() => list.value?.scrollToBottom())
   const sent = await request
   files.settle(sent)
+  if (!sent && selected.length) excerpts.value = [...selected, ...excerpts.value]
   if (sent) {
     mentions.reset()
     skills.reset()
@@ -868,7 +897,8 @@ const ESC_WINDOW_MS = 1500
 const escArmed = ref(false)
 let disarm: ReturnType<typeof setTimeout> | undefined
 function escape(): boolean {
-  if (!working.value || draft.value.trim()) return false
+  if (!working.value || draft.value.trim() || excerpts.value.length || excerptEditor.value?.editing)
+    return false
   if (escArmed.value) {
     clearTimeout(disarm)
     stop()
@@ -1057,22 +1087,43 @@ const estimateEntrySize = createConversationSizeEstimator({
   }),
 })
 let unmark: ReturnType<typeof setTimeout> | undefined
-onBeforeUnmount(() => clearTimeout(unmark))
+let clearExcerpt: (() => void) | undefined
+function clearMessageFocus() {
+  clearTimeout(unmark)
+  clearExcerpt?.()
+  clearExcerpt = undefined
+  focused.value = null
+}
+onBeforeUnmount(clearMessageFocus)
 watch(
   [() => state.focus, active, list, conversationId],
   async ([focus, visible, chat, id]) => {
+    if (focus || !visible || !chat) clearMessageFocus()
     if (!visible || !chat || !focus || focus.conversationId !== id) return
     state.focus = null
-    const message = view.value.messages.find((item) => item.id === focus.messageId)
+    const message = committedMessages.value.get(focus.messageId)
+    const excerpt = focus.excerpt
+    const target = message && excerpt ? excerptTarget(message, excerpt) : focus.messageId
     if (message?.kind === 'relay' && !openRelays.value.includes(message.id)) {
       openRelays.value = [...openRelays.value, message.id]
     }
     await nextTick()
-    if (list.value !== chat || conversationId.value !== id) return
-    chat.scrollToMessage(messageRenderKey(focus.messageId))
+    if (!active.value || list.value !== chat || conversationId.value !== id) return
+    chat.scrollToMessage(messageRenderKey(target))
     focused.value = focus.messageId
-    clearTimeout(unmark)
-    unmark = setTimeout(() => (focused.value = null), 2000)
+    if (excerpt && chat.viewport) {
+      clearExcerpt = revealExcerpt(
+        chat.viewport,
+        target,
+        excerpt,
+        sourceChanged(excerpt, message),
+        footerHeight.value,
+        () => {
+          focused.value = null
+        },
+      )
+    }
+    unmark = setTimeout(clearMessageFocus, 2000)
   },
   { flush: 'post' },
 )
@@ -1410,6 +1461,11 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
                   :quote="message.replyTo"
                   :conversation-id="message.conversationId"
                 />
+                <MessageExcerpts
+                  v-else-if="part.type === 'excerpts' && message.excerpts"
+                  :excerpts="message.excerpts"
+                  :sources="committedMessages"
+                />
                 <DouChatAttachments
                   v-else-if="part.type === 'attachments'"
                   :model-value="shownAttachments(message.attachments)"
@@ -1520,6 +1576,16 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
       v-model:index="preview.index"
       :images="preview.images"
     />
+    <ExcerptEditor
+      v-if="active && composer && state.detail && !resolved"
+      ref="excerptEditor"
+      v-model="excerpts"
+      :draft="composer.excerptDraft"
+      :viewport="list?.viewport ?? null"
+      :messages="committedMessages"
+      :bottom-inset="footerHeight"
+      @added="addedExcerpt"
+    />
     <div
       v-if="state.detail || thread?.stopped || failure || cancelled || silent"
       ref="footer"
@@ -1618,8 +1684,28 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
           @stop="stop"
           @attach="attachments.add"
         >
-          <template v-if="attachments.files.value.length" #header>
-            <DouChatAttachments v-model="attachments.files.value" @remove="attachments.release" />
+          <template v-if="attachments.files.value.length || excerpts.length" #header>
+            <div
+              v-if="excerpts.length"
+              ref="attachmentBar"
+              class="attachment-bar"
+              aria-live="polite"
+            >
+              <DouChatAttachments
+                v-if="attachments.files.value.length"
+                v-model="attachments.files.value"
+                @remove="attachments.release"
+              />
+              <ExcerptAttachments
+                v-model="excerpts"
+                @edit="(excerpt, button) => excerptEditor?.edit(excerpt, button)"
+              />
+            </div>
+            <DouChatAttachments
+              v-else
+              v-model="attachments.files.value"
+              @remove="attachments.release"
+            />
           </template>
           <template #actions>
             <input ref="picker" type="file" multiple hidden @change="pick" />
@@ -1633,8 +1719,20 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
             >
               <PaperclipIcon />
             </DouButton>
-            <!-- Which model & effort answers here, and how full its context is. -->
-            <DouDropdown v-if="canSwitchModel" placement="top-start">
+            <!-- On touch, use the model label's space while selecting so the toolbar
+                 doesn't grow a row under the native selection handles. -->
+            <DouButton
+              v-if="excerptEditor?.touchReady"
+              class="touch-excerpt"
+              size="sm"
+              variant="ghost"
+              @pointerdown="excerptEditor?.hold()"
+              @mousedown.prevent
+              @click="excerptEditor?.open()"
+            >
+              <template #leading><MessagePlusIcon /></template>{{ t('excerpt.action') }}
+            </DouButton>
+            <DouDropdown v-else-if="canSwitchModel" placement="top-start">
               <DouButton variant="ghost" size="sm" :title="t('thread.model')">
                 <template #leading><CpuIcon /></template>
                 <span class="conversation-model">{{ modelLabel ?? t('thread.noModel') }}</span>
@@ -1914,6 +2012,32 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+}
+
+.attachment-bar {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior-x: contain;
+  margin: -6px;
+  padding: 6px;
+  max-width: 100%;
+  scrollbar-width: thin;
+  align-items: center;
+}
+.attachment-bar :deep(.dou-chat-attachments) {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+.touch-excerpt {
+  position: relative;
+  color: var(--dou-color-text-secondary);
+}
+.touch-excerpt::after {
+  position: absolute;
+  inset: -6px 0;
+  content: '';
 }
 
 .conversation-alert,

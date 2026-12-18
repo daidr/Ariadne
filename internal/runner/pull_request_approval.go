@@ -51,6 +51,15 @@ func (turn *turn) hasExplicitMergeRequest(ctx context.Context, project core.Proj
 	if message.Author != "user" || message.ConversationID != threadID && message.ConversationID != project.CoordinatorID {
 		return false, nil
 	}
+	// An annotation may qualify the request. Only the user's own, unqualified
+	// message body can authorize a merge, never the quoted passage.
+	excerpts, _ := message.Excerpts.([]any)
+	for _, raw := range excerpts {
+		excerpt, _ := raw.(map[string]any)
+		if text(excerpt, "note") != "" {
+			return false, nil
+		}
+	}
 	ownThread := threadID
 	if message.ConversationID == project.CoordinatorID {
 		ownThread = ""

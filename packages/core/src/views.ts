@@ -6,6 +6,7 @@ import type {
   Attachment,
   CitedMessage,
   QuotedMessage,
+  MessageExcerpt,
   Reaction,
   Currency,
   LineComment,
@@ -287,6 +288,8 @@ export interface MessageView {
   relayedTo: MessageRelay[]
   /** The earlier message it answers, as that read when this was sent. */
   replyTo: QuotedMessage | null
+  /** Passages attached to the user's message, in the order selected. */
+  excerpts?: MessageExcerpt[]
   /** Emojis the agents put on it, in the order they were put. */
   reactions: Reaction[]
   createdAt: number

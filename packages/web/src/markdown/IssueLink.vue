@@ -41,6 +41,7 @@ const labels = computed(() => issue.value?.labels?.slice(0, 4))
     <DouLink
       ref="anchor"
       :href="href"
+      :data-excerpt-url="!children ? href : undefined"
       :variant="variant"
       :external="variant === 'text'"
       target="_blank"

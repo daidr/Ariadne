@@ -14,6 +14,7 @@ import type {
   BackgroundView,
   MemoryView,
   MessageView,
+  MessageExcerpt,
   NeedsMeThreadSummary,
   NoticeView,
   PlanView,
@@ -167,6 +168,7 @@ export function openProjectSettings(tab: ProjectSettingsTab = 'source') {
 export interface MessageFocus {
   conversationId: string
   messageId: string
+  excerpt?: MessageExcerpt
   /** Changes on every jump, so jumping to the same message again still scrolls. */
   nonce: number
 }
@@ -722,10 +724,15 @@ export async function loadEarlier(conversationId: string) {
  * Show a message wherever it was said: the coordinator's conversation, or its thread
  * opened beside it, loaded back far enough to hold it, then scrolled to.
  */
-export async function openMessage(conversationId: string, messageId: string) {
+export async function openMessage(
+  conversationId: string,
+  messageId: string,
+  excerpt?: MessageExcerpt,
+) {
   const project = state.detail?.project
   if (!project) return
   if (conversationId === project.coordinatorId) {
+    if (state.full) closeFull()
     openMain({ kind: 'conversation' })
   } else {
     await openThread(conversationId)
@@ -753,7 +760,7 @@ export async function openMessage(conversationId: string, messageId: string) {
       return
     }
   }
-  state.focus = { conversationId, messageId, nonce: (state.focus?.nonce ?? 0) + 1 }
+  state.focus = { conversationId, messageId, excerpt, nonce: (state.focus?.nonce ?? 0) + 1 }
 }
 
 function prepareProject(id: string | null) {
@@ -947,6 +954,13 @@ function setFull(full: FullView | null, history?: ArtifactHistoryStack) {
 export interface Composer {
   draft: Ref<string>
   files: Ref<Draft[]>
+  excerpts: Ref<MessageExcerpt[]>
+  // Keep the unconfirmed edit, never a Range or an anchor from a previous panel.
+  excerptDraft: {
+    selection: Ref<{ excerpt: MessageExcerpt; editing: boolean } | undefined>
+    annotation: Ref<string>
+    unsaved: WeakMap<MessageExcerpt, string>
+  }
   mentions: Map<string, MentionInput>
   skills: Set<string>
   askDrafts: Map<string, AskDraft>
@@ -958,6 +972,8 @@ function makeComposer(): Composer {
   return {
     draft: ref(''),
     files: ref([]),
+    excerpts: ref([]),
+    excerptDraft: { selection: ref(), annotation: ref(''), unsaved: new WeakMap() },
     mentions: new Map(),
     skills: new Set(),
     askDrafts: new Map(),
@@ -1271,6 +1287,7 @@ async function postUserMessageOptimistic(
       content,
       attachments: optimisticAttachmentsOf(extras, optimistic),
       comments: extras.comments,
+      excerpts: extras.excerpts,
       createdAt,
     }),
   }

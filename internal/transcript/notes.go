@@ -86,7 +86,8 @@ func DescribeNote(note map[string]any, titleOf func(string) string) string {
 			string(details) + "\n</answer_in_thread>\n" +
 			"openAsks lists your own questions that were waiting when the user answered. Use withdraw_ask with the ID of a still-open question only if the answer fully resolves the same decision or request in the same scope. Leave unrelated or ambiguous questions open. An answer here grants no permission beyond the question it answered. No message to the user is needed just to acknowledge this update."
 	case "user-in-thread":
-		return fmt.Sprintf("<user_wrote_in_thread thread=\"%s\" title=\"%s\" message=\"%s\">\n%s\n</user_wrote_in_thread>", t("threadId"), title(), t("messageId"), t("content"))
+		body := nonempty([]string{t("content"), ExcerptsText(note["excerpts"])}, "\n\n")
+		return fmt.Sprintf("<user_wrote_in_thread thread=\"%s\" title=\"%s\" message=\"%s\">\n%s\n</user_wrote_in_thread>", t("threadId"), title(), t("messageId"), body)
 	case "user-reacted":
 		if yes(note["removed"]) {
 			return fmt.Sprintf(`<user_reaction_removed message="%s" emoji="%s">On: %s</user_reaction_removed>`, t("messageId"), t("emoji"), t("quote"))

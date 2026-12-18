@@ -193,6 +193,8 @@ CREATE TABLE messages (
       -- that passed it to threads.
       cites TEXT,
       relayed_to TEXT,
+      -- Passages attached by the user, with their optional annotations.
+      excerpts TEXT,
       -- The message it answers (JSON QuotedMessage), and the emojis on it (JSON Reaction[]).
       reply_to TEXT,
       reactions TEXT,

@@ -154,6 +154,7 @@ type MessageView struct {
 	Cites           any    `json:"cites"`
 	RelayedTo       any    `json:"relayedTo"`
 	ReplyTo         any    `json:"replyTo"`
+	Excerpts        any    `json:"excerpts"`
 	Reactions       any    `json:"reactions"`
 	CreatedAt       int64  `json:"createdAt"`
 	EditedAt        any    `json:"editedAt"`
@@ -178,7 +179,7 @@ func toMessage(row record) (MessageView, error) {
 		key      string
 		target   *any
 		fallback any
-	}{{"blocks", &view.Blocks, []any{}}, {"attachments", &view.Attachments, []any{}}, {"mentions", &view.Mentions, []any{}}, {"comments", &view.Comments, []any{}}, {"cites", &view.Cites, []any{}}, {"relayed_to", &view.RelayedTo, []any{}}, {"reply_to", &view.ReplyTo, nil}, {"reactions", &view.Reactions, []any{}}} {
+	}{{"blocks", &view.Blocks, []any{}}, {"attachments", &view.Attachments, []any{}}, {"mentions", &view.Mentions, []any{}}, {"comments", &view.Comments, []any{}}, {"cites", &view.Cites, []any{}}, {"relayed_to", &view.RelayedTo, []any{}}, {"reply_to", &view.ReplyTo, nil}, {"excerpts", &view.Excerpts, []any{}}, {"reactions", &view.Reactions, []any{}}} {
 		value, err := row.json(field.key, field.fallback)
 		if err != nil {
 			return MessageView{}, err
