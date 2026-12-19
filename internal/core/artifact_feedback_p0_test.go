@@ -155,6 +155,72 @@ func TestArtifactFeedbackCommentFingerprints(t *testing.T) {
 	}
 }
 
+func TestFeedbackAfterEmptySnapshotInSameMillisecond(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	now := time.UnixMilli(1900000000000)
+	repo, err := Open(ctx, Options{Path: ":memory:", Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	project, err := repo.CreateProject(ctx, new("Fixture"), ProjectStart{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := repo.CreateArtifact(ctx, project.ID, NewArtifact{Kind: "document", Title: "Doc", Author: project.CoordinatorID, Content: "Before"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.ReviseArtifact(ctx, doc.ID, ArtifactRevision{Author: "user", BaseVersion: &doc.Version, Content: "After", Shared: true}); err != nil {
+		t.Fatal(err)
+	}
+	if fb, err := repo.SendPendingArtifactFeedback(ctx, doc.ID, nil); err != nil || fb == nil {
+		t.Fatalf("first feedback: %+v, %v", fb, err)
+	}
+	checkCandidates := func(want int) {
+		t.Helper()
+		ids, err := repo.FeedbackCandidates(ctx, "", now)
+		if err != nil || len(ids) != want || (want == 1 && ids[0] != doc.ID) {
+			t.Errorf("want %d candidates, got %v, %v", want, ids, err)
+		}
+	}
+	checkCandidates(0)
+	for _, action := range []string{"create", "edit"} {
+		if _, err := repo.CommentOnArtifact(ctx, doc.ID, "user", map[string]any{
+			"type": action, "threadId": "thread", "commentId": "note", "quote": "After", "body": action,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		checkCandidates(1)
+		feedback, err := repo.SendAutoPendingArtifactFeedback(ctx, doc.ID, nil)
+		items := feedbackItemsOf(t, feedback)
+		if err != nil || len(items) != 1 || items[0]["action"] != action {
+			t.Fatalf("missing %s: %+v, %v", action, feedback, err)
+		}
+		checkCandidates(0)
+		if again, err := repo.SendPendingArtifactFeedback(ctx, doc.ID, nil); err != nil || again != nil {
+			t.Fatalf("duplicate feedback: %+v, %v", again, err)
+		}
+	}
+
+	// Events from before fingerprint snapshots still use the time cutoff.
+	// Rebuilding their projection also stores [] in the fingerprints column.
+	legacy, err := json.Marshal(object{
+		"artifactId": doc.ID, "round": 4, "version": 2, "notify": project.CoordinatorID,
+		"items": []any{}, "images": []any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Store.Append(ctx, []eventstore.NewEvent{{Type: "artifact.feedback", ProjectID: project.ID, Data: legacy}}); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := repo.SendPendingArtifactFeedback(ctx, doc.ID, nil); err != nil || again != nil {
+		t.Fatalf("legacy feedback was repeated: %+v, %v", again, err)
+	}
+}
+
 func TestArtifactFeedbackWithdrawBeforeAndAfterConsumption(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

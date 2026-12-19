@@ -48,13 +48,15 @@ func (repo *Repository) RemindPendingArtifactFeedback(ctx context.Context, id, t
 func (reader Reader) FeedbackCandidates(ctx context.Context, after string, cutoff time.Time) ([]string, error) {
 	rows, err := records(ctx, reader.DB, `
 		SELECT a.id FROM artifacts a
+		LEFT JOIN artifact_feedback f ON f.artifact_id = a.id AND f.round = (
+		  SELECT max(round) FROM artifact_feedback WHERE artifact_id = a.id AND withdrawn_at IS NULL)
 		WHERE a.id > ? AND a.kind IN ('document', 'whiteboard')
 		  AND max(a.updated_at, a.commented_at) <= ?
 		  AND (
 		    (a.updated_by = 'user' AND a.version > max(1,
 		      coalesce((SELECT max(version) FROM artifact_feedback WHERE artifact_id = a.id AND withdrawn_at IS NULL), 0),
 		      coalesce((SELECT max(version) FROM artifact_versions WHERE artifact_id = a.id AND author <> 'user'), 0)))
-		    OR a.commented_at > coalesce((SELECT max(created_at) FROM artifact_feedback WHERE artifact_id = a.id AND withdrawn_at IS NULL), 0)
+		    OR a.commented_at > 0 AND a.commented_at >= coalesce(f.created_at, 0)
 		      AND (
 		        EXISTS (
 		          SELECT 1 FROM artifact_comments c, json_each(c.comments) comment
@@ -62,11 +64,20 @@ func (reader Reader) FeedbackCandidates(ctx context.Context, after string, cutof
 		            AND max(
 		              coalesce(json_extract(comment.value, '$.createdAt'), 0),
 		              coalesce(json_extract(comment.value, '$.editedAt'), 0)
-		            ) > coalesce((SELECT max(created_at) FROM artifact_feedback WHERE artifact_id = a.id AND withdrawn_at IS NULL), 0))
+		            ) > coalesce(f.created_at, 0))
 		        OR EXISTS (
 		          SELECT 1 FROM artifact_comments c
 		          WHERE c.artifact_id = a.id AND c.reopened_by = 'user' AND c.resolved_by IS NULL
-		            AND coalesce(c.reopened_at, 0) > coalesce((SELECT max(created_at) FROM artifact_feedback WHERE artifact_id = a.id AND withdrawn_at IS NULL), 0))
+		            AND coalesce(c.reopened_at, 0) > coalesce(f.created_at, 0))
+		        -- Break millisecond ties by append order. Already sent comments
+		        -- must not keep reappearing on every background scan.
+		        OR (f.event_seq > 0 AND EXISTS (
+		          SELECT 1 FROM events e
+		          WHERE e.project_id = a.project_id AND e.type = 'artifact.commented'
+		            AND e.seq > f.event_seq AND e.at = f.created_at
+		            AND json_extract(e.data, '$.artifactId') = a.id
+		            AND json_extract(e.data, '$.by') = 'user'
+		            AND json_extract(e.data, '$.action.type') IN ('create','reply','edit','reopen')))
 		      )
 		  )
 		ORDER BY a.id LIMIT 64`, after, cutoff.UnixMilli())
@@ -297,7 +308,14 @@ type DocumentAskBaseline struct {
 }
 
 func artifactFeedbackBaseline(w *projectionWriter, artifactID string) (int64, record, error) {
-	round := w.one("SELECT version, created_at, fingerprints FROM artifact_feedback WHERE artifact_id = ? AND withdrawn_at IS NULL ORDER BY round DESC LIMIT 1", artifactID)
+	// The projection defaults missing fingerprints to []. Only the original
+	// event distinguishes a legacy round from a known empty comment snapshot.
+	round := w.one(`SELECT f.version, f.created_at, f.fingerprints,
+		CASE WHEN f.fingerprints = '[]' THEN (
+		  SELECT json_type(e.data, '$.fingerprints') = 'array' FROM events e WHERE e.seq = f.event_seq
+		) ELSE 1 END AS has_snapshot
+		FROM artifact_feedback f WHERE f.artifact_id = ? AND f.withdrawn_at IS NULL
+		ORDER BY f.round DESC LIMIT 1`, artifactID)
 	agent := w.one("SELECT version, created_at FROM artifact_versions WHERE artifact_id = ? AND author != 'user' ORDER BY version DESC LIMIT 1", artifactID)
 	if w.err != nil {
 		return 0, nil, w.err
@@ -450,7 +468,7 @@ func pendingCommentFeedback(w *projectionWriter, round record, threads []object,
 	if w.err != nil {
 		return nil, nil, w.err
 	}
-	legacyBaseline := len(seen) == 0 && created > 0
+	legacyBaseline := len(seen) == 0 && created > 0 && !round.flag("has_snapshot")
 	currentFingerprints := []string{}
 	for _, thread := range threads {
 		threadID := thread.str("id")

@@ -104,7 +104,9 @@ func TestArtifactFeedbackReportsStoredEditsAndCommentsOnce(t *testing.T) {
 func TestWhiteboardCommentSendAfterAnotherTabWithdrawsChoice(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	repo, err := core.Open(ctx, core.Options{Path: ":memory:"})
+	// Submission and the next tab's comment can share a millisecond.
+	clock := time.UnixMilli(1900000000000)
+	repo, err := core.Open(ctx, core.Options{Path: ":memory:", Now: func() time.Time { return clock }})
 	if err != nil {
 		t.Fatal(err)
 	}
