@@ -66,9 +66,18 @@ async function save() {
   saving.value = true
   error.value = null
   try {
-    await api.savePluginConfig(id, values.value)
+    const draft = values.value
+    const submitted = JSON.stringify(draft)
+    await api.savePluginConfig(id, draft)
     pluginsChanged()
-    if (activePlugin.value === id) activePlugin.value = null
+    // A later edit, or a newly opened draft of the same plugin, still needs saving.
+    if (
+      activePlugin.value === id &&
+      values.value === draft &&
+      JSON.stringify(draft) === submitted
+    ) {
+      activePlugin.value = null
+    }
   } catch (cause) {
     if (activePlugin.value === id) error.value = message(cause)
   } finally {
@@ -90,7 +99,7 @@ async function save() {
       }
     "
   >
-    <DouForm v-if="schema" class="plugin-fields" layout="vertical" size="sm" @submit.prevent="save">
+    <DouForm v-if="schema" class="plugin-fields" layout="vertical" size="sm" @submit="save">
       <SettingsFields
         :schema="schema"
         :values="values"

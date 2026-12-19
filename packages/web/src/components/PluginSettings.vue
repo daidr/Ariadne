@@ -30,30 +30,38 @@ const emit = defineEmits<{ changed: [] }>()
 
 const plugins = ref<PluginRecord[]>([])
 const path = ref('')
-const busy = ref(false)
-const togglingId = ref<string | null>(null)
+const pending = ref(0)
+const busy = computed(() => pending.value > 0)
+const toggling = ref(new Set<string>())
 const error = ref<string | null>(null)
 const builtinOpen = ref<string[]>([])
 
 const message = (cause: unknown) =>
   cause instanceof ApiError ? tm(cause.localized) : String(cause)
 
-async function run(action: () => Promise<{ plugins: PluginRecord[] }>, changed = true) {
-  busy.value = true
-  error.value = null
-  try {
-    plugins.value = (await action()).plugins
-    if (changed) {
-      pluginsChanged()
-      emit('changed')
+// Each response replaces the entire list. Start the next mutation only after applying it.
+let tail = Promise.resolve(true)
+function run(action: () => Promise<{ plugins: PluginRecord[] }>, changed = true, id?: string) {
+  if (id) toggling.value.add(id)
+  else pending.value++
+  tail = tail.then(async () => {
+    error.value = null
+    try {
+      plugins.value = (await action()).plugins
+      if (changed) {
+        pluginsChanged()
+        emit('changed')
+      }
+      return true
+    } catch (cause) {
+      error.value = message(cause)
+      return false
+    } finally {
+      if (id) toggling.value.delete(id)
+      else pending.value--
     }
-    return true
-  } catch (cause) {
-    error.value = message(cause)
-    return false
-  } finally {
-    busy.value = false
-  }
+  })
+  return tail
 }
 
 onMounted(async () => {
@@ -85,26 +93,16 @@ function disableDescription(plugin: PluginRecord) {
 }
 
 async function add() {
-  if (await run(() => api.addPlugin(path.value.trim()))) {
+  const submitted = path.value
+  if ((await run(() => api.addPlugin(submitted.trim()))) && path.value === submitted) {
     path.value = ''
   }
 }
 
 async function toggleBuiltin(plugin: PluginRecord, enabled: boolean) {
-  if (!plugin.id) return false
-  togglingId.value = plugin.id
-  error.value = null
-  try {
-    plugins.value = (await api.setPluginEnabled(plugin.id, enabled)).plugins
-    pluginsChanged()
-    emit('changed')
-    return true
-  } catch (cause) {
-    error.value = message(cause)
-    return false
-  } finally {
-    togglingId.value = null
-  }
+  const id = plugin.id
+  if (!id || toggling.value.has(id)) return false
+  return run(() => api.setPluginEnabled(id, enabled), true, id)
 }
 
 function handleBeforeToggle(plugin: PluginRecord, enabled: boolean) {
@@ -246,7 +244,7 @@ const nameOf = (plugin: PluginRecord) =>
                 {{ t('plugins.settings') }}
               </DouButton>
               <DouPopconfirm
-                :disabled="!needsDisableConfirm(plugin) || busy || togglingId === plugin.id"
+                :disabled="!needsDisableConfirm(plugin) || busy || toggling.has(plugin.id ?? '')"
                 :title="t('plugins.disableConfirmTitle', { name: nameOf(plugin) })"
                 :description="disableDescription(plugin)"
                 tone="warning"
@@ -258,8 +256,8 @@ const nameOf = (plugin: PluginRecord) =>
                 <DouSwitch
                   :model-value="plugin.status === 'loaded'"
                   size="sm"
-                  :disabled="busy || togglingId === plugin.id"
-                  :loading="togglingId === plugin.id"
+                  :disabled="busy || toggling.has(plugin.id ?? '')"
+                  :loading="toggling.has(plugin.id ?? '')"
                   :before-change="(enabled) => handleBeforeToggle(plugin, enabled)"
                   :aria-label="t('plugins.toggle', { name: nameOf(plugin) })"
                 />

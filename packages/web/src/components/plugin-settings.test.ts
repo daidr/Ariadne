@@ -311,3 +311,54 @@ describe('PluginSettings component', () => {
     expect(setEnabledSpy).toHaveBeenCalledWith('model-openai', false)
   })
 })
+
+test('adding a plugin preserves the next path typed while waiting', async () => {
+  vi.spyOn(api, 'listPlugins').mockResolvedValue({ plugins: [] })
+  const ack = Promise.withResolvers<{ plugins: PluginRecord[] }>()
+  const add = vi.spyOn(api, 'addPlugin').mockReturnValue(ack.promise)
+  const wrapper = mount(PluginSettings)
+  wrappers.push(wrapper)
+  await flushPromises()
+  const input = wrapper.get('form input')
+  await input.setValue('/plugins/A')
+  await wrapper.get('form').trigger('submit')
+  await input.setValue('/plugins/B')
+  ack.resolve({ plugins: [] })
+  await flushPromises()
+  expect(add).toHaveBeenCalledWith('/plugins/A')
+  expect((input.element as HTMLInputElement).value).toBe('/plugins/B')
+})
+
+const snapshot = (enabled: boolean) => ({
+  plugins: [record({ id: 'A' }), record({ id: 'B', status: enabled ? 'loaded' : 'disabled' })],
+})
+
+test('rapidly enabling two plugins cannot roll back the second switch', async () => {
+  vi.spyOn(api, 'listPlugins').mockResolvedValue({
+    plugins: ['A', 'B'].map((id) => record({ id, status: 'disabled' })),
+  })
+  const first = Promise.withResolvers<{ plugins: PluginRecord[] }>()
+  const toggle = vi
+    .spyOn(api, 'setPluginEnabled')
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValue(snapshot(true))
+  const wrapper = mount(PluginSettings)
+  wrappers.push(wrapper)
+  await flushPromises()
+  await wrapper.get('.plugins-builtin button').trigger('click')
+  await flushPromises()
+  const switches = wrapper.findAll('button[role="switch"]')
+  await switches[0]!.trigger('click')
+  await switches[1]!.trigger('click')
+  await flushPromises()
+  expect(toggle).toHaveBeenCalledTimes(1)
+  first.resolve(snapshot(false))
+  await flushPromises()
+  expect(toggle.mock.calls).toEqual([
+    ['A', true],
+    ['B', true],
+  ])
+  expect(wrapper.findAll('button[role="switch"]').map((s) => s.attributes('aria-checked'))).toEqual(
+    ['true', 'true'],
+  )
+})
