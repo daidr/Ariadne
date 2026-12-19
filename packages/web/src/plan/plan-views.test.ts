@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import type { PlanNodeView, PlanProposalView, PlanView } from '@ariadne/core'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { defineComponent, h, nextTick } from 'vue'
 import { t } from '../i18n'
+import * as store from '../store'
 import { state } from '../store'
 import PlanMain from './PlanMain.vue'
 import PlanPanel from './PlanPanel.vue'
@@ -202,5 +203,58 @@ describe.each([
     planUi.previewId = 'prop_valid'
     await flushPromises()
     expect(wrapper.find('.mock-plan-graph').exists()).toBe(true)
+  })
+})
+
+describe.each([PlanMain, PlanPanel])('decision drafts', (Component) => {
+  function setup() {
+    state.plan = makePlan(
+      'P',
+      ['A', 'B'].map((id) => makeNode(id, { kind: 'decision', status: 'waiting' })),
+    )
+    const wrapper = mount(Component, { global: { stubs: { PlanGraph: MockPlanGraph } } })
+    wrappers.push(wrapper)
+    return {
+      select: (id: string) => wrapper.get(`[data-node-id="${id}"]`).trigger('click'),
+      input: () => wrapper.get('textarea'),
+      submit: () => wrapper.get('.node-detail-decide').trigger('submit'),
+    }
+  }
+
+  test('keeps drafts separate when switching directly between decisions', async () => {
+    const { select, input } = setup()
+    await select('A')
+    await input().setValue('Only A')
+    await select('B')
+    expect((input().element as HTMLTextAreaElement).value).toBe('')
+    await input().setValue('Only B')
+    await select('A')
+    expect((input().element as HTMLTextAreaElement).value).toBe('Only A')
+  })
+
+  test('a delayed response clears only the submitted decision', async () => {
+    const ack = Promise.withResolvers<boolean>()
+    const send = vi.spyOn(store, 'sendMessage').mockReturnValue(ack.promise)
+    state.detail = {
+      project: { coordinatorId: 'C' },
+      threads: [],
+    } as unknown as typeof state.detail
+    try {
+      const { select, input, submit } = setup()
+      await select('A')
+      await input().setValue('Only A')
+      await submit()
+      expect(send).toHaveBeenCalledTimes(1)
+      await select('B')
+      await input().setValue('Only B')
+      ack.resolve(true)
+      await flushPromises()
+      expect((input().element as HTMLTextAreaElement).value).toBe('Only B')
+      await select('A')
+      expect((input().element as HTMLTextAreaElement).value).toBe('')
+    } finally {
+      send.mockRestore()
+      state.detail = null
+    }
   })
 })

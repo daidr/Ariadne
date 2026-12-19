@@ -2,7 +2,7 @@
 import type { PlanNodeView } from '@ariadne/core'
 import { DouButton, DouLink, DouTag, DouText, DouTextarea } from 'dou-ui'
 import { AlertTriangleIcon, FileDiffIcon, PlayIcon, SendIcon } from '@dou-ui/icons'
-import { computed, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { t } from '../i18n'
 import { openMain, openThreadFrom, sendMessage, state, threadsById } from '../store'
 import { kindIcon } from '../artifacts/kinds'
@@ -50,7 +50,15 @@ const artifacts = computed(() =>
 // Starting work and making a decision go through the coordinator, in the user's words in
 // its conversation: it briefs the thread, or changes the plan by what was decided.
 const sending = ref(false)
-const decision = ref('')
+// The graph reuses this detail pane when switching directly between nodes.
+const drafts = reactive(new Map<string, string>())
+const decision = computed({
+  get: () => drafts.get(props.node.id) ?? '',
+  set: (text: string) => {
+    if (text) drafts.set(props.node.id, text)
+    else drafts.delete(props.node.id)
+  },
+})
 const hasLiveThread = computed(() =>
   props.node.threads.some((thread) => thread.stage !== 'done' && thread.stoppedBy !== 'user'),
 )
@@ -60,17 +68,22 @@ const canStart = computed(
 async function ask(content: string) {
   const coordinator = state.detail?.project.coordinatorId
   if (!coordinator) return false
+  const id = props.node.id
   sending.value = true
   const sent = await sendMessage(coordinator, content)
   sending.value = false
-  if (sent && state.main.kind !== 'conversation') openMain({ kind: 'conversation' })
+  if (sent && props.node.id === id && state.main.kind !== 'conversation')
+    openMain({ kind: 'conversation' })
   return sent
 }
 const start = () => ask(t('plan.startAsk', { title: props.node.title }))
 async function decide() {
-  const text = decision.value.trim()
-  if (!text) return
-  if (await ask(t('plan.decideSay', { title: props.node.title, text }))) decision.value = ''
+  const { id, title } = props.node
+  const draft = decision.value
+  const text = draft.trim()
+  if (!text || sending.value) return
+  const sent = await ask(t('plan.decideSay', { title, text }))
+  if (sent && drafts.get(id) === draft) drafts.delete(id)
 }
 
 /** Who linked an issue: the user, the coordinator, or a thread by its title. */
