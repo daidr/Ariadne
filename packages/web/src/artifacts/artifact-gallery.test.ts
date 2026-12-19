@@ -20,7 +20,12 @@ import ArtifactThumb from './ArtifactThumb.vue'
 import GalleryQuickPreview from './GalleryQuickPreview.vue'
 import { clearBoardThumbnails } from './board-thumbnail'
 import { formatGalleryUpdater, groupGalleryItems, resolveGalleryTimeBucket } from './gallery-groups'
-import { galleryState, resetGalleryStateForTests } from './gallery-state'
+import {
+  galleryState,
+  loadGallery,
+  loadMoreGallery,
+  resetGalleryStateForTests,
+} from './gallery-state'
 
 vi.mock('@dou-ui/flow', () => ({
   renderFlowSVG: vi.fn(
@@ -132,6 +137,15 @@ const sampleCounts: GalleryCounts = {
     { projectId: 'prj_a', projectName: 'Ariadne 主工程', count: 2 },
     { projectId: 'prj_b', projectName: 'DouUI 组件库', count: 1 },
   ],
+}
+
+function galleryPage(id: string, nextPageToken: string) {
+  return {
+    items: [makeItem(id)],
+    nextPageToken,
+    hasMore: !!nextPageToken,
+    counts: sampleCounts,
+  }
 }
 
 const wrappers: VueWrapper[] = []
@@ -748,6 +762,45 @@ describe('ArtifactGallery interactions', () => {
     expect(projectRows.filter((r) => r.kind === 'group-header')).toHaveLength(3)
     expect(wrapper.findAllComponents({ name: 'GalleryCard' }).length).toBeLessThan(items.length)
     expect(wrapper.findAll('.gallery-virtual-group .section-icon').length).toBeGreaterThan(0)
+  })
+
+  test('re-entry loads a search whose debounce was cancelled on unmount', async () => {
+    const first = mountGallery()
+    await flushPromises()
+    galleryState.query = 'no matches'
+    await nextTick()
+    first.unmount()
+    const list = vi.mocked(api.listGalleryArtifacts)
+    list.mockResolvedValueOnce({
+      items: [],
+      nextPageToken: '',
+      hasMore: false,
+      counts: sampleCounts,
+    })
+    mountGallery()
+    await flushPromises()
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ query: 'no matches' }))
+    expect(galleryState.items).toEqual([])
+  })
+
+  test('a silent refresh blocks pagination until its new cursor is available', async () => {
+    const list = vi.mocked(api.listGalleryArtifacts)
+    list
+      .mockResolvedValueOnce(galleryPage('one', 'old-2'))
+      .mockResolvedValueOnce(galleryPage('two', 'old-3'))
+    await loadGallery()
+    await loadMoreGallery()
+    const first = Promise.withResolvers<ReturnType<typeof galleryPage>>()
+    list.mockReturnValueOnce(first.promise)
+    const refresh = loadGallery({ silent: true })
+    await loadMoreGallery()
+    expect(list).toHaveBeenCalledTimes(3)
+    first.resolve(galleryPage('one', 'new-2'))
+    await refresh
+    list.mockResolvedValueOnce(galleryPage('two', 'new-3'))
+    await loadMoreGallery()
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ pageToken: 'new-2' }))
+    expect(galleryState.items.map((item) => item.artifact.id)).toEqual(['one', 'two'])
   })
 
   test('marks gallery stale on live events while unmounted and reloads on re-entry', async () => {

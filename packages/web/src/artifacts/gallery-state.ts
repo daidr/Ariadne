@@ -73,6 +73,7 @@ export const galleryState = reactive({
   loadingMore: false,
   error: null as string | null,
   loadedOnce: false,
+  loadedQuery: '',
   stale: false,
   staleRevision: 0,
 
@@ -140,8 +141,9 @@ export async function loadGallery(options: { silent?: boolean } = {}): Promise<v
   galleryState.error = null
 
   try {
+    const params = currentRpcParams('', true)
     const page = await api.listGalleryArtifacts({
-      ...currentRpcParams('', true),
+      ...params,
       signal: controller.signal,
     })
     if (serial !== requestSerial || controller.signal.aborted) return
@@ -150,6 +152,7 @@ export async function loadGallery(options: { silent?: boolean } = {}): Promise<v
     galleryState.hasMore = page.hasMore
     if (page.counts) galleryState.counts = page.counts
     galleryState.loadedOnce = true
+    galleryState.loadedQuery = params.query ?? ''
     if (galleryState.staleRevision === startRevision) {
       galleryState.stale = false
     }
@@ -164,6 +167,7 @@ export async function loadGallery(options: { silent?: boolean } = {}): Promise<v
     galleryState.error = err instanceof Error ? err.message : String(err)
   } finally {
     if (serial === requestSerial) {
+      activeController = null
       galleryState.loading = false
     }
   }
@@ -173,7 +177,9 @@ export async function loadMoreGallery(): Promise<void> {
   if (
     !galleryState.hasMore ||
     !galleryState.nextPageToken ||
-    galleryState.loading ||
+    // A silent refresh keeps the list visible, but its old cursor is no longer safe.
+    activeController ||
+    galleryState.loadedQuery !== galleryState.query.trim() ||
     galleryState.loadingMore
   ) {
     return
@@ -257,6 +263,7 @@ export function resetGalleryStateForTests() {
   galleryState.loadingMore = false
   galleryState.error = null
   galleryState.loadedOnce = false
+  galleryState.loadedQuery = ''
   galleryState.stale = false
   galleryState.staleRevision = 0
   galleryState.scrollTop = 0

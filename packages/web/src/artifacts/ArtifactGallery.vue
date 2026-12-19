@@ -483,7 +483,10 @@ function onKeyDown(event: KeyboardEvent) {
 
 onMounted(async () => {
   window.addEventListener('keydown', onKeyDown)
-  if (!galleryState.loadedOnce || galleryState.stale) {
+  // Leaving during the debounce preserves the input but cancels its request.
+  const queryChanged = galleryState.loadedQuery !== galleryState.query.trim()
+  if (queryChanged) resetScroll()
+  if (!galleryState.loadedOnce || galleryState.stale || queryChanged) {
     await loadGallery({ silent: galleryState.loadedOnce })
   }
   await nextTick()
