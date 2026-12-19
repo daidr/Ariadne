@@ -173,7 +173,19 @@ func TestCodexChild(t *testing.T) {
 				mu.Unlock()
 				response(map[string]any{"thread": map[string]any{"id": "thread"}})
 			}
-		case "thread/inject_items", "thread/archive":
+		case "thread/inject_items":
+			// Codex also broadcasts historical items before the first turn.
+			var params struct{ Items []json.RawMessage }
+			if json.Unmarshal(message.Params, &params) != nil {
+				os.Exit(5)
+			}
+			for _, item := range params.Items {
+				notify("rawResponseItem/completed", map[string]any{
+					"threadId": "thread", "turnId": "auto-compact-0", "item": item,
+				})
+			}
+			response(map[string]any{})
+		case "thread/archive":
 			response(map[string]any{})
 		case "turn/settings/update":
 			if slices.Contains(os.Args, "--fallback") {
@@ -464,6 +476,88 @@ func TestCodexNativeHistoryAndModels(t *testing.T) {
 				t.Fatal(items)
 			}
 		}
+	}
+}
+
+func TestCodexInjectedToolHistory(t *testing.T) {
+	for _, count := range []int{129, 279} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			t.Parallel()
+			command, log := codexTestCommand(t)
+			m := newTestSessions(t, Kind(), agentruntime.SessionOptions{})
+			req := sdk.Request{Conversation: "history", Tools: []sdk.Tool{{Name: "read"}}}
+			req.Messages = append(req.Messages, user("previous"))
+			for i := range count {
+				id := fmt.Sprintf("past_%d", i)
+				req.Messages = append(req.Messages,
+					sdk.Message{Role: "assistant", ToolCalls: []sdk.ToolCall{{ID: id, Name: "read", Arguments: "{}"}}},
+					sdk.Message{Role: "tool", ToolCallID: id, Content: "ok"})
+			}
+			req.Messages = append(req.Messages, user("next"))
+			parts := codexParts(t, m, map[string]any{"command": command}, req)
+			lastPart(t, parts, "stop")
+			if !strings.HasPrefix(textParts(parts), "hello") {
+				t.Fatal("missing response after history injection")
+			}
+			messages := readCodexLog(t, log)
+			if methodCount(messages, "thread/inject_items") != 1 || methodCount(messages, "turn/start") != 1 {
+				t.Fatal("expected one cold replay followed by one new turn")
+			}
+			for _, message := range messages {
+				if message["method"] == "thread/inject_items" {
+					items := message["params"].(map[string]any)["items"].([]any)
+					if len(items) != 1+2*count {
+						t.Fatalf("expected all %d call/result pairs, received %d items", count, len(items))
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestCodexToolNotificationScope(t *testing.T) {
+	t.Parallel()
+	var got []string
+	d := &codexDriver{threadID: "thread", ctx: agentruntime.DriverContext{
+		Tools: agentruntime.AgentTools{Specs: []sdk.Tool{{Name: "read"}}},
+		Emit:  func(e agentruntime.Event) { got = append(got, e.Type+":"+e.RemoteID) },
+	}}
+	raw := func(thread, turn, id string) {
+		d.notification("rawResponseItem/completed", fmt.Appendf(nil,
+			`{"threadId":%q,"turnId":%q,"item":{"type":"function_call","name":"read","call_id":%q}}`, thread, turn, id))
+		d.notification("rawResponse/completed", fmt.Appendf(nil, `{"threadId":%q,"turnId":%q}`, thread, turn))
+	}
+	start := func(thread, turn string) {
+		d.notification("turn/started", fmt.Appendf(nil, `{"threadId":%q,"turn":{"id":%q}}`, thread, turn))
+	}
+	start("thread", "history")
+	raw("thread", "history", "before")
+	// A fast response can arrive before the turn/start RPC returns.
+	d.startingTurn = true
+	start("other", "foreign")
+	start("thread", "live")
+	start("thread", "stale")
+	d.notification("turn/completed", json.RawMessage(`{"threadId":"thread","turn":{"id":"stale","status":"completed"}}`))
+	raw("other", "live", "foreign")
+	raw("thread", "history", "late")
+	raw("thread", "live", "current")
+	d.notification("turn/completed", json.RawMessage(`{"threadId":"thread","turn":{"id":"live","status":"completed"}}`))
+	if d.startingTurn || d.activeTurn != "" {
+		t.Fatal("completed turn still active")
+	}
+	raw("thread", "live", "after")
+	d.ctx.Resume = json.RawMessage(`{}`)
+	started := func(thread, turn, id string) {
+		d.notification("item/started", fmt.Appendf(nil,
+			`{"threadId":%q,"turnId":%q,"item":{"type":"dynamicToolCall","id":%q}}`, thread, turn, id))
+	}
+	started("thread", "live", "before-resume")
+	d.activeTurn = "resumed"
+	started("other", "resumed", "foreign")
+	started("thread", "live", "stale")
+	started("thread", "resumed", "new")
+	if want := []string{"call-announced:current", "response-complete:", "done:", "call-started:new"}; !slices.Equal(got, want) {
+		t.Fatalf("tool events %v, want %v", got, want)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,11 +33,12 @@ func TestCodexParallelLoopback(t *testing.T) {
 	if os.Getenv("ARIADNE_TEST_CODEX") != "1" {
 		t.Skip("set ARIADNE_TEST_CODEX=1 to exercise the installed app-server")
 	}
-	t.Run("start", func(t *testing.T) { checkParallelLoopback(t, false) })
-	t.Run("resume", func(t *testing.T) { checkParallelLoopback(t, true) })
+	t.Run("start", func(t *testing.T) { checkParallelLoopback(t, false, 0) })
+	t.Run("resume", func(t *testing.T) { checkParallelLoopback(t, true, 0) })
+	t.Run("replay", func(t *testing.T) { checkParallelLoopback(t, false, 279) })
 }
 
-func checkParallelLoopback(t *testing.T, resume bool) {
+func checkParallelLoopback(t *testing.T, resume bool, history int) {
 	var requests, active, peak, finished atomic.Int32
 	if resume {
 		requests.Store(-1)
@@ -73,6 +75,15 @@ func checkParallelLoopback(t *testing.T, resume bool) {
 			return
 		}
 		if n == 1 {
+			past := 0
+			for _, in := range body.Input {
+				if in.Type == "function_call_output" && strings.HasPrefix(in.CallID, "past_") {
+					past++
+				}
+			}
+			if past != history {
+				t.Errorf("missing historical results: got %d, want %d", past, history)
+			}
 			for i := 1; i <= 3; i++ {
 				items = append(items, map[string]any{
 					"type": "function_call", "id": fmt.Sprintf("fc_%d", i), "call_id": fmt.Sprintf("call_%d", i),
@@ -86,7 +97,7 @@ func checkParallelLoopback(t *testing.T, resume bool) {
 		} else {
 			outputs := map[string]string{}
 			for _, in := range body.Input {
-				if in.Type == "function_call_output" {
+				if in.Type == "function_call_output" && !strings.HasPrefix(in.CallID, "past_") {
 					outputs[in.CallID] = string(in.Output)
 				}
 			}
@@ -106,9 +117,30 @@ func checkParallelLoopback(t *testing.T, resume bool) {
 	loopbackCodexHome(t, server.URL)
 	dir := t.TempDir()
 	provider, closeProvider := loopbackCodex(t, dir)
+	if history > 0 {
+		// Supply the same prefix on each step. Only the initial cold start
+		// should inject these items, and none of them may run again.
+		prefix := []sdk.Message{{Role: "user", Content: "previous"}}
+		for i := range history {
+			id := fmt.Sprintf("past_%d", i)
+			prefix = append(prefix,
+				sdk.Message{Role: "assistant", ToolCalls: []sdk.ToolCall{{ID: id, Name: "lookup", Arguments: `{"key":"old"}`}}},
+				sdk.Message{Role: "tool", ToolCallID: id, Content: "old result"})
+		}
+		stream := provider.Stream
+		provider.Stream = func(ctx context.Context, s map[string]any, req sdk.Request) iter.Seq[sdk.Part] {
+			at := 0
+			if req.Messages[0].Role == "system" {
+				at++
+			}
+			req.Messages = slices.Insert(req.Messages, at, prefix...)
+			return stream(ctx, s, req)
+		}
+	}
 	repo, store, project := openTestEnv(t)
 	conv := core.ConversationView{ID: project.CoordinatorID, ProjectID: project.ID, Role: "coordinator"}
 	start := time.Now()
+	allReading := make(chan struct{})
 	lookup := readOnlySpec("lookup", "Read a value", args{"key": field("string")}, []string{"key"}, func(ctx context.Context, input args) (string, error) {
 		n := active.Add(1)
 		defer finished.Add(1)
@@ -116,7 +148,17 @@ func checkParallelLoopback(t *testing.T, resume bool) {
 		for old := peak.Load(); n > old && !peak.CompareAndSwap(old, n); old = peak.Load() {
 		}
 		t.Logf("lookup %v start=%s active=%d", input, time.Since(start).Round(time.Millisecond), n)
-		time.Sleep(250 * time.Millisecond)
+		// Hold each read until all three have started, independent of scheduler speed.
+		if n == 3 {
+			close(allReading)
+		}
+		select {
+		case <-allReading:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(5 * time.Second):
+			t.Error("reads did not run concurrently")
+		}
 		return "result-" + text(input, "key"), nil
 	})
 	save := specification("save_result", "Save the result", args{}, nil, func(context.Context, args) (string, error) {

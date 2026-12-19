@@ -272,7 +272,7 @@ type codexDriver struct {
 	stepSawModelOutput                  bool
 	stepSawOutputUsage                  bool
 	stepSentReasoningStart              bool
-	epoch                               uint64
+	startingTurn                        bool
 }
 
 func (d *codexDriver) PrepareStep() {
@@ -387,7 +387,22 @@ func (d *codexDriver) notification(method string, raw json.RawMessage) {
 	}
 	emit := d.ctx.Emit
 	switch method {
+	case "turn/started":
+		// Notifications can arrive before the turn/start response is read.
+		// Only a prompt we submitted may open a new tool batch.
+		var p struct {
+			ThreadID string
+			Turn     struct{ ID string }
+		}
+		if d.startingTurn && d.activeTurn == "" && json.Unmarshal(raw, &p) == nil && p.ThreadID == d.threadID {
+			d.activeTurn = p.Turn.ID
+		}
 	case "rawResponseItem/completed", "rawResponse/completed":
+		// thread/inject_items also broadcasts past calls. Without a live
+		// turn none of those items belong to the next model response.
+		if d.activeTurn == "" {
+			return
+		}
 		// Only take ordering metadata. Tool arguments and authority always
 		// come from item/tool/call, never from replayed or generated items.
 		var p struct {
@@ -397,7 +412,7 @@ func (d *codexDriver) notification(method string, raw json.RawMessage) {
 				CallID     string `json:"call_id"`
 			}
 		}
-		if json.Unmarshal(raw, &p) != nil || p.ThreadID != d.threadID || p.TurnID == "" || (d.activeTurn != "" && d.activeTurn != p.TurnID) {
+		if json.Unmarshal(raw, &p) != nil || p.ThreadID != d.threadID || p.TurnID != d.activeTurn {
 			return
 		}
 		if method == "rawResponse/completed" {
@@ -412,7 +427,8 @@ func (d *codexDriver) notification(method string, raw json.RawMessage) {
 		}
 	case "item/started":
 		var params struct {
-			Item struct {
+			ThreadID, TurnID string
+			Item             struct {
 				Type string `json:"type"`
 				ID   string `json:"id"`
 			} `json:"item"`
@@ -421,6 +437,9 @@ func (d *codexDriver) notification(method string, raw json.RawMessage) {
 			return
 		}
 		if params.Item.Type == "dynamicToolCall" && params.Item.ID != "" && len(d.ctx.Resume) > 0 {
+			if d.activeTurn == "" || params.ThreadID != d.threadID || params.TurnID != d.activeTurn {
+				return
+			}
 			// 0.167.1 only opts into raw events on thread/start. Resumed
 			// threads still announce each RPC before dispatching it.
 			emit(agentruntime.Event{Type: "call-started", RemoteID: params.Item.ID})
@@ -593,17 +612,10 @@ func (d *codexDriver) notification(method string, raw json.RawMessage) {
 			emit(agentruntime.Event{Type: "usage", Usage: usage})
 		}
 	case "turn/completed":
-		d.activeTurn = ""
-		d.epoch++
-		clear(d.streamed)
-		clear(d.reasoningStart)
-		d.stepPrepared = false
-		d.awaitingPrevStepUsage = false
-		d.stepSawModelOutput = false
-		d.stepSawOutputUsage = false
-		d.stepSentReasoningStart = false
 		var params struct {
-			Turn struct {
+			ThreadID string
+			Turn     struct {
+				ID     string
 				Status string `json:"status"`
 				Error  *struct {
 					Message    string `json:"message"`
@@ -611,9 +623,19 @@ func (d *codexDriver) notification(method string, raw json.RawMessage) {
 				} `json:"error"`
 			} `json:"turn"`
 		}
-		if json.Unmarshal(raw, &params) != nil {
+		if json.Unmarshal(raw, &params) != nil || (params.ThreadID != "" && params.ThreadID != d.threadID) ||
+			(params.Turn.ID != "" && params.Turn.ID != d.activeTurn) {
 			return
 		}
+		d.activeTurn = ""
+		d.startingTurn = false
+		clear(d.streamed)
+		clear(d.reasoningStart)
+		d.stepPrepared = false
+		d.awaitingPrevStepUsage = false
+		d.stepSawModelOutput = false
+		d.stepSawOutputUsage = false
+		d.stepSentReasoningStart = false
 		if params.Turn.Status == "completed" {
 			emit(agentruntime.Event{Type: "done"})
 		} else {
@@ -834,7 +856,7 @@ func (d *codexDriver) Prompt(ctx context.Context, input agentruntime.Input, effo
 	d.stepSawOutputUsage = false
 	d.stepSentReasoningStart = false
 	clear(d.reasoningStart)
-	epoch := d.epoch
+	d.startingTurn = true
 	threadID := d.threadID
 	d.mu.Unlock()
 	var result struct {
@@ -842,15 +864,15 @@ func (d *codexDriver) Prompt(ctx context.Context, input agentruntime.Input, effo
 			ID string `json:"id"`
 		} `json:"turn"`
 	}
-	if err := d.stdio.Peer.Request(ctx, "turn/start", map[string]any{"threadId": threadID, "input": parts, "effort": active}, &result); err != nil {
-		return err
-	}
+	err := d.stdio.Peer.Request(ctx, "turn/start", map[string]any{"threadId": threadID, "input": parts, "effort": active}, &result)
 	d.mu.Lock()
-	if d.epoch == epoch {
+	// A fast turn may already have completed while Request was returning.
+	if d.startingTurn && err == nil && result.Turn.ID != "" {
 		d.activeTurn = result.Turn.ID
 	}
+	d.startingTurn = false
 	d.mu.Unlock()
-	return nil
+	return err
 }
 func (d *codexDriver) Configure(ctx context.Context, effort string) error {
 	d.mu.Lock()
