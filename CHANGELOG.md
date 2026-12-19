@@ -1,5 +1,29 @@
 # 更新日志
 
+## 0.1.0-alpha.35 (2026-12-19)
+
+- fix(store): 防止迟到的项目响应和历史分页覆盖当前状态
+- fix(sw): 缓存故障时保留网络响应并限制旧缓存清理范围
+- fix(status-bar): 保留未保存的修改并忽略过期更新
+- fix(projects): 保留保存期间修改的项目记忆和文件源设置
+- fix(plan): 隔离不同决策的草稿和提交响应
+- fix(commands): 连接恢复后继续读取后台命令输出
+- fix(trace): 保留历史分页重试并隔离实时刷新
+- fix(settings): 防止输入设置、备份和目录补全被迟到的响应覆盖
+- fix(plugins): 防止异步操作覆盖插件开关、路径与配置草稿
+- fix(mcp): 并发检查时保留各服务器的工具列表
+- fix(artifacts): 重命名保存后保留继续编辑的标题
+- fix(artifacts): 恢复制品搜索并防止刷新期间使用旧分页游标
+- fix(updates): 重启响应丢失时保留推送的进度和取消操作
+- fix(notifications): 避免旧通知覆盖新事件或跳转到错误项目
+- fix(chat): 隔离连续发送的引用并忽略过期的补全结果
+- fix(chat): 避免历史消息误匹配尚未确认的发送请求
+- fix(changes): 发送行评论后保留期间编辑的草稿
+- fix(changes): 文件版本请求完成后先清理过期条目
+- fix(highlighting): 队列满时将新任务纳入优先级淘汰
+- fix(core): 清理过期缓存后再淘汰有效条目
+- Merge pull request #320 from daidr/release/alpha
+
 ## 0.1.0-alpha.34 (2026-12-19)
 
 - fix: 修复 Codex 回放长会话时把历史工具调用计入当前轮次的问题
