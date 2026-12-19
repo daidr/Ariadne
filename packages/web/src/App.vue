@@ -57,10 +57,12 @@ onLiveEvent(notifyAbout)
 useWorkspaceRouting()
 useShortcuts()
 useStreamStatusToast()
-const { duoRail, fold } = usePwaEnvironment()
+const { duoRail, fold, insets } = usePwaEnvironment()
 const mountedDuoRail = useTemplateRef<InstanceType<typeof DuoSafeAreaRail>>('mountedDuoRail')
 const duoRailVisible = computed(() => !!mountedDuoRail.value)
 provide(foldLayoutKey, fold)
+// The DouUI useFloating patch uses these live insets even for panels teleported to body.
+provide('dou-floating-insets', insets)
 
 const douDefaults: ComponentDefaults = {
   DouCodeBlock: {

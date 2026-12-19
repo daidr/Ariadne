@@ -1500,6 +1500,16 @@ async function saveModels(): Promise<boolean> {
   --dou-dialog-padding: 16px;
 }
 
+/* Scroll to the footer and leave room for enlarged touch targets on the right.
+   Keep the dialog padding and DouTabs' 4px focus ring space inside the scrollable area. */
+.settings-tabs:not(.is-models-tab) > :deep(.dou-tabs__panel) {
+  margin-right: calc(-1 * var(--dou-dialog-padding));
+  margin-bottom: calc(-1 * var(--dou-dialog-padding));
+  padding-right: calc(var(--dou-dialog-padding) + 4px);
+  padding-bottom: calc(var(--dou-dialog-padding) + 4px);
+  overscroll-behavior-x: none;
+}
+
 .settings-tabs.is-models-tab :deep(.dou-tabs__panel:not([hidden])) {
   display: flex;
   flex-direction: column;

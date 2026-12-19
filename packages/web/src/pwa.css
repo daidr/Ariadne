@@ -22,6 +22,15 @@ body {
   overscroll-behavior: none;
 }
 
+/* Match useFloating's 8px gutter on each side before it measures the panel. */
+.dou-floating {
+  max-width: min(
+    var(--dou-popover-max-width, 100vw),
+    var(--dou-tooltip-max-width, 100vw),
+    calc(100vw - var(--ariadne-safe-left) - var(--ariadne-safe-right) - 16px)
+  );
+}
+
 /* Search and toast stacks are teleported outside the safe-area-padded workspace. */
 .dou-command-dialog,
 .dou-toast {

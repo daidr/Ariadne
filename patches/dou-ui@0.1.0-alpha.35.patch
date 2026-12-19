@@ -1,0 +1,59 @@
+diff --git a/dist/composables/use-floating.js b/dist/composables/use-floating.js
+index 855646ead9a41e48186d9785dbb51ceaaeaef0c8..b6cab8821d65879e7b1652897b03d3c497e47dcd 100644
+--- a/dist/composables/use-floating.js
++++ b/dist/composables/use-floating.js
+@@ -1,4 +1,4 @@
+-import { computed, onScopeDispose, ref, toValue, watch } from "vue";
++import { computed, inject, onScopeDispose, ref, toValue, watch } from "vue";
+ // src/composables/use-floating.ts
+ var clamp = (value, min, max) => Math.max(min, Math.min(value, Math.max(min, max)));
+ var opposite = {
+@@ -80,6 +80,7 @@ function collectScrollOffsets(root) {
+ * recomputed on scroll, resize and when either element changes size.
+ */
+ function useFloating(reference, floating, options) {
++	const insets = inject("dou-floating-insets", null);
+ 	const position = ref(null);
+ 	function update() {
+ 		const anchor = reference();
+@@ -89,8 +90,11 @@ function useFloating(reference, floating, options) {
+ 			if (toValue(options.open)) schedule();
+ 			return;
+ 		}
+-		const box = anchor.getBoundingClientRect();
+-		if (toValue(options.sameWidth)) target.style.minWidth = `${box.width}px`;
++		const rect = anchor.getBoundingClientRect();
++		const left = insets?.left ?? 0;
++		const width = document.documentElement.clientWidth - left - (insets?.right ?? 0);
++		const box = { x: rect.x - left, y: rect.y, width: rect.width, height: rect.height };
++		if (toValue(options.sameWidth)) target.style.minWidth = `${Math.min(box.width, Math.max(0, width - 16))}px`;
+ 		const previousAvailable = target.style.getPropertyValue("--dou-floating-available");
+ 		const savedScroll = previousAvailable ? collectScrollOffsets(target) : null;
+ 		if (previousAvailable) target.style.removeProperty("--dou-floating-available");
+@@ -101,7 +105,7 @@ function useFloating(reference, floating, options) {
+ 			padding: 8,
+ 			flip: true,
+ 			viewport: {
+-				width: document.documentElement.clientWidth,
++				width,
+ 				height: document.documentElement.clientHeight
+ 			}
+ 		};
+@@ -172,7 +176,7 @@ function useFloating(reference, floating, options) {
+ 		update();
+ 		start();
+ 	}, { flush: "post" });
+-	watch([() => toValue(options.placement), () => toValue(options.offset)], () => update(), { flush: "post" });
++	watch([() => toValue(options.placement), () => toValue(options.offset), () => insets?.left, () => insets?.right], () => update(), { flush: "post" });
+ 	onScopeDispose(stop);
+ 	return {
+ 		style: computed(() => {
+@@ -180,7 +184,7 @@ function useFloating(reference, floating, options) {
+ 			return {
+ 				position: "fixed",
+ 				top: `${y}px`,
+-				left: `${x}px`,
++				left: `${x + (insets?.left ?? 0)}px`,
+ 				"--dou-floating-available": available === void 0 ? void 0 : `${available}px`
+ 			};
+ 		}),
