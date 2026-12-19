@@ -130,21 +130,34 @@ async function threadOf(projectId: string, threadId: string): Promise<ThreadView
   return threads.find((thread) => thread.id === threadId) ?? null
 }
 
+// Only retain tags while looking up their titles. A newer event supersedes the lookup.
+const pendingTitles = new Map<string, number>()
+
+function canNotifyLocally(): boolean {
+  if (isWebPushActiveForDevice()) return false
+  if (!notifications.enabled || !supported() || Notification.permission !== 'granted') return false
+  return document.visibilityState !== 'visible' || !document.hasFocus()
+}
+
 /**
  * Tell the user, while the page is out of sight, that something needs them or finished.
  * One notification per thread at a time: a newer one replaces it.
  */
 export function notifyAbout(event: AnyStoredEvent) {
-  // When this device already has an active server-side Web Push subscription, let the
-  // Service Worker show the notification instead of duplicating it locally.
-  if (isWebPushActiveForDevice()) return
-  if (!notifications.enabled || !supported() || Notification.permission !== 'granted') return
-  if (document.visibilityState === 'visible' && document.hasFocus()) return
+  if (!canNotifyLocally()) return
   const project = state.projects.find((p) => p.id === event.projectId)
   const reason = reasonOf(event, project?.coordinatorId)
   if (!reason) return
   void (async () => {
-    const thread = reason.threadId ? await threadOf(event.projectId, reason.threadId) : null
+    const tag = `ariadne:${reason.threadId ?? event.projectId}`
+    let thread: ThreadView | null = null
+    if (reason.threadId) {
+      pendingTitles.set(tag, event.seq)
+      thread = await threadOf(event.projectId, reason.threadId)
+      if (pendingTitles.get(tag) !== event.seq) return
+      pendingTitles.delete(tag)
+      if (!canNotifyLocally()) return
+    }
     const where = [
       project?.name,
       thread?.title ?? (reason.threadId ? null : t('coordinator.title')),
@@ -154,13 +167,14 @@ export function notifyAbout(event: AnyStoredEvent) {
     const notification = new Notification(`${reason.title} · ${where}`, {
       body: reason.body.slice(0, 200),
       icon: '/icons/icon-192.png',
-      tag: `ariadne:${reason.threadId ?? event.projectId}`,
+      tag,
     })
     notification.addEventListener('click', () => {
       window.focus()
       notification.close()
       void (async () => {
         if (state.currentId !== event.projectId) await openProject(event.projectId)
+        if (state.currentId !== event.projectId) return
         if (reason.threadId) await openThread(reason.threadId)
       })()
     })

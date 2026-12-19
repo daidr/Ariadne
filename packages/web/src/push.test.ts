@@ -158,6 +158,33 @@ describe('Service Worker parsePushPayload', () => {
 })
 
 describe('navigateToNotificationTarget', () => {
+  test.each(['thr_a', undefined])(
+    'ignores a superseded project switch for %s',
+    async (threadId) => {
+      let current = 'b'
+      const gate = Promise.withResolvers<void>()
+      const actions = {
+        currentProjectId: () => current,
+        hasFullView: () => true,
+        openProject: (id: string) => {
+          current = id
+          return gate.promise
+        },
+        openThread: vi.fn(async () => {}),
+        closeFull: vi.fn(),
+        openCoordinator: vi.fn(),
+      }
+      const click = navigateToNotificationTarget({ projectId: 'a', threadId }, actions)
+      expect(current).toBe('a')
+      current = 'b'
+      gate.resolve()
+      await click
+      expect(actions.closeFull).not.toHaveBeenCalled()
+      expect(actions.openThread).not.toHaveBeenCalled()
+      expect(actions.openCoordinator).not.toHaveBeenCalled()
+    },
+  )
+
   test('switches back to coordinator and closes fullscreen when clicking current project coordinator notification', async () => {
     let full = true
     const calls: string[] = []

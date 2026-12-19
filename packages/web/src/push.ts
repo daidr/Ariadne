@@ -325,6 +325,7 @@ export async function navigateToNotificationTarget(
   const { projectId, threadId } = target
   if (projectId && actions.currentProjectId() !== projectId) {
     await actions.openProject(projectId)
+    if (actions.currentProjectId() !== projectId) return
   }
   if (threadId) {
     if (actions.hasFullView()) actions.closeFull()
