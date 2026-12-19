@@ -30,7 +30,7 @@ export function useMentions(
   const files = ref<string[]>([])
 
   // One word per thread or artifact; a title used twice gets a short tail of its id.
-  const named = computed(() => {
+  const entries = computed(() => {
     const used = new Set<string>()
     const unique = (title: string, id: string) => {
       let value = handleOf(title)
@@ -39,7 +39,7 @@ export function useMentions(
       return value
     }
     const self = conversationId()
-    return [
+    const named = [
       ...(state.detail?.threads ?? [])
         // Archived threads are out of the way here too; the thread list still has them.
         .filter((thread) => thread.id !== self && !thread.archived)
@@ -62,45 +62,54 @@ export function useMentions(
         mention: { kind: 'artifact' as const, id: artifact.id },
       })),
     ]
-  })
-
-  const options = computed<ChatInputOption[]>(() => [
-    ...named.value.map((item) => item.option),
-    ...files.value.map((path) => {
+    // DouChatInput inserts the value verbatim. Keep both tokens usable in one message.
+    const paths = files.value.map((path) => {
+      let value = path
+      while (used.has(value)) value = './' + value
+      used.add(value)
       const slash = path.lastIndexOf('/')
       return {
-        value: path,
-        label: path.slice(slash + 1),
-        ...(slash > 0 ? { description: path.slice(0, slash) } : {}),
-        icon: fileIconOf(path.split('.').at(-1) ?? ''),
+        option: {
+          value,
+          label: path.slice(slash + 1),
+          ...(slash > 0 ? { description: path.slice(0, slash) } : {}),
+          icon: fileIconOf(path.split('.').at(-1) ?? ''),
+        },
+        mention: { kind: 'file' as const, path },
       }
-    }),
-  ])
+    })
+    return [...named, ...paths]
+  })
+  const options = computed<ChatInputOption[]>(() => entries.value.map((item) => item.option))
 
   // Files are asked for as the query changes, a moment after typing stops.
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let asked = ''
-  watch(draft, (text) => {
-    const query = mentionQuery(text, caret())
-    const projectId = state.detail?.project.id
-    const id = conversationId()
-    clearTimeout(timer)
-    if (query === null || !projectId || !id) return
-    if (`${id}\0${query}` === asked) return
-    timer = setTimeout(async () => {
-      asked = `${id}\0${query}`
-      try {
-        const { files: found } = await api.mentionFiles(projectId, id, query)
-        if (asked === `${id}\0${query}`) files.value = found
-      } catch {
-        files.value = []
-      }
-    }, 150)
-  })
+  watch(
+    [
+      () => mentionQuery(draft.value, caret()),
+      () => state.detail?.project.id,
+      conversationId,
+    ] as const,
+    ([query, projectId, id], _, onCleanup) => {
+      if (query == null || !projectId || !id) return
+      let current = true
+      const timer = setTimeout(async () => {
+        try {
+          const { files: found } = await api.mentionFiles(projectId, id, query)
+          if (current) files.value = found
+        } catch {
+          if (current) files.value = []
+        }
+      }, 150)
+      onCleanup(() => {
+        current = false
+        clearTimeout(timer)
+      })
+    },
+  )
 
   function pick(option: ChatInputOption) {
-    const item = named.value.find((entry) => entry.option.value === option.value)
-    picked.set(option.value, item ? item.mention : { kind: 'file', path: option.value })
+    const item = entries.value.find((entry) => entry.option.value === option.value)
+    if (item) picked.set(option.value, item.mention)
   }
 
   /** The picked mentions still in `text`, once each. */
@@ -112,8 +121,11 @@ export function useMentions(
       .map(([, mention]) => mention)
   }
 
-  /** Once a message is sent, the next one starts with nothing picked. */
-  const reset = () => picked.clear()
+  function reset() {
+    const previous = new Map(picked)
+    picked.clear()
+    return () => previous.forEach((mention, key) => picked.set(key, mention))
+  }
 
   return { options, pick, inText, reset }
 }

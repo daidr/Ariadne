@@ -151,6 +151,9 @@ const composer = props.threadId
   : projectId
     ? coordinatorComposerFor(projectId)
     : null
+const conversationId = computed(() =>
+  props.threadId ? props.threadId : (state.detail?.project.coordinatorId ?? null),
+)
 const draft = composer?.draft ?? ref('')
 const attachments = useAttachments(() => state.detail?.project.id ?? null, composer?.files)
 const excerpts = composer?.excerpts ?? ref<MessageExcerpt[]>([])
@@ -184,6 +187,7 @@ const canSubmit = computed(
     !excerptEditor.value?.editing,
 )
 // `@` offers threads, artifacts and files; what was picked goes with the message.
+const input = useTemplateRef<{ focus: () => void; textarea: HTMLTextAreaElement | null }>('input')
 const mentions = useMentions(
   draft,
   () => input.value?.textarea?.selectionStart ?? draft.value.length,
@@ -221,9 +225,6 @@ function openAttachment(message: MessageView, file: ChatAttachment) {
 const blank = emptyConversation()
 const view = computed(() =>
   props.threadId ? (state.threads[props.threadId] ?? blank) : state.coordinator,
-)
-const conversationId = computed(() =>
-  props.threadId ? props.threadId : (state.detail?.project.coordinatorId ?? null),
 )
 /** The source the user allowed this thread alone on the card of that ask, while it has it. */
 const ownReference = (attentionId: string) =>
@@ -864,13 +865,17 @@ async function submit(value: string) {
   const files = attachments.take()
   const selected = excerpts.value
   excerpts.value = []
+  // The next draft can already have picks by the time this request settles.
+  const references = [...mentions.inText(value), ...skills.inText(value)]
+  const restoreMentions = mentions.reset()
+  const restoreSkills = skills.reset()
   const request = sendMessage(
     id,
     value,
     {
       attachments: files.attachments,
       ...(selected.length ? { excerpts: selected } : {}),
-      mentions: [...mentions.inText(value), ...skills.inText(value)],
+      mentions: references,
     },
     { attachments: files.previews },
   )
@@ -878,12 +883,11 @@ async function submit(value: string) {
   const sent = await request
   files.settle(sent)
   if (!sent && selected.length) excerpts.value = [...selected, ...excerpts.value]
-  if (sent) {
-    mentions.reset()
-    skills.reset()
+  if (!sent && !draft.value) {
+    draft.value = value
+    restoreMentions()
+    restoreSkills()
   }
-  // Not sent: the text comes back too, unless something new was typed meanwhile.
-  if (!sent && !draft.value) draft.value = value
 }
 
 function stop() {
@@ -915,7 +919,6 @@ watch(working, (busy) => {
 onBeforeUnmount(() => clearTimeout(disarm))
 
 // The keyboard reaches this conversation: `/` puts the caret in its input, Escape stops it.
-const input = useTemplateRef<{ focus: () => void; textarea: HTMLTextAreaElement | null }>('input')
 const kind = props.threadId ?? 'coordinator'
 watchEffect(
   (cleanup) => {

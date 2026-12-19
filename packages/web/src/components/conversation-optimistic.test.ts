@@ -84,9 +84,39 @@ describe('ConversationPanel optimistic user messages', () => {
   })
 
   afterEach(() => {
+    coordinatorComposerFor('prj_1').mentions.clear()
+    coordinatorComposerFor('prj_1').skills.clear()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
     state.pendingMessages = {}
+  })
+
+  test('confirming the previous send preserves the next draft’s references', async () => {
+    const ack = Promise.withResolvers<{ message: MessageView }>()
+    const post = vi
+      .spyOn(api, 'postMessage')
+      .mockReturnValueOnce(ack.promise)
+      .mockResolvedValue({ message: makeMessage('two', '@doc /review') })
+    const wrapper = mount(ConversationPanel, { attachTo: document.body })
+    try {
+      const textarea = wrapper.get('textarea')
+      await textarea.setValue('first')
+      await textarea.trigger('keydown', { key: 'Enter' })
+      const composer = coordinatorComposerFor('prj_1')
+      composer.mentions.set('doc', { kind: 'file', path: 'doc' })
+      composer.skills.add('review')
+      await textarea.setValue('@doc /review')
+      ack.resolve({ message: makeMessage('one', 'first') })
+      await flushPromises()
+      await textarea.trigger('keydown', { key: 'Enter' })
+      await flushPromises()
+      expect(post.mock.calls[1]?.[3]?.mentions).toEqual([
+        { kind: 'file', path: 'doc' },
+        { kind: 'skill', name: 'review' },
+      ])
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   test('renders immediately while sending and reuses the same DOM node on confirmation', async () => {
@@ -338,7 +368,10 @@ describe('ConversationPanel optimistic user messages', () => {
 
     const wrapper = mount(ConversationPanel, { attachTo: document.body })
     const textarea = wrapper.get('textarea')
-    await textarea.setValue('会发送失败的消息')
+    const composer = coordinatorComposerFor('prj_1')
+    composer.mentions.set('doc', { kind: 'file', path: 'doc' })
+    composer.skills.add('review')
+    await textarea.setValue('@doc /review')
     await textarea.trigger('keydown', { key: 'Enter' })
     await nextTick()
 
@@ -350,7 +383,9 @@ describe('ConversationPanel optimistic user messages', () => {
     await nextTick()
 
     expect(wrapper.findAll('[data-message-id]')).toHaveLength(0)
-    expect((textarea.element as HTMLTextAreaElement).value).toBe('会发送失败的消息')
+    expect((textarea.element as HTMLTextAreaElement).value).toBe('@doc /review')
+    expect(composer.mentions.get('doc')).toEqual({ kind: 'file', path: 'doc' })
+    expect(composer.skills.has('review')).toBe(true)
 
     wrapper.unmount()
   })

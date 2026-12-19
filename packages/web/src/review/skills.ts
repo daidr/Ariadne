@@ -17,10 +17,12 @@ export function useSkills(
 ) {
   const skills = ref<SkillView[]>([])
 
+  let latest = 0
   async function read(id: string) {
+    const request = ++latest
     try {
       const { skills: found } = await api.getSkills(id)
-      if (conversationId() === id) skills.value = found
+      if (request === latest && conversationId() === id) skills.value = found
     } catch {
       // No skills to offer; snippets still are.
     }
@@ -68,7 +70,11 @@ export function useSkills(
       .map((name) => ({ kind: 'skill' as const, name }))
   }
 
-  const reset = () => picked.clear()
+  function reset() {
+    const previous = [...picked]
+    picked.clear()
+    return () => previous.forEach((name) => picked.add(name))
+  }
 
   return { options, pick, inText, reset }
 }
