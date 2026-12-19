@@ -504,6 +504,48 @@ describe('ConnectRPC EventService.StreamEvents client', () => {
     wrapper.unmount()
   })
 
+  test('a lost restart response preserves the pushed waiting phase and cancellation', async () => {
+    const ready: UpdateStatus = {
+      version: '1.0.0',
+      preferences: { channel: 'stable', automatic: false },
+      canInstall: true,
+      canRestart: true,
+      activeTurns: 1,
+      state: 'ready',
+      downloadPercent: 0,
+      release: null,
+    }
+    const response = Promise.withResolvers<UpdateStatus>()
+    vi.spyOn(api, 'updateStatus').mockResolvedValue(ready)
+    vi.spyOn(api, 'restartToApplyUpdate').mockReturnValue(response.promise)
+    const cancel = vi.spyOn(api, 'cancelRestart').mockResolvedValue(ready)
+    let updates!: ReturnType<typeof useUpdatesSettings>
+    const wrapper = mount(
+      defineComponent({
+        setup() {
+          updates = useUpdatesSettings()
+          return () => h('div')
+        },
+      }),
+    )
+    try {
+      await flushPromises()
+      updates.restart()
+      applyUpdateStatus({ ...ready, restarting: true, restartPhase: 'waiting_idle' })
+      response.reject(new Error('response lost'))
+      await flushPromises()
+      expect(updates.pending.value).toBeNull()
+      expect(updates.restartPhase.value).toBe('waiting_idle')
+      expect(state.updateStatus?.restartPhase).toBe('waiting_idle')
+      updates.cancelRestart()
+      await flushPromises()
+      expect(cancel).toHaveBeenCalledTimes(1)
+      expect(updates.restarting.value).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   test('useUpdatesSettings triggers safe restart and cancelRestart when ready', async () => {
     const readyStatus: UpdateStatus = {
       version: '1.0.0',

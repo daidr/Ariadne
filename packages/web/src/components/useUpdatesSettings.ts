@@ -112,7 +112,7 @@ export function useUpdatesSettings() {
             cause.status !== 499
           if (isBusinessError) {
             error.value = tm(cause.localized)
-          } else if (status.value) {
+          } else if (status.value && pushGeneration === startedPushGeneration) {
             const next: UpdateStatus = {
               ...status.value,
               restarting: true,
