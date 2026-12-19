@@ -289,6 +289,39 @@ describe('Shiki Web Worker pool', () => {
     pool.dispose()
   })
 
+  test.each([
+    ['low', 'older', 'newer'],
+    ['normal', 'newer', 'older'],
+    ['high', 'newer', 'older'],
+  ] as const)(
+    'compares an incoming %s task with a full normal queue',
+    async (priority, kept, dropped) => {
+      const worker = new FakeWorkerPort()
+      const pool = createShikiWorkerPool({
+        maxWorkers: 1,
+        maxQueueSize: 1,
+        createWorker: () => worker,
+      })
+      try {
+        const running = pool.highlight('busy', 'ts')
+        const tasks = {
+          older: pool.highlight('older', 'ts'),
+          newer: pool.highlight('newer', 'ts', { priority }),
+        }
+        expect(pool.stats()).toMatchObject({ queuedTasks: 1, inFlightTasks: 2 })
+        worker.emitMessage({ id: worker.received[0]!.id, ok: true, html: 'busy' })
+        expect(await running).toBe('busy')
+        expect(worker.received[1]!.code).toBe(kept)
+        expect(await tasks[dropped]).toBe('')
+        worker.emitMessage({ id: worker.received[1]!.id, ok: true, html: kept })
+        expect(await tasks[kept]).toBe(kept)
+        expect(pool.stats()).toMatchObject({ queuedTasks: 0, inFlightTasks: 0 })
+      } finally {
+        pool.dispose()
+      }
+    },
+  )
+
   test('cancels queued tasks via AbortSignal without affecting other deduplicated waiters', async () => {
     const workers: FakeWorkerPort[] = []
     const pool = createShikiWorkerPool({

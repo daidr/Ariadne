@@ -379,7 +379,7 @@ export function createShikiWorkerPool(options: ShikiWorkerPoolOptions = {}): Shi
     return bestIndex
   }
 
-  /** Evict the stalest lowest-priority task when the queue reaches capacity. */
+  /** Evict the stalest lowest-priority task when the queue exceeds capacity. */
   function evictStalestTask(): void {
     let victimIndex = -1
     let victim: TaskRecord | null = null
@@ -513,10 +513,6 @@ export function createShikiWorkerPool(options: ShikiWorkerPoolOptions = {}): Shi
       return attachWaiter(existing, signal)
     }
 
-    if (queue.length >= maxQueueSize) {
-      evictStalestTask()
-    }
-
     const task: TaskRecord = {
       id: 0,
       cacheKey,
@@ -532,6 +528,8 @@ export function createShikiWorkerPool(options: ShikiWorkerPoolOptions = {}): Shi
     inFlight.set(cacheKey, task)
     queue.push(task)
     const promise = attachWaiter(task, signal)
+    // Include the incoming task in eviction and settle its waiter if it loses.
+    if (queue.length > maxQueueSize) evictStalestTask()
     pump()
     return promise
   }
