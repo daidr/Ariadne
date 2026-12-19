@@ -1,5 +1,10 @@
 # 更新日志
 
+## 0.1.0-alpha.34 (2026-12-19)
+
+- fix: 修复 Codex 回放长会话时把历史工具调用计入当前轮次的问题
+- Merge pull request #319 from daidr/release/alpha
+
 ## 0.1.0-alpha.33 (2026-12-19)
 
 - test: 隔离前端组件测试的本机 RPC 请求，按消息 ID 定位摘录
