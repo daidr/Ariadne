@@ -95,6 +95,8 @@ import {
 } from './rpc'
 import {
   domain2Api,
+  fromProtoProjectOrder,
+  type ProjectOrder,
   type IssueCommentView,
   type GetPulseParams,
   type IssueDetailView,
@@ -1026,6 +1028,7 @@ export const api = {
     return { ok: response.ok }
   },
   listProjects: (ids: readonly string[] = []) => domain2Api.listProjects(ids),
+  saveProjectOrder: domain2Api.saveProjectOrder,
   listAllNeedsMe: () => domain2Api.listAllNeedsMe(),
   /**
    * A new project, with where its files are and the sources it only reads; each is
@@ -1993,6 +1996,7 @@ export function followEvents(
   onDraft?: (update: DraftUpdate) => void,
   onUpdateStatus?: (status: UpdateStatus) => void,
   onStatusBar?: (update: StatusBarUpdate) => void,
+  onProjectOrder?: (order: ProjectOrder) => void,
 ): () => void {
   let lastSeq = afterSeq
   let controller: AbortController | null = null
@@ -2115,6 +2119,9 @@ export function followEvents(
               break
             case 'statusBar':
               onStatusBar?.(fromProtoStatusBarUpdate(frame.payload.value))
+              break
+            case 'projectOrder':
+              onProjectOrder?.(fromProtoProjectOrder(frame.payload.value))
               break
           }
         }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -266,6 +267,12 @@ func (store *Store) ForgetProject(project string) error {
 	return store.update(func(config Object) error {
 		delete(object(config["projectEnv"]), project)
 		delete(object(config["sourceSecrets"]), project)
+		order := projectOrder(config)
+		if i := slices.Index(order.IDs, project); i >= 0 {
+			order.IDs = slices.Delete(order.IDs, i, i+1)
+			order.Revision++
+			config["projectOrder"] = order
+		}
 		return nil
 	})
 }

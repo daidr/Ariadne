@@ -5,6 +5,7 @@ import {
   BackgroundCommandViewSchema,
   LiveCommandSchema,
   LiveCommandUpdateSchema,
+  ProjectOrderSchema,
   ReplyDraftSchema,
   ReplyDraftUpdateSchema,
   StoredEventSchema,
@@ -38,6 +39,12 @@ describe('ConnectRPC EventService.StreamEvents client', () => {
     const frames: StreamEventsResponse[] = [
       create(StreamEventsResponseSchema, {
         payload: { case: 'ready', value: create(StreamReadySchema, { lastSeq: 10n }) },
+      }),
+      create(StreamEventsResponseSchema, {
+        payload: {
+          case: 'projectOrder',
+          value: create(ProjectOrderSchema, { ids: ['b', 'a'], revision: 3n }),
+        },
       }),
       create(StreamEventsResponseSchema, {
         payload: {
@@ -145,6 +152,7 @@ describe('ConnectRPC EventService.StreamEvents client', () => {
     const onBackground = vi.fn()
     const onDraft = vi.fn()
     const onUpdateStatus = vi.fn()
+    const onProjectOrder = vi.fn()
 
     const stop = followEvents(
       10,
@@ -155,6 +163,8 @@ describe('ConnectRPC EventService.StreamEvents client', () => {
       onBackground,
       onDraft,
       onUpdateStatus,
+      undefined,
+      onProjectOrder,
     )
 
     await flushPromises()
@@ -162,6 +172,7 @@ describe('ConnectRPC EventService.StreamEvents client', () => {
 
     expect(statuses).toEqual(['open'])
     expect(onOpen).toHaveBeenCalledTimes(1)
+    expect(onProjectOrder).toHaveBeenCalledWith({ ids: ['b', 'a'], revision: 3 })
     expect(events).toEqual([
       {
         seq: 11,

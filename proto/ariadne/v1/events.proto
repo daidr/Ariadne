@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package ariadne.v1;
 
+import "ariadne/v1/projects.proto";
 import "ariadne/v1/statusbar.proto";
 import "ariadne/v1/threads.proto";
 import "ariadne/v1/updates.proto";
@@ -40,6 +41,8 @@ message StreamEventsResponse {
     UpdateStatus update_status = 7;
     // Transient rendered status bar items snapshot for a conversation.
     StatusBarUpdate status_bar = 8;
+    // Shared project list order on connect and after reordering.
+    ProjectOrder project_order = 9;
   }
 }
 

@@ -58,6 +58,18 @@ func (h *eventServiceHandler) StreamEvents(
 		})
 	}
 	var drafts draftStreamTracker
+	sendProjectOrder := func() error {
+		if project != "" {
+			return nil
+		}
+		order := h.api.projectOrder()
+		if order.GetRevision() == 0 {
+			return nil
+		}
+		return send(&ariadnev1.StreamEventsResponse{
+			Payload: &ariadnev1.StreamEventsResponse_ProjectOrder{ProjectOrder: order},
+		})
+	}
 
 	err := realtime.Stream(ctx, h.api.options.Repository.Store, h.api.hub, realtime.StreamOptions{
 		AfterSeq:  after,
@@ -65,11 +77,14 @@ func (h *eventServiceHandler) StreamEvents(
 		Initial:   h.api.state.Snapshots(project),
 	}, realtime.StreamSink{
 		OnReady: func(lastSeq int64) error {
-			return send(&ariadnev1.StreamEventsResponse{
+			if err := send(&ariadnev1.StreamEventsResponse{
 				Payload: &ariadnev1.StreamEventsResponse_Ready{
 					Ready: &ariadnev1.StreamReady{LastSeq: lastSeq},
 				},
-			})
+			}); err != nil {
+				return err
+			}
+			return sendProjectOrder()
 		},
 		OnHeartbeat: func() error {
 			return send(&ariadnev1.StreamEventsResponse{
@@ -95,6 +110,9 @@ func (h *eventServiceHandler) StreamEvents(
 			})
 		},
 		OnUpdate: func(item realtime.Update) error {
+			if item.Kind == "projectOrder" {
+				return sendProjectOrder()
+			}
 			msg, ok, commit := toProtoRealtimeUpdateWithDrafts(item, &drafts)
 			if !ok {
 				return nil

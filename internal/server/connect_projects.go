@@ -65,9 +65,53 @@ func (s *projectService) ListProjects(
 	for _, project := range projects {
 		out = append(out, toProtoProjectView(project))
 	}
-	return connect.NewResponse(&ariadnev1.ListProjectsResponse{
-		Projects: out,
-		LastSeq:  seq,
+	result := &ariadnev1.ListProjectsResponse{Projects: out, LastSeq: seq}
+	if len(ids) == 0 {
+		result.Order = s.api.projectOrder()
+	}
+	return connect.NewResponse(result), nil
+}
+
+func (api *API) projectOrder() *ariadnev1.ProjectOrder {
+	if api.options.Settings == nil {
+		return nil
+	}
+	order := api.options.Settings.ProjectOrder()
+	return &ariadnev1.ProjectOrder{Ids: order.IDs, Revision: order.Revision}
+}
+
+func (s *projectService) SaveProjectOrder(
+	ctx context.Context,
+	req *connect.Request[ariadnev1.SaveProjectOrderRequest],
+) (*connect.Response[ariadnev1.SaveProjectOrderResponse], error) {
+	store := s.api.options.Settings
+	if store == nil {
+		return nil, badInput("settings")
+	}
+	ids := req.Msg.Ids
+	if len(ids) == 0 {
+		return nil, badInput("ids")
+	}
+	remaining, err := s.api.options.Repository.ProjectIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if !remaining[id] {
+			return nil, badInput("ids")
+		}
+		delete(remaining, id)
+	}
+	order, err := store.SaveProjectOrder(ids, req.Msg.OnlyIfUnset)
+	if err != nil {
+		return nil, err
+	}
+	// Queue a single invalidation, not a copy of the list for every drag.
+	if err := s.api.hub.Publish(realtime.Update{Kind: "projectOrder", Value: struct{}{}}); err != nil {
+		s.api.report(err)
+	}
+	return connect.NewResponse(&ariadnev1.SaveProjectOrderResponse{
+		Order: &ariadnev1.ProjectOrder{Ids: order.IDs, Revision: order.Revision},
 	}), nil
 }
 

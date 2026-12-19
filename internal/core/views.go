@@ -811,6 +811,19 @@ func (reader Reader) ListProjects(ctx context.Context) (result []ProjectView, er
 	return reader.listProjects(ctx, "", "SELECT * FROM projects ORDER BY updated_at DESC")
 }
 
+// ProjectIDs checks membership without computing usage or attention summaries.
+func (reader Reader) ProjectIDs(ctx context.Context) (map[string]bool, error) {
+	rows, err := records(ctx, reader.DB, "SELECT id FROM projects")
+	if err != nil {
+		return nil, err
+	}
+	ids := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		ids[row.text("id")] = true
+	}
+	return ids, nil
+}
+
 func (reader Reader) ListProjectsByID(ctx context.Context, ids []string) ([]ProjectView, error) {
 	values, err := json.Marshal(ids)
 	if err != nil {

@@ -78,6 +78,7 @@ import {
   type PlanView as ProtoPlanView,
   type ProjectAskBlock,
   type ProjectDetected as ProtoProjectDetected,
+  type ProjectOrder as ProtoProjectOrder,
   type ProjectFormValue,
   type ProjectSettings as ProtoProjectSettings,
   type ProjectSettingsView as ProtoProjectSettingsView,
@@ -119,6 +120,15 @@ export interface SourceInputData {
   kind: string
   settings: Record<string, unknown>
   hosting?: { kind: string; settings: Record<string, unknown> } | null
+}
+
+export interface ProjectOrder {
+  ids: string[]
+  revision: number
+}
+
+export function fromProtoProjectOrder(order: ProtoProjectOrder): ProjectOrder {
+  return { ids: order.ids, revision: Number(order.revision) }
 }
 
 export interface ProjectSettingsDataView {
@@ -1367,12 +1377,18 @@ export function createDomain2Api(transport: Transport = rpcTransport) {
     // ---- Projects ----
     async listProjects(
       ids: readonly string[] = [],
-    ): Promise<{ projects: ProjectView[]; lastSeq: number }> {
+    ): Promise<{ projects: ProjectView[]; lastSeq: number; order?: ProjectOrder }> {
       const response = await clients.projects.listProjects({ ids: [...ids] })
       return {
         projects: response.projects.map(fromProtoProjectView),
         lastSeq: Number(response.lastSeq),
+        ...(response.order && { order: fromProtoProjectOrder(response.order) }),
       }
+    },
+
+    async saveProjectOrder(ids: string[], onlyIfUnset = false): Promise<ProjectOrder> {
+      const response = await clients.projects.saveProjectOrder({ ids, onlyIfUnset })
+      return fromProtoProjectOrder(requireField(response.order, 'order'))
     },
 
     async listAllNeedsMe(): Promise<AllNeedsMeResult> {

@@ -4373,9 +4373,11 @@ func (x *ListProjectsRequest) GetIds() []string {
 }
 
 type ListProjectsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Projects      []*ProjectView         `protobuf:"bytes,1,rep,name=projects,proto3" json:"projects,omitempty"`
-	LastSeq       int64                  `protobuf:"varint,2,opt,name=last_seq,json=lastSeq,proto3" json:"last_seq,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Projects []*ProjectView         `protobuf:"bytes,1,rep,name=projects,proto3" json:"projects,omitempty"`
+	LastSeq  int64                  `protobuf:"varint,2,opt,name=last_seq,json=lastSeq,proto3" json:"last_seq,omitempty"`
+	// Only present for a full list, never on a partial project refresh.
+	Order         *ProjectOrder `protobuf:"bytes,3,opt,name=order,proto3" json:"order,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4422,6 +4424,13 @@ func (x *ListProjectsResponse) GetLastSeq() int64 {
 		return x.LastSeq
 	}
 	return 0
+}
+
+func (x *ListProjectsResponse) GetOrder() *ProjectOrder {
+	if x != nil {
+		return x.Order
+	}
+	return nil
 }
 
 type GetProjectRequest struct {
@@ -7045,6 +7054,156 @@ func (x *GetUsageResponse) GetGroups() []*UsageGroup {
 	return nil
 }
 
+type ProjectOrder struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Ids   []string               `protobuf:"bytes,1,rep,name=ids,proto3" json:"ids,omitempty"`
+	// Zero until the first manual reorder or import from browser storage.
+	Revision      int64 `protobuf:"varint,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectOrder) Reset() {
+	*x = ProjectOrder{}
+	mi := &file_ariadne_v1_projects_proto_msgTypes[95]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectOrder) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectOrder) ProtoMessage() {}
+
+func (x *ProjectOrder) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_projects_proto_msgTypes[95]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectOrder.ProtoReflect.Descriptor instead.
+func (*ProjectOrder) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_projects_proto_rawDescGZIP(), []int{95}
+}
+
+func (x *ProjectOrder) GetIds() []string {
+	if x != nil {
+		return x.Ids
+	}
+	return nil
+}
+
+func (x *ProjectOrder) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+type SaveProjectOrderRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Ids   []string               `protobuf:"bytes,1,rep,name=ids,proto3" json:"ids,omitempty"`
+	// Import legacy browser preferences without replacing a newer server order.
+	OnlyIfUnset   bool `protobuf:"varint,2,opt,name=only_if_unset,json=onlyIfUnset,proto3" json:"only_if_unset,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SaveProjectOrderRequest) Reset() {
+	*x = SaveProjectOrderRequest{}
+	mi := &file_ariadne_v1_projects_proto_msgTypes[96]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SaveProjectOrderRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SaveProjectOrderRequest) ProtoMessage() {}
+
+func (x *SaveProjectOrderRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_projects_proto_msgTypes[96]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SaveProjectOrderRequest.ProtoReflect.Descriptor instead.
+func (*SaveProjectOrderRequest) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_projects_proto_rawDescGZIP(), []int{96}
+}
+
+func (x *SaveProjectOrderRequest) GetIds() []string {
+	if x != nil {
+		return x.Ids
+	}
+	return nil
+}
+
+func (x *SaveProjectOrderRequest) GetOnlyIfUnset() bool {
+	if x != nil {
+		return x.OnlyIfUnset
+	}
+	return false
+}
+
+type SaveProjectOrderResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Order         *ProjectOrder          `protobuf:"bytes,1,opt,name=order,proto3" json:"order,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SaveProjectOrderResponse) Reset() {
+	*x = SaveProjectOrderResponse{}
+	mi := &file_ariadne_v1_projects_proto_msgTypes[97]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SaveProjectOrderResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SaveProjectOrderResponse) ProtoMessage() {}
+
+func (x *SaveProjectOrderResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_projects_proto_msgTypes[97]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SaveProjectOrderResponse.ProtoReflect.Descriptor instead.
+func (*SaveProjectOrderResponse) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_projects_proto_rawDescGZIP(), []int{97}
+}
+
+func (x *SaveProjectOrderResponse) GetOrder() *ProjectOrder {
+	if x != nil {
+		return x.Order
+	}
+	return nil
+}
+
 var File_ariadne_v1_projects_proto protoreflect.FileDescriptor
 
 const file_ariadne_v1_projects_proto_rawDesc = "" +
@@ -7484,10 +7643,11 @@ const file_ariadne_v1_projects_proto_rawDesc = "" +
 	"\fproject_name\x18\a \x01(\tR\vprojectNameB\b\n" +
 	"\x06_where\"'\n" +
 	"\x13ListProjectsRequest\x12\x10\n" +
-	"\x03ids\x18\x01 \x03(\tR\x03ids\"j\n" +
+	"\x03ids\x18\x01 \x03(\tR\x03ids\"\x9a\x01\n" +
 	"\x14ListProjectsResponse\x123\n" +
 	"\bprojects\x18\x01 \x03(\v2\x17.ariadne.v1.ProjectViewR\bprojects\x12\x1d\n" +
-	"\blast_seq\x18\x02 \x01(\x03B\x020\x02R\alastSeq\"H\n" +
+	"\blast_seq\x18\x02 \x01(\x03B\x020\x02R\alastSeq\x12.\n" +
+	"\x05order\x18\x03 \x01(\v2\x18.ariadne.v1.ProjectOrderR\x05order\"H\n" +
 	"\x11GetProjectRequest\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x14\n" +
@@ -7756,10 +7916,18 @@ const file_ariadne_v1_projects_proto_rawDesc = "" +
 	"\x06models\x18\x02 \x03(\tR\x06models\x120\n" +
 	"\asummary\x18\x03 \x01(\v2\x16.ariadne.v1.UsageStatsR\asummary\x120\n" +
 	"\abuckets\x18\x04 \x03(\v2\x16.ariadne.v1.UsageStatsR\abuckets\x12.\n" +
-	"\x06groups\x18\x05 \x03(\v2\x16.ariadne.v1.UsageGroupR\x06groups2\xc4\n" +
-	"\n" +
+	"\x06groups\x18\x05 \x03(\v2\x16.ariadne.v1.UsageGroupR\x06groups\"@\n" +
+	"\fProjectOrder\x12\x10\n" +
+	"\x03ids\x18\x01 \x03(\tR\x03ids\x12\x1e\n" +
+	"\brevision\x18\x02 \x01(\x03B\x020\x02R\brevision\"O\n" +
+	"\x17SaveProjectOrderRequest\x12\x10\n" +
+	"\x03ids\x18\x01 \x03(\tR\x03ids\x12\"\n" +
+	"\ronly_if_unset\x18\x02 \x01(\bR\vonlyIfUnset\"J\n" +
+	"\x18SaveProjectOrderResponse\x12.\n" +
+	"\x05order\x18\x01 \x01(\v2\x18.ariadne.v1.ProjectOrderR\x05order2\xa3\v\n" +
 	"\x0eProjectService\x12Q\n" +
-	"\fListProjects\x12\x1f.ariadne.v1.ListProjectsRequest\x1a .ariadne.v1.ListProjectsResponse\x12W\n" +
+	"\fListProjects\x12\x1f.ariadne.v1.ListProjectsRequest\x1a .ariadne.v1.ListProjectsResponse\x12]\n" +
+	"\x10SaveProjectOrder\x12#.ariadne.v1.SaveProjectOrderRequest\x1a$.ariadne.v1.SaveProjectOrderResponse\x12W\n" +
 	"\x0eListAllNeedsMe\x12!.ariadne.v1.ListAllNeedsMeRequest\x1a\".ariadne.v1.ListAllNeedsMeResponse\x12K\n" +
 	"\n" +
 	"GetProject\x12\x1d.ariadne.v1.GetProjectRequest\x1a\x1e.ariadne.v1.GetProjectResponse\x12T\n" +
@@ -7791,7 +7959,7 @@ func file_ariadne_v1_projects_proto_rawDescGZIP() []byte {
 	return file_ariadne_v1_projects_proto_rawDescData
 }
 
-var file_ariadne_v1_projects_proto_msgTypes = make([]protoimpl.MessageInfo, 97)
+var file_ariadne_v1_projects_proto_msgTypes = make([]protoimpl.MessageInfo, 100)
 var file_ariadne_v1_projects_proto_goTypes = []any{
 	(*ProjectStringList)(nil),              // 0: ariadne.v1.ProjectStringList
 	(*ProjectUsageTotals)(nil),             // 1: ariadne.v1.ProjectUsageTotals
@@ -7888,21 +8056,24 @@ var file_ariadne_v1_projects_proto_goTypes = []any{
 	(*UsageStats)(nil),                     // 92: ariadne.v1.UsageStats
 	(*UsageGroup)(nil),                     // 93: ariadne.v1.UsageGroup
 	(*GetUsageResponse)(nil),               // 94: ariadne.v1.GetUsageResponse
-	nil,                                    // 95: ariadne.v1.ProjectUsageTotals.CostEntry
-	nil,                                    // 96: ariadne.v1.GetFileSourcesResponse.SecretsSetEntry
-	(*structpb.Struct)(nil),                // 97: google.protobuf.Struct
+	(*ProjectOrder)(nil),                   // 95: ariadne.v1.ProjectOrder
+	(*SaveProjectOrderRequest)(nil),        // 96: ariadne.v1.SaveProjectOrderRequest
+	(*SaveProjectOrderResponse)(nil),       // 97: ariadne.v1.SaveProjectOrderResponse
+	nil,                                    // 98: ariadne.v1.ProjectUsageTotals.CostEntry
+	nil,                                    // 99: ariadne.v1.GetFileSourcesResponse.SecretsSetEntry
+	(*structpb.Struct)(nil),                // 100: google.protobuf.Struct
 }
 var file_ariadne_v1_projects_proto_depIdxs = []int32{
-	95,  // 0: ariadne.v1.ProjectUsageTotals.cost:type_name -> ariadne.v1.ProjectUsageTotals.CostEntry
-	97,  // 1: ariadne.v1.ProjectSourcePart.settings:type_name -> google.protobuf.Struct
-	97,  // 2: ariadne.v1.ProjectSource.settings:type_name -> google.protobuf.Struct
+	98,  // 0: ariadne.v1.ProjectUsageTotals.cost:type_name -> ariadne.v1.ProjectUsageTotals.CostEntry
+	100, // 1: ariadne.v1.ProjectSourcePart.settings:type_name -> google.protobuf.Struct
+	100, // 2: ariadne.v1.ProjectSource.settings:type_name -> google.protobuf.Struct
 	2,   // 3: ariadne.v1.ProjectSource.hosting:type_name -> ariadne.v1.ProjectSourcePart
-	97,  // 4: ariadne.v1.FileSource.settings:type_name -> google.protobuf.Struct
+	100, // 4: ariadne.v1.FileSource.settings:type_name -> google.protobuf.Struct
 	2,   // 5: ariadne.v1.FileSource.hosting:type_name -> ariadne.v1.ProjectSourcePart
 	4,   // 6: ariadne.v1.FileSourceSet.sources:type_name -> ariadne.v1.FileSource
-	97,  // 7: ariadne.v1.FileSourceInput.settings:type_name -> google.protobuf.Struct
+	100, // 7: ariadne.v1.FileSourceInput.settings:type_name -> google.protobuf.Struct
 	2,   // 8: ariadne.v1.FileSourceInput.hosting:type_name -> ariadne.v1.ProjectSourcePart
-	97,  // 9: ariadne.v1.ProjectReference.settings:type_name -> google.protobuf.Struct
+	100, // 9: ariadne.v1.ProjectReference.settings:type_name -> google.protobuf.Struct
 	9,   // 10: ariadne.v1.ProjectWorkspaceSettings.auto:type_name -> ariadne.v1.ProjectWorkspaceAutoSettings
 	14,  // 11: ariadne.v1.ProjectModelsSettings.thread:type_name -> ariadne.v1.ProjectModelRoleSettings
 	14,  // 12: ariadne.v1.ProjectModelsSettings.coordinator:type_name -> ariadne.v1.ProjectModelRoleSettings
@@ -7925,7 +8096,7 @@ var file_ariadne_v1_projects_proto_depIdxs = []int32{
 	18,  // 29: ariadne.v1.ProjectView.detected:type_name -> ariadne.v1.ProjectDetected
 	1,   // 30: ariadne.v1.ProjectView.usage:type_name -> ariadne.v1.ProjectUsageTotals
 	28,  // 31: ariadne.v1.ProjectThreadPullRequest.checks:type_name -> ariadne.v1.ProjectPullRequestChecks
-	97,  // 32: ariadne.v1.ProjectThreadReference.settings:type_name -> google.protobuf.Struct
+	100, // 32: ariadne.v1.ProjectThreadReference.settings:type_name -> google.protobuf.Struct
 	24,  // 33: ariadne.v1.ProjectThreadView.last_artifacts:type_name -> ariadne.v1.ProjectThreadArtifact
 	25,  // 34: ariadne.v1.ProjectThreadView.workspace:type_name -> ariadne.v1.ProjectWorkspaceView
 	26,  // 35: ariadne.v1.ProjectThreadView.merged:type_name -> ariadne.v1.ProjectBranchMerge
@@ -7961,79 +8132,83 @@ var file_ariadne_v1_projects_proto_depIdxs = []int32{
 	23,  // 65: ariadne.v1.ProjectConversationActivity.progress:type_name -> ariadne.v1.ProjectProgress
 	23,  // 66: ariadne.v1.ProjectThreadActivity.progress:type_name -> ariadne.v1.ProjectProgress
 	22,  // 67: ariadne.v1.ListProjectsResponse.projects:type_name -> ariadne.v1.ProjectView
-	22,  // 68: ariadne.v1.GetProjectResponse.project:type_name -> ariadne.v1.ProjectView
-	35,  // 69: ariadne.v1.GetProjectResponse.threads:type_name -> ariadne.v1.ProjectThreadView
-	47,  // 70: ariadne.v1.GetProjectResponse.needs_me:type_name -> ariadne.v1.NeedsMeItem
-	52,  // 71: ariadne.v1.GetProjectResponse.sync:type_name -> ariadne.v1.ProjectThreadSync
-	3,   // 72: ariadne.v1.CreateProjectRequest.source:type_name -> ariadne.v1.ProjectSource
-	2,   // 73: ariadne.v1.CreateProjectRequest.references:type_name -> ariadne.v1.ProjectSourcePart
-	6,   // 74: ariadne.v1.CreateProjectRequest.sources:type_name -> ariadne.v1.FileSourceInput
-	22,  // 75: ariadne.v1.CreateProjectResponse.project:type_name -> ariadne.v1.ProjectView
-	16,  // 76: ariadne.v1.UpdateProjectRequest.settings:type_name -> ariadne.v1.ProjectSettings
-	20,  // 77: ariadne.v1.UpdateProjectRequest.env:type_name -> ariadne.v1.ProjectEnvVarList
-	0,   // 78: ariadne.v1.UpdateProjectRequest.mcp_servers:type_name -> ariadne.v1.ProjectStringList
-	22,  // 79: ariadne.v1.UpdateProjectResponse.project:type_name -> ariadne.v1.ProjectView
-	21,  // 80: ariadne.v1.UpdateProjectResponse.settings_view:type_name -> ariadne.v1.ProjectSettingsView
-	53,  // 81: ariadne.v1.GetProjectActivityResponse.coordinator:type_name -> ariadne.v1.ProjectConversationActivity
-	54,  // 82: ariadne.v1.GetProjectActivityResponse.threads:type_name -> ariadne.v1.ProjectThreadActivity
-	55,  // 83: ariadne.v1.SearchProjectResponse.threads:type_name -> ariadne.v1.ProjectThreadSearchHit
-	56,  // 84: ariadne.v1.SearchProjectResponse.artifacts:type_name -> ariadne.v1.ProjectArtifactSearchHit
-	57,  // 85: ariadne.v1.SearchProjectResponse.messages:type_name -> ariadne.v1.ProjectMessageSearchHit
-	21,  // 86: ariadne.v1.GetProjectSettingsResponse.settings_view:type_name -> ariadne.v1.ProjectSettingsView
-	4,   // 87: ariadne.v1.GetFileSourcesResponse.sources:type_name -> ariadne.v1.FileSource
-	96,  // 88: ariadne.v1.GetFileSourcesResponse.secrets_set:type_name -> ariadne.v1.GetFileSourcesResponse.SecretsSetEntry
-	6,   // 89: ariadne.v1.SetFileSourcesRequest.sources:type_name -> ariadne.v1.FileSourceInput
-	22,  // 90: ariadne.v1.SetFileSourcesResponse.project:type_name -> ariadne.v1.ProjectView
-	2,   // 91: ariadne.v1.AddProjectReferenceRequest.reference:type_name -> ariadne.v1.ProjectSourcePart
-	22,  // 92: ariadne.v1.AddProjectReferenceResponse.project:type_name -> ariadne.v1.ProjectView
-	22,  // 93: ariadne.v1.RemoveProjectReferenceResponse.project:type_name -> ariadne.v1.ProjectView
-	87,  // 94: ariadne.v1.PulseConcurrency.points:type_name -> ariadne.v1.PulseConcurrencyPoint
-	83,  // 95: ariadne.v1.GetPulseResponse.lanes:type_name -> ariadne.v1.PulseLane
-	84,  // 96: ariadne.v1.GetPulseResponse.spans:type_name -> ariadne.v1.PulseSpan
-	85,  // 97: ariadne.v1.GetPulseResponse.markers:type_name -> ariadne.v1.PulseMarker
-	86,  // 98: ariadne.v1.GetPulseResponse.handoffs:type_name -> ariadne.v1.PulseHandoff
-	88,  // 99: ariadne.v1.GetPulseResponse.concurrency:type_name -> ariadne.v1.PulseConcurrency
-	91,  // 100: ariadne.v1.UsageStats.trace:type_name -> ariadne.v1.UsageTrace
-	92,  // 101: ariadne.v1.UsageGroup.stats:type_name -> ariadne.v1.UsageStats
-	92,  // 102: ariadne.v1.GetUsageResponse.summary:type_name -> ariadne.v1.UsageStats
-	92,  // 103: ariadne.v1.GetUsageResponse.buckets:type_name -> ariadne.v1.UsageStats
-	93,  // 104: ariadne.v1.GetUsageResponse.groups:type_name -> ariadne.v1.UsageGroup
-	0,   // 105: ariadne.v1.GetFileSourcesResponse.SecretsSetEntry.value:type_name -> ariadne.v1.ProjectStringList
-	58,  // 106: ariadne.v1.ProjectService.ListProjects:input_type -> ariadne.v1.ListProjectsRequest
-	50,  // 107: ariadne.v1.ProjectService.ListAllNeedsMe:input_type -> ariadne.v1.ListAllNeedsMeRequest
-	60,  // 108: ariadne.v1.ProjectService.GetProject:input_type -> ariadne.v1.GetProjectRequest
-	62,  // 109: ariadne.v1.ProjectService.CreateProject:input_type -> ariadne.v1.CreateProjectRequest
-	64,  // 110: ariadne.v1.ProjectService.UpdateProject:input_type -> ariadne.v1.UpdateProjectRequest
-	66,  // 111: ariadne.v1.ProjectService.DeleteProject:input_type -> ariadne.v1.DeleteProjectRequest
-	68,  // 112: ariadne.v1.ProjectService.GetProjectActivity:input_type -> ariadne.v1.GetProjectActivityRequest
-	82,  // 113: ariadne.v1.ProjectService.GetPulse:input_type -> ariadne.v1.GetPulseRequest
-	70,  // 114: ariadne.v1.ProjectService.SearchProject:input_type -> ariadne.v1.SearchProjectRequest
-	72,  // 115: ariadne.v1.ProjectService.GetProjectSettings:input_type -> ariadne.v1.GetProjectSettingsRequest
-	74,  // 116: ariadne.v1.ProjectService.GetFileSources:input_type -> ariadne.v1.GetFileSourcesRequest
-	76,  // 117: ariadne.v1.ProjectService.SetFileSources:input_type -> ariadne.v1.SetFileSourcesRequest
-	78,  // 118: ariadne.v1.ProjectService.AddProjectReference:input_type -> ariadne.v1.AddProjectReferenceRequest
-	80,  // 119: ariadne.v1.ProjectService.RemoveProjectReference:input_type -> ariadne.v1.RemoveProjectReferenceRequest
-	90,  // 120: ariadne.v1.ProjectService.GetUsage:input_type -> ariadne.v1.GetUsageRequest
-	59,  // 121: ariadne.v1.ProjectService.ListProjects:output_type -> ariadne.v1.ListProjectsResponse
-	51,  // 122: ariadne.v1.ProjectService.ListAllNeedsMe:output_type -> ariadne.v1.ListAllNeedsMeResponse
-	61,  // 123: ariadne.v1.ProjectService.GetProject:output_type -> ariadne.v1.GetProjectResponse
-	63,  // 124: ariadne.v1.ProjectService.CreateProject:output_type -> ariadne.v1.CreateProjectResponse
-	65,  // 125: ariadne.v1.ProjectService.UpdateProject:output_type -> ariadne.v1.UpdateProjectResponse
-	67,  // 126: ariadne.v1.ProjectService.DeleteProject:output_type -> ariadne.v1.DeleteProjectResponse
-	69,  // 127: ariadne.v1.ProjectService.GetProjectActivity:output_type -> ariadne.v1.GetProjectActivityResponse
-	89,  // 128: ariadne.v1.ProjectService.GetPulse:output_type -> ariadne.v1.GetPulseResponse
-	71,  // 129: ariadne.v1.ProjectService.SearchProject:output_type -> ariadne.v1.SearchProjectResponse
-	73,  // 130: ariadne.v1.ProjectService.GetProjectSettings:output_type -> ariadne.v1.GetProjectSettingsResponse
-	75,  // 131: ariadne.v1.ProjectService.GetFileSources:output_type -> ariadne.v1.GetFileSourcesResponse
-	77,  // 132: ariadne.v1.ProjectService.SetFileSources:output_type -> ariadne.v1.SetFileSourcesResponse
-	79,  // 133: ariadne.v1.ProjectService.AddProjectReference:output_type -> ariadne.v1.AddProjectReferenceResponse
-	81,  // 134: ariadne.v1.ProjectService.RemoveProjectReference:output_type -> ariadne.v1.RemoveProjectReferenceResponse
-	94,  // 135: ariadne.v1.ProjectService.GetUsage:output_type -> ariadne.v1.GetUsageResponse
-	121, // [121:136] is the sub-list for method output_type
-	106, // [106:121] is the sub-list for method input_type
-	106, // [106:106] is the sub-list for extension type_name
-	106, // [106:106] is the sub-list for extension extendee
-	0,   // [0:106] is the sub-list for field type_name
+	95,  // 68: ariadne.v1.ListProjectsResponse.order:type_name -> ariadne.v1.ProjectOrder
+	22,  // 69: ariadne.v1.GetProjectResponse.project:type_name -> ariadne.v1.ProjectView
+	35,  // 70: ariadne.v1.GetProjectResponse.threads:type_name -> ariadne.v1.ProjectThreadView
+	47,  // 71: ariadne.v1.GetProjectResponse.needs_me:type_name -> ariadne.v1.NeedsMeItem
+	52,  // 72: ariadne.v1.GetProjectResponse.sync:type_name -> ariadne.v1.ProjectThreadSync
+	3,   // 73: ariadne.v1.CreateProjectRequest.source:type_name -> ariadne.v1.ProjectSource
+	2,   // 74: ariadne.v1.CreateProjectRequest.references:type_name -> ariadne.v1.ProjectSourcePart
+	6,   // 75: ariadne.v1.CreateProjectRequest.sources:type_name -> ariadne.v1.FileSourceInput
+	22,  // 76: ariadne.v1.CreateProjectResponse.project:type_name -> ariadne.v1.ProjectView
+	16,  // 77: ariadne.v1.UpdateProjectRequest.settings:type_name -> ariadne.v1.ProjectSettings
+	20,  // 78: ariadne.v1.UpdateProjectRequest.env:type_name -> ariadne.v1.ProjectEnvVarList
+	0,   // 79: ariadne.v1.UpdateProjectRequest.mcp_servers:type_name -> ariadne.v1.ProjectStringList
+	22,  // 80: ariadne.v1.UpdateProjectResponse.project:type_name -> ariadne.v1.ProjectView
+	21,  // 81: ariadne.v1.UpdateProjectResponse.settings_view:type_name -> ariadne.v1.ProjectSettingsView
+	53,  // 82: ariadne.v1.GetProjectActivityResponse.coordinator:type_name -> ariadne.v1.ProjectConversationActivity
+	54,  // 83: ariadne.v1.GetProjectActivityResponse.threads:type_name -> ariadne.v1.ProjectThreadActivity
+	55,  // 84: ariadne.v1.SearchProjectResponse.threads:type_name -> ariadne.v1.ProjectThreadSearchHit
+	56,  // 85: ariadne.v1.SearchProjectResponse.artifacts:type_name -> ariadne.v1.ProjectArtifactSearchHit
+	57,  // 86: ariadne.v1.SearchProjectResponse.messages:type_name -> ariadne.v1.ProjectMessageSearchHit
+	21,  // 87: ariadne.v1.GetProjectSettingsResponse.settings_view:type_name -> ariadne.v1.ProjectSettingsView
+	4,   // 88: ariadne.v1.GetFileSourcesResponse.sources:type_name -> ariadne.v1.FileSource
+	99,  // 89: ariadne.v1.GetFileSourcesResponse.secrets_set:type_name -> ariadne.v1.GetFileSourcesResponse.SecretsSetEntry
+	6,   // 90: ariadne.v1.SetFileSourcesRequest.sources:type_name -> ariadne.v1.FileSourceInput
+	22,  // 91: ariadne.v1.SetFileSourcesResponse.project:type_name -> ariadne.v1.ProjectView
+	2,   // 92: ariadne.v1.AddProjectReferenceRequest.reference:type_name -> ariadne.v1.ProjectSourcePart
+	22,  // 93: ariadne.v1.AddProjectReferenceResponse.project:type_name -> ariadne.v1.ProjectView
+	22,  // 94: ariadne.v1.RemoveProjectReferenceResponse.project:type_name -> ariadne.v1.ProjectView
+	87,  // 95: ariadne.v1.PulseConcurrency.points:type_name -> ariadne.v1.PulseConcurrencyPoint
+	83,  // 96: ariadne.v1.GetPulseResponse.lanes:type_name -> ariadne.v1.PulseLane
+	84,  // 97: ariadne.v1.GetPulseResponse.spans:type_name -> ariadne.v1.PulseSpan
+	85,  // 98: ariadne.v1.GetPulseResponse.markers:type_name -> ariadne.v1.PulseMarker
+	86,  // 99: ariadne.v1.GetPulseResponse.handoffs:type_name -> ariadne.v1.PulseHandoff
+	88,  // 100: ariadne.v1.GetPulseResponse.concurrency:type_name -> ariadne.v1.PulseConcurrency
+	91,  // 101: ariadne.v1.UsageStats.trace:type_name -> ariadne.v1.UsageTrace
+	92,  // 102: ariadne.v1.UsageGroup.stats:type_name -> ariadne.v1.UsageStats
+	92,  // 103: ariadne.v1.GetUsageResponse.summary:type_name -> ariadne.v1.UsageStats
+	92,  // 104: ariadne.v1.GetUsageResponse.buckets:type_name -> ariadne.v1.UsageStats
+	93,  // 105: ariadne.v1.GetUsageResponse.groups:type_name -> ariadne.v1.UsageGroup
+	95,  // 106: ariadne.v1.SaveProjectOrderResponse.order:type_name -> ariadne.v1.ProjectOrder
+	0,   // 107: ariadne.v1.GetFileSourcesResponse.SecretsSetEntry.value:type_name -> ariadne.v1.ProjectStringList
+	58,  // 108: ariadne.v1.ProjectService.ListProjects:input_type -> ariadne.v1.ListProjectsRequest
+	96,  // 109: ariadne.v1.ProjectService.SaveProjectOrder:input_type -> ariadne.v1.SaveProjectOrderRequest
+	50,  // 110: ariadne.v1.ProjectService.ListAllNeedsMe:input_type -> ariadne.v1.ListAllNeedsMeRequest
+	60,  // 111: ariadne.v1.ProjectService.GetProject:input_type -> ariadne.v1.GetProjectRequest
+	62,  // 112: ariadne.v1.ProjectService.CreateProject:input_type -> ariadne.v1.CreateProjectRequest
+	64,  // 113: ariadne.v1.ProjectService.UpdateProject:input_type -> ariadne.v1.UpdateProjectRequest
+	66,  // 114: ariadne.v1.ProjectService.DeleteProject:input_type -> ariadne.v1.DeleteProjectRequest
+	68,  // 115: ariadne.v1.ProjectService.GetProjectActivity:input_type -> ariadne.v1.GetProjectActivityRequest
+	82,  // 116: ariadne.v1.ProjectService.GetPulse:input_type -> ariadne.v1.GetPulseRequest
+	70,  // 117: ariadne.v1.ProjectService.SearchProject:input_type -> ariadne.v1.SearchProjectRequest
+	72,  // 118: ariadne.v1.ProjectService.GetProjectSettings:input_type -> ariadne.v1.GetProjectSettingsRequest
+	74,  // 119: ariadne.v1.ProjectService.GetFileSources:input_type -> ariadne.v1.GetFileSourcesRequest
+	76,  // 120: ariadne.v1.ProjectService.SetFileSources:input_type -> ariadne.v1.SetFileSourcesRequest
+	78,  // 121: ariadne.v1.ProjectService.AddProjectReference:input_type -> ariadne.v1.AddProjectReferenceRequest
+	80,  // 122: ariadne.v1.ProjectService.RemoveProjectReference:input_type -> ariadne.v1.RemoveProjectReferenceRequest
+	90,  // 123: ariadne.v1.ProjectService.GetUsage:input_type -> ariadne.v1.GetUsageRequest
+	59,  // 124: ariadne.v1.ProjectService.ListProjects:output_type -> ariadne.v1.ListProjectsResponse
+	97,  // 125: ariadne.v1.ProjectService.SaveProjectOrder:output_type -> ariadne.v1.SaveProjectOrderResponse
+	51,  // 126: ariadne.v1.ProjectService.ListAllNeedsMe:output_type -> ariadne.v1.ListAllNeedsMeResponse
+	61,  // 127: ariadne.v1.ProjectService.GetProject:output_type -> ariadne.v1.GetProjectResponse
+	63,  // 128: ariadne.v1.ProjectService.CreateProject:output_type -> ariadne.v1.CreateProjectResponse
+	65,  // 129: ariadne.v1.ProjectService.UpdateProject:output_type -> ariadne.v1.UpdateProjectResponse
+	67,  // 130: ariadne.v1.ProjectService.DeleteProject:output_type -> ariadne.v1.DeleteProjectResponse
+	69,  // 131: ariadne.v1.ProjectService.GetProjectActivity:output_type -> ariadne.v1.GetProjectActivityResponse
+	89,  // 132: ariadne.v1.ProjectService.GetPulse:output_type -> ariadne.v1.GetPulseResponse
+	71,  // 133: ariadne.v1.ProjectService.SearchProject:output_type -> ariadne.v1.SearchProjectResponse
+	73,  // 134: ariadne.v1.ProjectService.GetProjectSettings:output_type -> ariadne.v1.GetProjectSettingsResponse
+	75,  // 135: ariadne.v1.ProjectService.GetFileSources:output_type -> ariadne.v1.GetFileSourcesResponse
+	77,  // 136: ariadne.v1.ProjectService.SetFileSources:output_type -> ariadne.v1.SetFileSourcesResponse
+	79,  // 137: ariadne.v1.ProjectService.AddProjectReference:output_type -> ariadne.v1.AddProjectReferenceResponse
+	81,  // 138: ariadne.v1.ProjectService.RemoveProjectReference:output_type -> ariadne.v1.RemoveProjectReferenceResponse
+	94,  // 139: ariadne.v1.ProjectService.GetUsage:output_type -> ariadne.v1.GetUsageResponse
+	124, // [124:140] is the sub-list for method output_type
+	108, // [108:124] is the sub-list for method input_type
+	108, // [108:108] is the sub-list for extension type_name
+	108, // [108:108] is the sub-list for extension extendee
+	0,   // [0:108] is the sub-list for field type_name
 }
 
 func init() { file_ariadne_v1_projects_proto_init() }
@@ -8094,7 +8269,7 @@ func file_ariadne_v1_projects_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ariadne_v1_projects_proto_rawDesc), len(file_ariadne_v1_projects_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   97,
+			NumMessages:   100,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

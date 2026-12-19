@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -193,6 +194,70 @@ func newDomain2TestServer(t *testing.T) (
 		repo.Close()
 	}
 	return srv, projects, plans, artifacts, issues, cleanup
+}
+
+func TestProjectOrderSync(t *testing.T) {
+	srv, projects, _, _, _, cleanup := newDomain2TestServer(t)
+	defer cleanup()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var ids []string
+	for _, name := range []string{"First", "Second"} {
+		p, err := projects.CreateProject(ctx, connect.NewRequest(&ariadnev1.CreateProjectRequest{Name: &name}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, p.Msg.Project.Id)
+	}
+	client := ariadnev1connect.NewEventServiceClient(srv.Client(), srv.URL+rpcPrefix,
+		connect.WithInterceptors(bearerClientInterceptor("domain2-token")))
+	subscribe := func() *connect.ServerStreamForClient[ariadnev1.StreamEventsResponse] {
+		t.Helper()
+		stream, err := client.StreamEvents(ctx, connect.NewRequest(&ariadnev1.StreamEventsRequest{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !stream.Receive() || stream.Msg().GetReady() == nil {
+			t.Fatalf("missing ready frame: %v", stream.Err())
+		}
+		return stream
+	}
+	stream := subscribe()
+	defer stream.Close()
+	want := []string{ids[1], ids[0]}
+	save := func(order []string, migrate bool) (*connect.Response[ariadnev1.SaveProjectOrderResponse], error) {
+		return projects.SaveProjectOrder(ctx, connect.NewRequest(&ariadnev1.SaveProjectOrderRequest{
+			Ids: order, OnlyIfUnset: migrate,
+		}))
+	}
+	if _, err := save(want, false); err != nil {
+		t.Fatal(err)
+	}
+	if !stream.Receive() || !slices.Equal(stream.Msg().GetProjectOrder().GetIds(), want) {
+		t.Fatalf("missing live order: %v", stream.Err())
+	}
+	imported, err := save(ids, true)
+	if err != nil || !slices.Equal(imported.Msg.Order.Ids, want) || imported.Msg.Order.Revision != 1 {
+		t.Fatalf("legacy import replaced the order: %v, %v", imported, err)
+	}
+	for _, bad := range [][]string{nil, {ids[0], ids[0]}, {"missing"}} {
+		if _, err := save(bad, false); connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Fatalf("expected invalid ids for %v, got %v", bad, err)
+		}
+	}
+	list, err := projects.ListProjects(ctx, connect.NewRequest(&ariadnev1.ListProjectsRequest{}))
+	if err != nil || !slices.Equal(list.Msg.GetOrder().GetIds(), want) {
+		t.Fatalf("full list: %v, %v", list, err)
+	}
+	partial, err := projects.ListProjects(ctx, connect.NewRequest(&ariadnev1.ListProjectsRequest{Ids: ids[:1]}))
+	if err != nil || partial.Msg.Order != nil {
+		t.Fatalf("partial refresh: %v, %v", partial, err)
+	}
+	reconnected := subscribe()
+	defer reconnected.Close()
+	if !reconnected.Receive() || !slices.Equal(reconnected.Msg().GetProjectOrder().GetIds(), want) {
+		t.Fatalf("missing order on reconnect: %v", reconnected.Err())
+	}
 }
 
 func TestProjectServiceAtomicUpdateAndCRUD(t *testing.T) {

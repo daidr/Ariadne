@@ -88,6 +88,7 @@ type StreamEventsResponse struct {
 	//	*StreamEventsResponse_Draft
 	//	*StreamEventsResponse_UpdateStatus
 	//	*StreamEventsResponse_StatusBar
+	//	*StreamEventsResponse_ProjectOrder
 	Payload       isStreamEventsResponse_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -202,6 +203,15 @@ func (x *StreamEventsResponse) GetStatusBar() *StatusBarUpdate {
 	return nil
 }
 
+func (x *StreamEventsResponse) GetProjectOrder() *ProjectOrder {
+	if x != nil {
+		if x, ok := x.Payload.(*StreamEventsResponse_ProjectOrder); ok {
+			return x.ProjectOrder
+		}
+	}
+	return nil
+}
+
 type isStreamEventsResponse_Payload interface {
 	isStreamEventsResponse_Payload()
 }
@@ -247,6 +257,11 @@ type StreamEventsResponse_StatusBar struct {
 	StatusBar *StatusBarUpdate `protobuf:"bytes,8,opt,name=status_bar,json=statusBar,proto3,oneof"`
 }
 
+type StreamEventsResponse_ProjectOrder struct {
+	// Shared project list order on connect and after reordering.
+	ProjectOrder *ProjectOrder `protobuf:"bytes,9,opt,name=project_order,json=projectOrder,proto3,oneof"`
+}
+
 func (*StreamEventsResponse_Ready) isStreamEventsResponse_Payload() {}
 
 func (*StreamEventsResponse_Heartbeat) isStreamEventsResponse_Payload() {}
@@ -262,6 +277,8 @@ func (*StreamEventsResponse_Draft) isStreamEventsResponse_Payload() {}
 func (*StreamEventsResponse_UpdateStatus) isStreamEventsResponse_Payload() {}
 
 func (*StreamEventsResponse_StatusBar) isStreamEventsResponse_Payload() {}
+
+func (*StreamEventsResponse_ProjectOrder) isStreamEventsResponse_Payload() {}
 
 type StreamReady struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -801,14 +818,14 @@ var File_ariadne_v1_events_proto protoreflect.FileDescriptor
 const file_ariadne_v1_events_proto_rawDesc = "" +
 	"\n" +
 	"\x17ariadne/v1/events.proto\x12\n" +
-	"ariadne.v1\x1a\x1aariadne/v1/statusbar.proto\x1a\x18ariadne/v1/threads.proto\x1a\x18ariadne/v1/updates.proto\"|\n" +
+	"ariadne.v1\x1a\x19ariadne/v1/projects.proto\x1a\x1aariadne/v1/statusbar.proto\x1a\x18ariadne/v1/threads.proto\x1a\x18ariadne/v1/updates.proto\"|\n" +
 	"\x13StreamEventsRequest\x12$\n" +
 	"\tafter_seq\x18\x01 \x01(\x03B\x020\x02H\x00R\bafterSeq\x88\x01\x01\x12\"\n" +
 	"\n" +
 	"project_id\x18\x02 \x01(\tH\x01R\tprojectId\x88\x01\x01B\f\n" +
 	"\n" +
 	"_after_seqB\r\n" +
-	"\v_project_id\"\xf2\x03\n" +
+	"\v_project_id\"\xb3\x04\n" +
 	"\x14StreamEventsResponse\x12/\n" +
 	"\x05ready\x18\x01 \x01(\v2\x17.ariadne.v1.StreamReadyH\x00R\x05ready\x12;\n" +
 	"\theartbeat\x18\x02 \x01(\v2\x1b.ariadne.v1.StreamHeartbeatH\x00R\theartbeat\x12/\n" +
@@ -820,7 +837,8 @@ const file_ariadne_v1_events_proto_rawDesc = "" +
 	"\x05draft\x18\x06 \x01(\v2\x1c.ariadne.v1.ReplyDraftUpdateH\x00R\x05draft\x12?\n" +
 	"\rupdate_status\x18\a \x01(\v2\x18.ariadne.v1.UpdateStatusH\x00R\fupdateStatus\x12<\n" +
 	"\n" +
-	"status_bar\x18\b \x01(\v2\x1b.ariadne.v1.StatusBarUpdateH\x00R\tstatusBarB\t\n" +
+	"status_bar\x18\b \x01(\v2\x1b.ariadne.v1.StatusBarUpdateH\x00R\tstatusBar\x12?\n" +
+	"\rproject_order\x18\t \x01(\v2\x18.ariadne.v1.ProjectOrderH\x00R\fprojectOrderB\t\n" +
 	"\apayload\",\n" +
 	"\vStreamReady\x12\x1d\n" +
 	"\blast_seq\x18\x01 \x01(\x03B\x020\x02R\alastSeq\";\n" +
@@ -906,7 +924,8 @@ var file_ariadne_v1_events_proto_goTypes = []any{
 	(*ReplyDraftUpdate)(nil),         // 9: ariadne.v1.ReplyDraftUpdate
 	(*UpdateStatus)(nil),             // 10: ariadne.v1.UpdateStatus
 	(*StatusBarUpdate)(nil),          // 11: ariadne.v1.StatusBarUpdate
-	(*BackgroundCommandView)(nil),    // 12: ariadne.v1.BackgroundCommandView
+	(*ProjectOrder)(nil),             // 12: ariadne.v1.ProjectOrder
+	(*BackgroundCommandView)(nil),    // 13: ariadne.v1.BackgroundCommandView
 }
 var file_ariadne_v1_events_proto_depIdxs = []int32{
 	2,  // 0: ariadne.v1.StreamEventsResponse.ready:type_name -> ariadne.v1.StreamReady
@@ -917,16 +936,17 @@ var file_ariadne_v1_events_proto_depIdxs = []int32{
 	9,  // 5: ariadne.v1.StreamEventsResponse.draft:type_name -> ariadne.v1.ReplyDraftUpdate
 	10, // 6: ariadne.v1.StreamEventsResponse.update_status:type_name -> ariadne.v1.UpdateStatus
 	11, // 7: ariadne.v1.StreamEventsResponse.status_bar:type_name -> ariadne.v1.StatusBarUpdate
-	5,  // 8: ariadne.v1.LiveCommandUpdate.command:type_name -> ariadne.v1.LiveCommand
-	12, // 9: ariadne.v1.BackgroundCommandsUpdate.commands:type_name -> ariadne.v1.BackgroundCommandView
-	8,  // 10: ariadne.v1.ReplyDraftUpdate.draft:type_name -> ariadne.v1.ReplyDraft
-	0,  // 11: ariadne.v1.EventService.StreamEvents:input_type -> ariadne.v1.StreamEventsRequest
-	1,  // 12: ariadne.v1.EventService.StreamEvents:output_type -> ariadne.v1.StreamEventsResponse
-	12, // [12:13] is the sub-list for method output_type
-	11, // [11:12] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	12, // 8: ariadne.v1.StreamEventsResponse.project_order:type_name -> ariadne.v1.ProjectOrder
+	5,  // 9: ariadne.v1.LiveCommandUpdate.command:type_name -> ariadne.v1.LiveCommand
+	13, // 10: ariadne.v1.BackgroundCommandsUpdate.commands:type_name -> ariadne.v1.BackgroundCommandView
+	8,  // 11: ariadne.v1.ReplyDraftUpdate.draft:type_name -> ariadne.v1.ReplyDraft
+	0,  // 12: ariadne.v1.EventService.StreamEvents:input_type -> ariadne.v1.StreamEventsRequest
+	1,  // 13: ariadne.v1.EventService.StreamEvents:output_type -> ariadne.v1.StreamEventsResponse
+	13, // [13:14] is the sub-list for method output_type
+	12, // [12:13] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_ariadne_v1_events_proto_init() }
@@ -934,6 +954,7 @@ func file_ariadne_v1_events_proto_init() {
 	if File_ariadne_v1_events_proto != nil {
 		return
 	}
+	file_ariadne_v1_projects_proto_init()
 	file_ariadne_v1_statusbar_proto_init()
 	file_ariadne_v1_threads_proto_init()
 	file_ariadne_v1_updates_proto_init()
@@ -947,6 +968,7 @@ func file_ariadne_v1_events_proto_init() {
 		(*StreamEventsResponse_Draft)(nil),
 		(*StreamEventsResponse_UpdateStatus)(nil),
 		(*StreamEventsResponse_StatusBar)(nil),
+		(*StreamEventsResponse_ProjectOrder)(nil),
 	}
 	file_ariadne_v1_events_proto_msgTypes[6].OneofWrappers = []any{}
 	file_ariadne_v1_events_proto_msgTypes[9].OneofWrappers = []any{}

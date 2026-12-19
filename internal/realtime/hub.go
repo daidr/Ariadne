@@ -127,13 +127,17 @@ func (hub *Hub) Subscribe(project string) (*Subscription, func()) {
 	}
 }
 
+func isSystemUpdate(kind string) bool {
+	return kind == "update" || kind == "projectOrder"
+}
+
 func isValidKind(kind string) bool {
-	return kind == "live" || kind == "background" || kind == "draft" || kind == "statusBar" || kind == "update"
+	return kind == "live" || kind == "background" || kind == "draft" || kind == "statusBar" || isSystemUpdate(kind)
 }
 
 func updateKey(update Update) string {
-	if update.Kind == "update" {
-		return "update"
+	if isSystemUpdate(update.Kind) {
+		return update.Kind
 	}
 	return update.Kind + ":" + update.ConversationID
 }
@@ -186,7 +190,7 @@ func normalizeUpdate(update Update) (Update, int, error) {
 	if !isValidKind(update.Kind) {
 		return Update{}, 0, errors.New("unknown transient update kind")
 	}
-	if update.Kind == "update" {
+	if isSystemUpdate(update.Kind) {
 		if update.ProjectID != "" || update.ConversationID != "" {
 			return Update{}, 0, errors.New("system transient update needs empty scope")
 		}
@@ -210,7 +214,7 @@ func normalizeUpdate(update Update) (Update, int, error) {
 		return normalized, size, nil
 	}
 	if !json.Valid(update.Data) {
-		if update.Kind == "update" {
+		if isSystemUpdate(update.Kind) {
 			return Update{}, 0, errors.New("system transient update needs valid JSON and empty scope")
 		}
 		return Update{}, 0, errors.New("transient update needs projectId, conversationId and valid JSON")

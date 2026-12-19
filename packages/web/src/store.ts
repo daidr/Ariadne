@@ -32,6 +32,7 @@ import { prunePendingPrototypeTweakRollbacksByArtifacts } from './artifacts/feed
 import type { Draft } from './components/attachments'
 import { reuse } from './reuse'
 import { coalescedRefresh } from './coalesced-refresh'
+import { createProjectOrder } from './project-order'
 import * as side from './side/layout'
 import type { OpenOptions, PaneKey, SideLayout, SplitDirection } from './side/layout'
 import {
@@ -330,38 +331,17 @@ export function report(error: unknown) {
   toast.danger(message, { duration: 7000, closable: true })
 }
 
-const PROJECT_ORDER_KEY = 'ariadne.projectOrder'
-let projectOrder: string[] = []
-try {
-  const saved: unknown = JSON.parse(localStorage.getItem(PROJECT_ORDER_KEY) ?? 'null')
-  if (Array.isArray(saved)) projectOrder = saved.filter((id) => typeof id === 'string')
-} catch {
-  // The default creation order still works when storage is unavailable.
-}
-
-function orderProjects(projects: readonly ProjectView[]): ProjectView[] {
-  const remaining = new Map(projects.map((project) => [project.id, project]))
-  const ordered: ProjectView[] = []
-  for (const id of projectOrder) {
-    const project = remaining.get(id)
-    if (!project) continue
-    ordered.push(project)
-    remaining.delete(id)
-  }
-  const added = [...remaining.values()].toSorted(
-    (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id),
-  )
-  return [...ordered, ...added]
-}
+const projectOrder = createProjectOrder(
+  (ids, onlyIfUnset) => api.saveProjectOrder(ids, onlyIfUnset),
+  () => {
+    const current = toRaw(state.projects)
+    state.projects = reuse(current, projectOrder.applyTo(current))
+  },
+  report,
+)
 
 export function reorderProjects(ids: string[]) {
-  projectOrder = ids
-  state.projects = orderProjects(state.projects)
-  try {
-    localStorage.setItem(PROJECT_ORDER_KEY, JSON.stringify(projectOrder))
-  } catch {
-    // The order still applies while the page is open.
-  }
+  void projectOrder.reorder(ids)
 }
 
 let deletedDuringRefresh: Set<string> | undefined
@@ -370,14 +350,15 @@ const refreshProjectList = coalescedRefresh<string | null, number>(async (keys) 
   const deleted = new Set<string>()
   deletedDuringRefresh = deleted
   try {
-    const { projects, lastSeq } = await api.listProjects(ids)
+    const { projects, lastSeq, order } = await api.listProjects(ids)
     const current = toRaw(state.projects)
     const updated = projects.filter((project) => !deleted.has(project.id))
     if (ids.length) {
       const requested = new Set(ids)
       updated.push(...current.filter((project) => !requested.has(project.id)))
     }
-    state.projects = reuse(current, orderProjects(updated))
+    if (!ids.length && order) projectOrder.load(order, updated)
+    state.projects = reuse(current, projectOrder.applyTo(updated))
     return lastSeq
   } finally {
     deletedDuringRefresh = undefined
@@ -469,7 +450,7 @@ function syncProjectRow(project: ProjectView) {
   if (index < 0) return
   const next = [...currentProjects]
   next[index] = project
-  state.projects = reuse(currentProjects, orderProjects(next))
+  state.projects = reuse(currentProjects, projectOrder.applyTo(next))
 }
 
 async function loadParts(parts: ReadonlySet<RefreshKey>) {
@@ -2383,6 +2364,7 @@ export async function start(restore: () => Promise<void>) {
       applyUpdateStatus(status, { trackVersion: true })
     },
     onStatusBar,
+    projectOrder.receive,
   )
 }
 

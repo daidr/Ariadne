@@ -8,6 +8,7 @@ import "google/protobuf/struct.proto";
 // file sources, reference sources, activity summaries, and project-wide search.
 service ProjectService {
   rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
+  rpc SaveProjectOrder(SaveProjectOrderRequest) returns (SaveProjectOrderResponse);
   rpc ListAllNeedsMe(ListAllNeedsMeRequest) returns (ListAllNeedsMeResponse);
   rpc GetProject(GetProjectRequest) returns (GetProjectResponse);
   rpc CreateProject(CreateProjectRequest) returns (CreateProjectResponse);
@@ -475,6 +476,8 @@ message ListProjectsRequest {
 message ListProjectsResponse {
   repeated ProjectView projects = 1;
   int64 last_seq = 2 [jstype = JS_NUMBER];
+  // Only present for a full list, never on a partial project refresh.
+  ProjectOrder order = 3;
 }
 
 message GetProjectRequest {
@@ -750,4 +753,20 @@ message GetUsageResponse {
   UsageStats summary = 3;
   repeated UsageStats buckets = 4;
   repeated UsageGroup groups = 5;
+}
+
+message ProjectOrder {
+  repeated string ids = 1;
+  // Zero until the first manual reorder or import from browser storage.
+  int64 revision = 2 [jstype = JS_NUMBER];
+}
+
+message SaveProjectOrderRequest {
+  repeated string ids = 1;
+  // Import legacy browser preferences without replacing a newer server order.
+  bool only_if_unset = 2;
+}
+
+message SaveProjectOrderResponse {
+  ProjectOrder order = 1;
 }
