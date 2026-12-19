@@ -30,6 +30,33 @@ afterEach(() => {
 })
 
 describe('comment sender', () => {
+  test('an edit during send survives acknowledgement and is sent on the next countdown', async () => {
+    vi.useFakeTimers()
+    const ack = Promise.withResolvers<Awaited<ReturnType<typeof api.postMessage>>>()
+    const post = vi
+      .spyOn(api, 'postMessage')
+      .mockResolvedValue({ message: {} as never })
+      .mockReturnValueOnce(ack.promise)
+    state.currentId = 'prj_a'
+    const other = { ...draft, id: 'lc_2', line: 2 }
+    state.lineComments = { thr_edit: [other, draft] }
+    draftsChanged('thr_edit')
+    const sending = flushComments('thr_edit')
+    const edited = { ...draft, body: '改一下，并补测试' }
+    state.lineComments.thr_edit = [other, edited]
+    draftsChanged('thr_edit')
+    ack.resolve({ message: {} as never })
+    expect(await sending).toBe(true)
+    expect(state.lineComments.thr_edit).toEqual([edited])
+    expect(post.mock.calls[0]![3]?.comments?.[0]?.body).toBe(draft.body)
+    await vi.advanceTimersByTimeAsync(QUIET_MS)
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(post.mock.calls[1]![3]?.comments).toEqual([
+      expect.objectContaining({ body: edited.body }),
+    ])
+    expect(state.lineComments.thr_edit).toBeUndefined()
+  })
+
   test('drafts go to their own project after the user moved to another', async () => {
     const post = vi.spyOn(api, 'postMessage').mockResolvedValue({ message: {} as never })
     state.currentId = 'prj_a'

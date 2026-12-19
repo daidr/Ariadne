@@ -27,6 +27,7 @@ import type {
 import { toast } from 'dou-ui'
 import { computed, reactive, ref, toRaw, type Ref } from 'vue'
 import type { AskDraft } from './blocks/ask-drafts'
+import type { DraftComment } from './changes/line-comments'
 import { prunePendingPrototypeTweakRollbacksByArtifacts } from './artifacts/feedback-pending'
 import type { Draft } from './components/attachments'
 import { reuse } from './reuse'
@@ -257,7 +258,7 @@ interface State {
    * Line comments the user wrote on threads' changes and has not sent yet, by thread;
    * they go to the thread together.
    */
-  lineComments: Record<string, LineComment[]>
+  lineComments: Record<string, DraftComment[]>
   /** Latest software update and server restart status pushed by the server. */
   updateStatus: UpdateStatus | null
 }
@@ -2406,15 +2407,15 @@ export async function sendLineComments(
   projectId: string,
   threadId: string,
   comments: LineComment[],
-  ids: readonly string[],
+  sentBodies: ReadonlyMap<string, string>,
 ): Promise<boolean> {
   if (!comments.length) return false
   // The thread's own project, which need not be the one open now.
   const sent = await postUserMessageOptimistic(projectId, threadId, '', { comments })
   if (sent) {
-    // Only those sent: one written while they went stays a draft.
+    // Edits keep their draft ID. Only discard the version that was sent.
     const left = (state.lineComments[threadId] ?? []).filter(
-      (draft) => !ids.includes((draft as { id?: string }).id ?? ''),
+      (draft) => sentBodies.get(draft.id) !== draft.body,
     )
     if (left.length) state.lineComments[threadId] = left
     else delete state.lineComments[threadId]

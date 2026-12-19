@@ -25,7 +25,7 @@ const newId = () => `lc_${Date.now().toString(36)}_${(++next).toString(36)}`
 
 /** The thread's unsent comments, kept in the store so they survive leaving the view. */
 export function draftsOf(threadId: string): DraftComment[] {
-  return (state.lineComments[threadId] ?? []) as DraftComment[]
+  return state.lineComments[threadId] ?? []
 }
 
 function setDrafts(threadId: string, drafts: DraftComment[]) {

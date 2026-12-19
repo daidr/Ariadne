@@ -95,7 +95,7 @@ export async function flushComments(threadId: string): Promise<boolean> {
       projectId,
       threadId,
       sendable(drafts),
-      drafts.map((draft) => draft.id),
+      new Map(drafts.map((draft) => [draft.id, draft.body])),
     )
     return sent
   } finally {
