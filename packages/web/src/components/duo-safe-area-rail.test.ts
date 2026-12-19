@@ -143,7 +143,19 @@ describe('DuoSafeAreaRail', () => {
 
     await nextTick()
     expect(wrapper.find('[data-duo-rail-side]').exists()).toBe(false)
-    expect((wrapper.get('[data-duo-rail-back]').element as HTMLButtonElement).disabled).toBe(true)
+    expect(wrapper.find('[data-duo-rail-back]').exists()).toBe(false)
+    expect(wrapper.find('[data-duo-rail-menu]').exists()).toBe(true)
+  })
+
+  test('shows Back only while a medium layout has a return action', async () => {
+    const { wrapper } = mountRail({ layoutMode: 'medium' })
+    expect(wrapper.find('[data-duo-rail-back]').exists()).toBe(false)
+
+    openMain({ kind: 'plan' })
+    await nextTick()
+    await wrapper.get('[data-duo-rail-back]').trigger('click')
+    expect(state.main.kind).toBe('conversation')
+    expect(wrapper.find('[data-duo-rail-back]').exists()).toBe(false)
   })
 
   test('returns from main sub-views such as plan and trace before leaving the workspace level', async () => {

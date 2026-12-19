@@ -49,6 +49,7 @@ const props = defineProps<{
   projectsCollapsed: boolean
   sideCollapsed?: boolean
   unauthorized?: boolean
+  duoRailVisible?: boolean
 }>()
 const emit = defineEmits<{
   toggleProjects: []
@@ -178,7 +179,7 @@ function handleOpenPulse() {
     <div class="workspace-header">
       <div class="header-brand">
         <DouButton
-          v-if="!unauthorized && isNarrow && !atProjects"
+          v-if="!unauthorized && isNarrow && !atProjects && !duoRailVisible"
           variant="ghost"
           size="sm"
           class="header-navigation"

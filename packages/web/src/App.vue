@@ -16,6 +16,7 @@ import {
   onScopeDispose,
   provide,
   ref,
+  useTemplateRef,
   watch,
   watchEffect,
 } from 'vue'
@@ -57,6 +58,7 @@ useWorkspaceRouting()
 useShortcuts()
 useStreamStatusToast()
 const { duoRail, fold } = usePwaEnvironment()
+const mountedDuoRail = useTemplateRef('mountedDuoRail')
 provide(foldLayoutKey, fold)
 
 const douDefaults: ComponentDefaults = {
@@ -253,6 +255,7 @@ onScopeDispose(
         :projects-collapsed="projectsCollapsed"
         :side-collapsed="mediumSideCollapsed"
         :unauthorized="unauthorized"
+        :duo-rail-visible="!!mountedDuoRail"
         @toggle-projects="toggleProjectSidebar(!projectsCollapsed)"
         @toggle-side="toggleMediumSide()"
         @open-settings="openSettings"
@@ -341,6 +344,7 @@ onScopeDispose(
     </DouLayout>
     <DuoSafeAreaRail
       v-if="duoRail.active && !unauthorized"
+      ref="mountedDuoRail"
       :layout-mode="layoutMode"
       :projects-collapsed="projectsCollapsed"
       :side-collapsed="mediumSideCollapsed"

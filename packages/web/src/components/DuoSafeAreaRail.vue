@@ -319,9 +319,9 @@ watch(
       </DouButton>
 
       <DouButton
+        v-if="backAction"
         variant="ghost"
         class="duo-rail-button"
-        :disabled="!backAction"
         :aria-label="backLabel"
         :title="backLabel"
         data-duo-rail-back
@@ -390,7 +390,7 @@ watch(
   box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
 }
 
-.duo-rail-button:hover:not(:disabled) {
+.duo-rail-button:hover {
   border-color: var(--dou-color-border);
   color: var(--dou-color-text);
 }
@@ -399,11 +399,6 @@ watch(
   border-color: var(--dou-color-border);
   background-color: var(--dou-color-bg-muted);
   color: var(--dou-color-text);
-}
-
-.duo-rail-button:disabled {
-  opacity: 0.36;
-  box-shadow: none;
 }
 
 .duo-rail-button :deep(svg) {

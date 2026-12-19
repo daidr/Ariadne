@@ -3,11 +3,15 @@ import type { ProjectView } from '@ariadne/core'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { DouConfigProvider } from 'dou-ui'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { defineComponent, h, nextTick, ref } from 'vue'
+import { computed, defineComponent, h, nextTick, ref } from 'vue'
+import App from '../App.vue'
 import { api, type UpdateStatus } from '../api'
 import { douLocale, locale } from '../i18n'
+import * as pwa from '../pwa'
 import { applyUpdateStatus, state } from '../store'
+import * as workspaceLayout from '../workspace-layout'
 import type { WorkspaceLayoutMode } from '../workspace-layout'
+import * as workspaceRouting from '../workspace-routing'
 import WorkspaceHeader from './WorkspaceHeader.vue'
 
 type ProjectResponse = Awaited<ReturnType<typeof api.getProject>>
@@ -116,7 +120,7 @@ function mountHeader(
   }
 }
 
-describe('WorkspaceHeader medium layout', () => {
+describe('WorkspaceHeader', () => {
   let getProjectActivity: ReturnType<typeof vi.spyOn>
   let getProject: ReturnType<typeof vi.spyOn>
 
@@ -167,6 +171,39 @@ describe('WorkspaceHeader medium layout', () => {
     document.body.innerHTML = ''
     vi.restoreAllMocks()
     vi.useRealTimers()
+  })
+
+  test('hands narrow Back navigation to the mounted Duo rail and restores it when the rail closes', async () => {
+    vi.spyOn(workspaceRouting, 'useWorkspaceRouting').mockImplementation(() => {})
+    vi.spyOn(workspaceLayout, 'resolveWorkspaceLayout').mockReturnValue('narrow')
+    const active = ref(false)
+    const usePwaEnvironment = pwa.usePwaEnvironment
+    vi.spyOn(pwa, 'usePwaEnvironment').mockImplementation(() => ({
+      ...usePwaEnvironment(),
+      duoRail: computed(() => ({ active: active.value, compactHeight: false })),
+    }))
+    const wrapper = mount(App, { global: { stubs: { DouSplitter: true, FullView: true } } })
+    wrappers.push(wrapper)
+    const headerBack = () => wrapper.find('.header-brand .header-navigation')
+    expect(headerBack().attributes('aria-label')).toBe('返回项目列表')
+
+    active.value = true
+    await nextTick()
+    expect(headerBack().exists()).toBe(true)
+    await vi.dynamicImportSettled()
+    expect(wrapper.find('[data-duo-rail-back]').exists()).toBe(true)
+    expect(headerBack().exists()).toBe(false)
+    expect(wrapper.find('.header-actions [aria-label="打开项目面板"]').exists()).toBe(true)
+    await wrapper.get('[data-duo-rail-side]').trigger('click')
+    expect(headerBack().exists()).toBe(false)
+    expect(wrapper.get('[data-duo-rail-back]').attributes('aria-label')).toBe('返回协调器')
+
+    active.value = false
+    await nextTick()
+    expect(wrapper.find('[data-duo-safe-rail]').exists()).toBe(false)
+    expect(headerBack().attributes('aria-label')).toBe('返回协调器')
+    await headerBack().trigger('click')
+    expect(state.workspaceLevel).toBe('coordinator')
   })
 
   test('opens project list in a popover, switches project, auto-closes and suppresses hover activity', async () => {
