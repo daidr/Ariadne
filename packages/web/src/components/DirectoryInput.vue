@@ -19,9 +19,12 @@ const props = defineProps<{
 const PARENT = '..'
 const problem = ref<string | null>(null)
 
+let latestQuery = 0
 async function suggest(typed: string): Promise<AutocompleteOption[]> {
+  const request = ++latestQuery
   try {
     const listing = await props.browse(typed)
+    if (request !== latestQuery) return []
     problem.value = null
     // Nothing to list yet: no machine named, or nothing there by that name.
     if (!listing) return []
@@ -30,7 +33,8 @@ async function suggest(typed: string): Promise<AutocompleteOption[]> {
       ...listing.directories.map((entry) => ({ value: entry.path, label: entry.name })),
     ]
   } catch (cause) {
-    problem.value = cause instanceof ApiError ? tm(cause.localized) : String(cause)
+    if (request === latestQuery)
+      problem.value = cause instanceof ApiError ? tm(cause.localized) : String(cause)
     return []
   }
 }

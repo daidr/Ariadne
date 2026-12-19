@@ -63,11 +63,22 @@ function load(input: InputSettings) {
   savedSnapshot.value = currentSnapshot()
 }
 
+let savingStarted = false
 onMounted(async () => {
   load(state.input)
+  const initialSubmit = submitOn.value
+  const initialSnippets = JSON.stringify(snippets.value)
   try {
-    load(await api.getInputSettings())
+    const settings = await api.getInputSettings()
+    if (savingStarted) return
+    // Take the server snapshot as the baseline before restoring edits made while loading.
+    const draftSubmit = submitOn.value
+    const draftSnippets = snippets.value
+    load(settings)
+    if (draftSubmit !== initialSubmit) submitOn.value = draftSubmit
+    if (JSON.stringify(draftSnippets) !== initialSnippets) snippets.value = draftSnippets
   } catch (cause) {
+    if (savingStarted) return
     error.value = cause instanceof ApiError ? tm(cause.localized) : String(cause)
   }
 })
@@ -79,6 +90,7 @@ function add() {
 
 /** Save what is in view; a snippet with no name or no text is left out. */
 async function save(): Promise<boolean> {
+  savingStarted = true
   error.value = null
   try {
     const saved = await api.saveInputSettings({

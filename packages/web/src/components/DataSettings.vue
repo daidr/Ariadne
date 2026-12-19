@@ -29,11 +29,14 @@ onBeforeUnmount(() => controller.abort())
 const message = (cause: unknown) =>
   cause instanceof ApiError ? tm(cause.localized) : String(cause)
 
+let latestLoad = 0
 async function load() {
+  const request = ++latestLoad
   try {
-    usage.value = await api.getDataUsage(false, signal)
+    const data = await api.getDataUsage(false, signal)
+    if (!signal.aborted && request === latestLoad) usage.value = data
   } catch (cause) {
-    if (!signal.aborted) error.value = message(cause)
+    if (!signal.aborted && request === latestLoad) error.value = message(cause)
   }
 }
 onMounted(load)
