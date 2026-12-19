@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"iter"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,8 +113,9 @@ func TestRunnerAllowsRepeatedReadCommandOutput(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
+			// This is a functional test of six polls. Under -race, setup and
+			// persisting the seven model steps can exceed the command wait limit.
+			ctx := t.Context()
 			home, folder := t.TempDir(), t.TempDir()
 			repo, err := core.Open(ctx, core.Options{Path: ":memory:"})
 			if err != nil {
@@ -170,17 +172,24 @@ func TestRunnerAllowsRepeatedReadCommandOutput(t *testing.T) {
 			defer done()
 			batches := test.batches(job.ID)
 			index := 0
+			requests := 0
 			const name = "mock"
 			info := sdk.ModelProviderInfo{Kind: name, Program: true}
 			registry := models.New()
 			if _, err := registry.Register(sdk.ModelProvider{Info: info, Stream: func(context.Context, map[string]any, sdk.Request) iter.Seq[sdk.Part] {
 				return func(yield func(sdk.Part) bool) {
+					requests++
+					if requests > len(batches)+1 {
+						t.Fatal("runner requested another step after the stop response")
+					}
 					if index < len(batches) {
 						batchIndex := index
 						index++
 						if batchIndex == len(batches)-1 {
 							done()
-							if _, err := work.Background.Wait(t.Context(), thread.ID, job.ID); err != nil {
+							wait, cancel := context.WithTimeout(ctx, 10*time.Second)
+							defer cancel()
+							if _, err := work.Background.Wait(wait, thread.ID, job.ID); err != nil {
 								t.Fatal(err)
 							}
 						}
@@ -204,6 +213,27 @@ func TestRunnerAllowsRepeatedReadCommandOutput(t *testing.T) {
 			}
 			if err := active.run(ctx, &settings.ResolvedModel{Provider: info, Model: name, Label: name}); err != nil || index != len(batches) {
 				t.Fatalf("wanted %d successful batches, got %d and %v", len(batches), index, err)
+			}
+			entries, err := repo.ListTranscript(ctx, thread.ID, core.TranscriptOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			polls := 0
+			for _, entry := range entries {
+				if entry["kind"] != "tool" {
+					continue
+				}
+				polls++
+				want := job.ID + " is running"
+				if polls == len(batches) {
+					want = job.ID + " ended with exit code 0"
+				}
+				if entry["name"] != "read_command_output" || entry["isError"] == true || !strings.Contains(text(entry, "content"), want) {
+					t.Fatalf("poll %d: want %q, got %+v", polls, want, entry)
+				}
+			}
+			if polls != len(batches) || requests != polls+1 {
+				t.Fatalf("got %d polls and %d model requests", polls, requests)
 			}
 		})
 	}
