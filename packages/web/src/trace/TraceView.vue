@@ -45,6 +45,8 @@ const more = ref(false)
 const loading = ref(true)
 const exporting = ref(false)
 const problem = ref<string | null>(null)
+// Live refreshes and history requests may finish independently.
+const earlierProblem = ref<string | null>(null)
 const current = ref<string | number | null>(null)
 // The stretch marked out on the timeline.
 const range = ref<TimeRange | null>(null)
@@ -108,6 +110,7 @@ const load = coalescedRefresh<never, void>(async () => {
     }
     // Reopen pagination if a long disconnect exceeded the bounded live window.
     if (from === undefined || page.more) {
+      if (page.turns[0]?.seq !== turns.value[0]?.seq || !page.more) earlierProblem.value = null
       more.value = page.more
       const next = reuse(turns.value, page.turns)
       if (next !== turns.value) turns.value = next
@@ -145,14 +148,19 @@ async function loadEarlier() {
   try {
     const page = await api.getTrace(props.conversationId, { before: first.seq, signal })
     if (signal.aborted || turns.value[0]?.seq !== first.seq) return
+    earlierProblem.value = null
     turns.value = [...page.turns, ...turns.value]
     more.value = page.more
   } catch (error) {
-    if (!signal.aborted)
-      problem.value = error instanceof ApiError ? tm(error.localized) : String(error)
+    if (!signal.aborted && turns.value[0]?.seq === first.seq && more.value)
+      earlierProblem.value = error instanceof ApiError ? tm(error.localized) : String(error)
   } finally {
     if (!signal.aborted) loadingEarlier.value = false
   }
+}
+
+function retryTrace() {
+  return earlierProblem.value ? loadEarlier() : load()
 }
 
 watch(
@@ -160,6 +168,8 @@ watch(
   () => {
     controller.abort()
     controller = new AbortController()
+    problem.value = null
+    earlierProblem.value = null
     turns.value = []
     more.value = false
     loadingEarlier.value = false
@@ -383,10 +393,10 @@ function pick(key: string) {
         {{ t('trace.export') }}
       </DouButton>
     </div>
-    <DouAlert v-if="problem" tone="danger" class="trace-problem">
-      {{ problem }}
+    <DouAlert v-if="earlierProblem || problem" tone="danger" class="trace-problem">
+      {{ earlierProblem || problem }}
       <template #action>
-        <DouButton size="sm" variant="outline" @click="() => void load()">
+        <DouButton size="sm" variant="outline" @click="retryTrace">
           <template #leading><RotateCwIcon /></template>
           {{ t('conversation.retry') }}
         </DouButton>

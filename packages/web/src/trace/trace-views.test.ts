@@ -5,7 +5,7 @@ import { DouConfigProvider } from 'dou-ui'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { defineComponent, h, nextTick } from 'vue'
 import { api } from '../api'
-import { douLocale } from '../i18n'
+import { douLocale, t } from '../i18n'
 import TraceMessages from './TraceMessages.vue'
 import TraceView from './TraceView.vue'
 
@@ -172,4 +172,67 @@ describe('TraceView native DouTable tree virtualization', () => {
     await nextTick()
     expect(wrapper.find(`tr[data-row-key="${firstChildKey}"]`).exists()).toBe(false)
   })
+})
+
+function turn(seq: number): TraceTurn {
+  return {
+    turnId: 'turn_' + seq,
+    seq,
+    model: 'demo',
+    startedAt: seq * 1000,
+    finishedAt: seq * 1000 + 500,
+    outcome: 'completed',
+    error: null,
+    usage: { input: 1, output: 1 },
+    items: [],
+  }
+}
+
+describe('TraceView history pagination', () => {
+  test.each(['alert', 'toolbar'])(
+    'retries the failed history page from the %s and clears the error',
+    async (entry) => {
+      const get = vi
+        .spyOn(api, 'getTrace')
+        .mockResolvedValueOnce({ turns: [turn(11), turn(20)], more: true })
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValueOnce({ turns: [turn(1)], more: false })
+      const wrapper = mountWithProvider(() => h(TraceView, { conversationId: 'trace' }))
+      await flushPromises()
+      const earlier = () =>
+        wrapper.findAll('button').find((button) => button.text() === t('trace.earlier'))
+      await earlier()!.trigger('click')
+      await flushPromises()
+      expect(wrapper.get('.trace-problem').text()).toContain('offline')
+      const retry = entry === 'alert' ? wrapper.get('.trace-problem button') : earlier()!
+      await retry.trigger('click')
+      await flushPromises()
+      expect(get.mock.calls[2]?.[1]).toMatchObject({ before: 11 })
+      expect(wrapper.find('.trace-problem').exists()).toBe(false)
+      expect(earlier()).toBeUndefined()
+    },
+  )
+})
+
+test('a successful live refresh leaves a failed history page retryable', async () => {
+  const get = vi
+    .spyOn(api, 'getTrace')
+    .mockResolvedValueOnce({ turns: [turn(11), turn(20)], more: true })
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ turns: [turn(20), turn(21)], more: false })
+    .mockResolvedValueOnce({ turns: [turn(1)], more: false })
+  const wrapper = mountWithProvider(() => h(TraceView, { conversationId: 'trace' }))
+  await flushPromises()
+  await wrapper
+    .findAll('button')
+    .find((button) => button.text() === t('trace.earlier'))!
+    .trigger('click')
+  await flushPromises()
+  document.dispatchEvent(new Event('visibilitychange'))
+  await flushPromises()
+  expect(get.mock.calls[2]?.[1]).toMatchObject({ from: 20 })
+  await wrapper.get('.trace-problem button').trigger('click')
+  await flushPromises()
+  expect(get.mock.calls[3]?.[1]).toMatchObject({ before: 11 })
+  expect(wrapper.find('.trace-problem').exists()).toBe(false)
 })
