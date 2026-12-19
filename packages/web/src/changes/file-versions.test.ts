@@ -24,6 +24,30 @@ it('reuses immutable file versions within a comparison and expires old entries',
   expect(fetch).toHaveBeenCalledTimes(4)
 })
 
+it('reclaims files expiring during a fetch before evicting a live file', async () => {
+  vi.useFakeTimers()
+  const file = { before: 'old', after: 'new', skipped: null }
+  const fetch = vi.spyOn(api, 'getChangedFile').mockResolvedValue({ file })
+  const versions = fileVersionsFor('thread', 'base', 'head')
+  const load = (path: string) => versions(path, null, new AbortController().signal)
+  await load('expires')
+  vi.advanceTimersByTime(60_000)
+  for (let i = 0; i < 127; i++) await load(String(i))
+  expect(versions.peek('expires', null)).toBe(file)
+  const response = Promise.withResolvers<{ file: typeof file }>()
+  fetch.mockReturnValueOnce(response.promise)
+  const pending = load('new')
+  await Promise.resolve()
+  expect(fetch).toHaveBeenCalledTimes(129)
+  vi.advanceTimersByTime(60_000)
+  response.resolve({ file })
+  await pending
+  expect(versions.peek('0', null)).toBe(file)
+  expect(versions.peek('expires', null)).toBeNull()
+  await load('0')
+  expect(fetch).toHaveBeenCalledTimes(129)
+})
+
 it('evicts old files once their combined text reaches the cache limit', async () => {
   const file = { before: 'x'.repeat(512 * 1024), after: '', skipped: null }
   const fetch = vi.spyOn(api, 'getChangedFile').mockResolvedValue({ file })

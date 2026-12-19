@@ -85,6 +85,8 @@ export function fileVersionsFor(
     const size = 2 * ((file.before?.length ?? 0) + (file.after?.length ?? 0) + key.length)
     if (size > MAX_BYTES) return
     remove(key)
+    // The fetch may have outlasted entries that were fresh when it started.
+    if (cache.size >= MAX_FILES || bytes + size > MAX_BYTES) pruneExpired()
     while (cache.size >= MAX_FILES || bytes + size > MAX_BYTES) {
       const oldest = cache.keys().next()
       if (oldest.done) break
