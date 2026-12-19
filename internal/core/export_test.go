@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/daidr/Ariadne/internal/files"
 )
@@ -86,23 +87,36 @@ func TestInterruptedExportReleasesSnapshotAndDoesNotChangeData(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer repo.Close()
+	// Stats counts every borrower, including the indexer's asynchronous
+	// startup scan. Isolate the exporter and require the next operation to
+	// reuse its sole connection, even if database/sql won the rollback race.
+	repo.searchIndexer.Close()
+	repo.Store.DB().SetMaxOpenConns(1)
 	name := "project"
 	project, err := repo.CreateProject(t.Context(), &name, ProjectStart{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, _ := repo.Store.LastSeq(t.Context())
+	before, err := repo.Store.LastSeq(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	writer := &interruptedExport{cancel: cancel}
 	if err := repo.ExportProject(ctx, project.ID, writer, 123); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatal("export hid write failure", err)
 	}
-	after, _ := repo.Store.LastSeq(t.Context())
+	check, done := context.WithTimeout(t.Context(), 5*time.Second)
+	defer done()
+	after, err := repo.Store.LastSeq(check)
+	if err != nil {
+		t.Fatal("cannot reuse export connection", err)
+	}
 	if before != after {
 		t.Fatal("export changed durable events")
 	}
-	if err := repo.DeleteProject(t.Context(), project.ID); err != nil {
+	if err := repo.DeleteProject(check, project.ID); err != nil {
 		t.Fatal("interrupted export retained transaction", err)
 	}
 	if stats := repo.Store.DB().Stats(); stats.InUse != 0 {
