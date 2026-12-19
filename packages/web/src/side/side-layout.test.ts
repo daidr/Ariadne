@@ -3,7 +3,7 @@ import type { ArtifactSummary, ProjectView, ThreadView } from '@ariadne/core'
 import { mount } from '@vue/test-utils'
 import { afterEach, expect, test, vi } from 'vitest'
 import { nextTick } from 'vue'
-import { state } from '../store'
+import { emptyConversation, state } from '../store'
 import { dragArtifact, sideDock } from './dock'
 import * as side from './layout'
 import SideLayout from './SideLayout.vue'
@@ -13,6 +13,7 @@ afterEach(() => {
   state.currentId = null
   state.detail = null
   state.artifacts = []
+  state.threads = {}
   state.side = side.defaultLayout()
   document.querySelectorAll('.dou-tabs-ghost').forEach((el) => el.remove())
   document.documentElement.classList.remove('dou-tabs-dragging')
@@ -102,6 +103,7 @@ test('highlights and merges a secondary list copy into the first group pinned ta
     needsMe: [],
     hasTracker: false,
   }
+  state.threads = { thr_1: emptyConversation() }
   let layout = side.open(side.defaultLayout(), side.threadKey('thr_1'))
   layout = side.split(layout, 'plan', 'horizontal')
   state.side = layout

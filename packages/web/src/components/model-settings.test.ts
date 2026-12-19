@@ -101,6 +101,11 @@ afterEach(() => {
 
 describe('ModelSettings', () => {
   test('hydrates settings and secretsSet when a disabled model plugin is re-enabled in the same dialog', async () => {
+    vi.spyOn(api, 'getStatusBarSettings').mockResolvedValue({
+      enabled: false,
+      entries: [],
+      providers: [],
+    })
     let anthropicEnabled = false
     vi.spyOn(api, 'getModelSettings').mockImplementation(async () =>
       makeModelSettings(anthropicEnabled),

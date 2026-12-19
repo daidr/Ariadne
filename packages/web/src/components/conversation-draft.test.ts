@@ -171,6 +171,11 @@ describe('conversation draft preservation', () => {
       roles: { thread: { model: 'm1' } },
       showCost: false,
     } as never)
+    vi.spyOn(api, 'getStatusBarSettings').mockResolvedValue({
+      enabled: false,
+      entries: [],
+      providers: [],
+    })
     vi.spyOn(api, 'getInputSettings').mockResolvedValue({
       submitOn: 'enter',
       snippets: [],
@@ -199,6 +204,7 @@ describe('conversation draft preservation', () => {
     vi.spyOn(api, 'listMemories').mockResolvedValue({ memories: [] })
     vi.spyOn(api, 'sourceKinds').mockResolvedValue({ kinds: [] })
     vi.spyOn(api, 'getTrace').mockResolvedValue({ turns: [], more: false })
+    vi.spyOn(api, 'getLineComments').mockResolvedValue({ comments: [], hasMore: false })
     vi.spyOn(api, 'getChanges').mockResolvedValue({
       branch: 'main',
       base: 'main',
@@ -415,8 +421,10 @@ describe('conversation draft preservation', () => {
       expect(document.querySelectorAll('[data-panel="thr_1"]')).toHaveLength(2)
       const front = document.querySelector('.full-conversation')!
       const viewport = front.querySelector('[role=log]')
-      const links = front.querySelectorAll<HTMLElement>('.sent-excerpts .source')
-      links[0]!.click()
+      // The timeline sorts by creation time, so locate each excerpt by its message.
+      const source = (id: string) =>
+        front.querySelector<HTMLElement>(`[data-message-id="${id}"] .sent-excerpts .source`)!
+      source('msg_b').click()
       await flushPromises()
       expect(reveal.mock.calls[0]?.[0]).toBe(viewport)
       front.querySelector<HTMLElement>('.excerpt-card')!.click()
@@ -424,7 +432,7 @@ describe('conversation draft preservation', () => {
       document.querySelector<HTMLElement>('.excerpt-form .jump')!.click()
       await flushPromises()
       expect(reveal.mock.calls[1]?.[0]).toBe(viewport)
-      links[1]!.click()
+      source('msg_relay').click()
       await flushPromises()
       expect(state.full).toBeNull()
       expect(state.workspaceLevel).toBe('coordinator')

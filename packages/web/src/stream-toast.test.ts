@@ -169,6 +169,11 @@ describe('useStreamStatusToast', () => {
       roles: { thread: { model: '' } },
       showCost: false,
     } as never)
+    vi.spyOn(api, 'getStatusBarSettings').mockResolvedValue({
+      enabled: false,
+      entries: [],
+      providers: [],
+    })
     vi.spyOn(api, 'getInputSettings').mockResolvedValue({
       submitOn: 'enter',
       snippets: [],

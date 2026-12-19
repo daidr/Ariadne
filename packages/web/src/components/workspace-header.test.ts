@@ -135,6 +135,7 @@ describe('WorkspaceHeader medium layout', () => {
     state.main = { kind: 'conversation' }
     state.updateStatus = null
 
+    vi.spyOn(api, 'sourceKinds').mockResolvedValue({ kinds: [] })
     getProjectActivity = vi.spyOn(api, 'getProjectActivity').mockResolvedValue({
       coordinator: { status: 'idle' },
       threads: [],

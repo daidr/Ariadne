@@ -239,16 +239,17 @@ describe('ConversationStatusBar component', () => {
     expect(refreshSpy).toHaveBeenCalledWith('thr_1', { providerKind: undefined, force: true })
 
     // Open quick config menu, toggle TTFT off, verify immediate save preserves unloaded plugins too.
-    state.statusBarSettings = makeSettings({
+    const settings = makeSettings({
       entries: [
         ...defaultBuiltinEntries(),
         { id: 'plugin:quota', enabled: true, scope: 'all', align: 'right' },
         { id: 'plugin:unloaded', enabled: true, scope: 'all', align: 'right' },
       ],
     })
-    await flushPromises()
+    const getSettings = vi.spyOn(api, 'getStatusBarSettings').mockResolvedValue(settings)
     await wrapper.find('[data-status-bar-config]').trigger('click')
     await flushPromises()
+    expect(getSettings).toHaveBeenCalledTimes(1)
     const ttftItem = document.body.querySelector<HTMLElement>(
       '[data-status-bar-quick-entry="builtin.ttft"]',
     )

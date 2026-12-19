@@ -202,6 +202,7 @@ describe('Cross-project AttentionBar', () => {
     state.allNeedsMeError = false
     state.attentionOpen = false
 
+    vi.spyOn(api, 'sourceKinds').mockResolvedValue({ kinds: [] })
     vi.spyOn(api, 'listAllNeedsMe').mockResolvedValue(sampleAllNeedsMe)
     vi.spyOn(api, 'getProject').mockImplementation(async (id) =>
       makeProjectDetail(id, id === 'prj_gamma' ? 'Gamma' : id === 'prj_beta' ? 'Beta' : 'Alpha'),
