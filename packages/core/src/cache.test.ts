@@ -22,6 +22,31 @@ test('evicts the least recently used value at capacity and disposes replaced/del
   expect(vi.getTimerCount()).toBe(0)
 })
 
+test.each([1, 2])(
+  'reclaims %i expired entries before evicting a live LRU when cleanup is delayed',
+  (count) => {
+    vi.useFakeTimers()
+    const removed = vi.fn()
+    const cache = new ExpiringCache<string, string>(count + 1, 2000, removed)
+    const expired = Array.from({ length: count }, (_, i) => String(i))
+    for (const key of expired) cache.set(key, key)
+    vi.setSystemTime(Date.now() + 1000)
+    cache.set('a', 'A')
+    for (const key of expired) expect(cache.get(key)).toBe(key)
+    // Advance wall time to the deadline without running the cleanup callback.
+    vi.setSystemTime(Date.now() + 1000)
+    cache.set('b', 'B')
+    expect([...cache.keys()]).toEqual(['a', 'b'])
+    expect(removed.mock.calls.map(([key]) => key)).toEqual(expired)
+    expect(vi.getTimerCount()).toBe(1)
+    vi.advanceTimersByTime(1000)
+    expect([...cache.keys()]).toEqual(['b'])
+    vi.advanceTimersByTime(1000)
+    expect(removed.mock.calls.map(([key]) => key)).toEqual([...expired, 'a', 'b'])
+    expect(vi.getTimerCount()).toBe(0)
+  },
+)
+
 test('expires idle entries without another read and reading does not prolong stale results', () => {
   vi.useFakeTimers()
   const removed = vi.fn()

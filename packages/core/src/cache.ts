@@ -39,8 +39,14 @@ export class ExpiringCache<K, V> {
 
   set(key: K, value: V): void {
     this.delete(key)
-    const until = Date.now() + this.ttlMs
+    const now = Date.now()
+    const until = now + this.ttlMs
     this.entries.set(key, { value, until })
+    // A delayed timer can leave expired entries anywhere in LRU order.
+    if (this.entries.size > this.limit && this.timerAt <= now) {
+      clearTimeout(this.timer)
+      this.expire(now)
+    }
     while (this.entries.size > this.limit) this.delete(this.entries.keys().next().value!)
     this.schedule(until)
   }
@@ -66,22 +72,23 @@ export class ExpiringCache<K, V> {
     return this.entries.keys()
   }
 
+  private expire(now: number) {
+    this.timer = undefined
+    this.timerAt = Infinity
+    let next = Infinity
+    for (const [key, entry] of this.entries) {
+      if (entry.until <= now) this.delete(key)
+      else next = Math.min(next, entry.until)
+    }
+    if (next !== Infinity) this.schedule(next)
+  }
+
   private schedule(until: number) {
     if (this.timer && until >= this.timerAt) return
     clearTimeout(this.timer)
     this.timerAt = until
     this.timer = setTimeout(
-      () => {
-        this.timer = undefined
-        this.timerAt = Infinity
-        const now = Date.now()
-        let next = Infinity
-        for (const [key, entry] of this.entries) {
-          if (entry.until <= now) this.delete(key)
-          else next = Math.min(next, entry.until)
-        }
-        if (next !== Infinity) this.schedule(next)
-      },
+      () => this.expire(Date.now()),
       Math.min(2_147_483_647, Math.max(0, until - Date.now())),
     )
     this.timer.unref?.()
