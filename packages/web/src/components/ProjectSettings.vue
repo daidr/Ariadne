@@ -450,7 +450,7 @@ async function save() {
     )
     if (!current()) return
     error.value = problem
-    if (!problem) discardAndClose()
+    if (!problem && !source.value?.dirty) discardAndClose()
   } finally {
     if (draft === settings.value) saving.value = false
   }

@@ -12,17 +12,28 @@ const draft = ref('')
 const saving = ref(false)
 const problem = ref<string | null>(null)
 
+let editSession = 0
 function start(id: string | 'new', text = '') {
+  editSession++
   editing.value = id
   draft.value = text
   problem.value = null
 }
 
 async function save(id: string | null, text: string | null) {
+  const session = editSession
   saving.value = true
   problem.value = await saveMemory(id, text)
   saving.value = false
-  if (!problem.value) editing.value = null
+  // Deleting another row or saving an earlier draft must not close this editor.
+  if (
+    !problem.value &&
+    text !== null &&
+    session === editSession &&
+    editing.value === (id ?? 'new') &&
+    draft.value === text
+  )
+    editing.value = null
 }
 </script>
 
@@ -86,6 +97,7 @@ async function save(id: string | null, text: string | null) {
         v-model="draft"
         size="sm"
         :autosize="{ minRows: 2, maxRows: 6 }"
+        :readonly="saving"
         :aria-label="t('memory.add')"
       />
       <div class="memory-actions">

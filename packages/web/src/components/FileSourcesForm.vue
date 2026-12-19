@@ -139,13 +139,31 @@ async function save() {
   if (key === opened.value) return true
   problem.value = await saveFileSources(props.projectId, values)
   if (!problem.value) {
+    // The parent must stay open if the user made another change during this save.
+    const latest = input()
+    if (JSON.stringify(latest.sources) !== JSON.stringify(values.sources) || editing.value) {
+      opened.value = key
+      return false
+    }
+    const changedPrimary = latest.primaryIndex !== values.primaryIndex
+    const selected = primary.value
     const saved = state.detail?.project
     if (saved?.id === props.projectId && saved.fileSources) {
       const { sources, primaryId } = saved.fileSources
       drafts.value = sources.map(({ name: _name, ...item }) => ({ ...item, key: item.id }))
       primary.value = primaryId
+      opened.value = JSON.stringify(input())
+    } else {
+      opened.value = key
     }
-    opened.value = JSON.stringify(input())
+    if (changedPrimary) {
+      // Newly created sources receive server IDs, so restore the choice by position.
+      primary.value =
+        drafts.value.find((item) => item.key === selected)?.key ??
+        drafts.value[latest.primaryIndex ?? 0]?.key ??
+        null
+      return false
+    }
   }
   return !problem.value
 }
