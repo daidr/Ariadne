@@ -411,3 +411,32 @@ test('distinguishes draining and restarting queue reasons from concurrency slot 
 
   state.updateStatus = null
 })
+
+test.each(['before', 'after'])(
+  'resumes command output when the old stream fails %s reconnect',
+  async (order) => {
+    const old = Promise.withResolvers<{ command: BackgroundView; tail: string }>()
+    vi.mocked(api.streamCommandOutput).mockImplementationOnce(async function* () {
+      yield await old.promise
+    })
+    const wrapper = mount(BackgroundCommand, {
+      props: { threadId: 'thr-1', command: commands[0]! },
+      global,
+    })
+    wrappers.push(wrapper)
+    state.stream = 'lost'
+    await nextTick()
+    if (order === 'before') {
+      old.reject(new Error('disconnect'))
+      await flushPromises()
+    }
+    state.stream = 'open'
+    await nextTick()
+    if (order === 'after') old.reject(new Error('late disconnect'))
+    await flushPromises()
+    expect(api.streamCommandOutput).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('pre').text()).toBe('Ready')
+    wrapper.unmount()
+    expect(vi.mocked(api.streamCommandOutput).mock.calls[1]![2]!.aborted).toBe(true)
+  },
+)

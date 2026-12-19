@@ -60,7 +60,8 @@ void follow()
 watch(
   () => state?.stream,
   (status, previous) => {
-    if (status === 'open' && previous === 'lost' && !finished && !activeController) {
+    // The old output RPC can still be unwinding when the event stream reconnects.
+    if (status === 'open' && previous === 'lost' && !finished) {
       void follow()
     }
   },
