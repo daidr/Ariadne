@@ -2254,15 +2254,20 @@ export async function setThreadModel(
   }
 }
 
+let statusBarRevision = 0
+
 /** Apply saved status bar settings to reactive state. */
 export function applyStatusBarSettings(settings: StatusBarSettings) {
+  statusBarRevision++
   state.statusBarSettings = settings
 }
 
 /** Re-fetch status bar settings (for example after plugins change). */
 export async function refreshStatusBarSettings(): Promise<StatusBarSettings | null> {
   try {
+    const revision = ++statusBarRevision
     const settings = await api.getStatusBarSettings()
+    if (revision !== statusBarRevision) return state.statusBarSettings
     state.statusBarSettings = settings
     return settings
   } catch {
@@ -2277,8 +2282,9 @@ export async function refreshConversationStatusBar(
 ): Promise<void> {
   if (!conversationId) return
   try {
+    const bars = state.statusBar
     const result = await api.refreshStatusBar(conversationId, options)
-    if (result.update) onStatusBar(result.update)
+    if (result.update && bars === state.statusBar) onStatusBar(result.update)
   } catch (error) {
     if (options?.force) report(error)
   }
@@ -2290,7 +2296,7 @@ async function load(restore: () => Promise<void>): Promise<number | null> {
     (input) => (state.input = input),
     () => {},
   )
-  api.getStatusBarSettings().then(applyStatusBarSettings, () => {})
+  void refreshStatusBarSettings()
   try {
     const lastSeq = await refreshProjects()
     await restore()
@@ -2396,8 +2402,10 @@ function onLive(update: LiveUpdate) {
 }
 
 function onStatusBar(update: StatusBarUpdate) {
-  if (update.items.length > 0) state.statusBar[update.conversationId] = update
-  else delete state.statusBar[update.conversationId]
+  // An empty update also carries a timestamp: older responses must not resurrect its items.
+  const previous = state.statusBar[update.conversationId]
+  if (previous && previous.updatedAt > update.updatedAt) return
+  state.statusBar[update.conversationId] = update
 }
 
 /**

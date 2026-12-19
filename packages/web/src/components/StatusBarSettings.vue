@@ -178,13 +178,17 @@ const dirty = computed(() => {
   return JSON.stringify(buildInput()) !== snapshotOf(loaded.value)
 })
 
+let loadVersion = 0
 async function reload(preserveDrafts = false) {
+  const request = ++loadVersion
   loadError.value = null
   try {
     const data = await api.getStatusBarSettings()
+    if (request !== loadVersion) return
     applyLoaded(data, preserveDrafts)
     applyStatusBarSettings(data)
   } catch (cause) {
+    if (request !== loadVersion) return
     loadError.value = cause instanceof ApiError ? tm(cause.localized) : String(cause)
   }
 }
@@ -362,10 +366,31 @@ async function save(): Promise<boolean> {
   if (!loaded.value) return true
   if (!dirty.value) return true
   try {
-    const saved = await api.saveStatusBarSettings(buildInput())
-    applyLoaded(saved, false)
+    const submitted = buildInput()
+    const saved = await api.saveStatusBarSettings(submitted)
+    loadVersion++
     applyStatusBarSettings(saved)
-    return true
+    // The user can revert to the original value during the request, making dirty false.
+    // Compare with the submitted values before replacing the saved baseline.
+    const latest = buildInput()
+    if (JSON.stringify(latest) === JSON.stringify(submitted)) {
+      applyLoaded(saved, false)
+      return true
+    }
+    const drafts = providerDrafts.value
+    applyLoaded(saved, false)
+    if (latest.enabled !== submitted.enabled) enabled.value = latest.enabled
+    if (JSON.stringify(latest.entries) !== JSON.stringify(submitted.entries))
+      entries.value = latest.entries
+    for (const [kind, draft] of Object.entries(drafts)) {
+      const target = providerDrafts.value[kind]
+      if (!target) continue
+      for (const [key, value] of Object.entries(draft)) {
+        if (latest.providers[kind]?.values[key] !== submitted.providers[kind]?.values[key])
+          target[key] = value
+      }
+    }
+    return !dirty.value
   } catch (cause) {
     toast.danger(cause instanceof ApiError ? tm(cause.localized) : String(cause))
     return false

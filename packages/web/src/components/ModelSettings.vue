@@ -1066,6 +1066,11 @@ async function saveAll() {
         return
       }
     }
+    // A status bar edit can also arrive while the last tab is saving.
+    if (statusBarTab.value?.dirty) {
+      tab.value = 'statusBar'
+      return
+    }
     // A model that did not answer is saved all the same, and shown to be put right.
     if (problems.value.length) tab.value = 'models'
     else if (tab.value !== 'mcp') {

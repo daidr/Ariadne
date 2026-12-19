@@ -6,7 +6,12 @@ import { api, type StatusBarItemView, type StatusBarSettings } from '../api'
 import { locale } from '../i18n'
 import { openSettingsKey } from '../open-settings'
 import { pluginsChanged } from '../plugin-config'
-import { state } from '../store'
+import {
+  state,
+  applyStatusBarSettings,
+  refreshStatusBarSettings,
+  refreshConversationStatusBar,
+} from '../store'
 import ConversationStatusBar from './ConversationStatusBar.vue'
 import StatusBarSettingsView from './StatusBarSettings.vue'
 import {
@@ -611,5 +616,71 @@ describe('StatusBarSettings component', () => {
     expect(savedIds).not.toContain('plugin:gone')
     expect(savedIds).toContain('plugin:fresh')
     expect(vm.dirty).toBe(false)
+  })
+})
+
+describe('status bar response ordering', () => {
+  test.each([false, true])(
+    'an old refresh cannot replace a newer update (cleared: %s)',
+    async (empty) => {
+      const old = Promise.withResolvers<Awaited<ReturnType<typeof api.refreshStatusBar>>>()
+      const update = {
+        conversationId: 'C',
+        projectId: 'P',
+        updatedAt: 200,
+        items: empty ? [] : [makeItem({ id: 'rate', text: 'new' })],
+      }
+      vi.spyOn(api, 'refreshStatusBar')
+        .mockReturnValueOnce(old.promise)
+        .mockResolvedValueOnce({ ok: true, update })
+      const pending = refreshConversationStatusBar('C')
+      await refreshConversationStatusBar('C')
+      old.resolve({
+        ok: true,
+        update: { ...update, updatedAt: 100, items: [makeItem({ id: 'rate', text: 'old' })] },
+      })
+      await pending
+      expect(state.statusBar.C?.items ?? []).toEqual(update.items)
+    },
+  )
+
+  test('a quick settings read cannot roll back a saved toggle', async () => {
+    const read = Promise.withResolvers<StatusBarSettings>()
+    vi.spyOn(api, 'getStatusBarSettings').mockReturnValue(read.promise)
+    const pending = refreshStatusBarSettings()
+    const saved = makeSettings()
+    saved.entries[0]!.enabled = false
+    applyStatusBarSettings(saved)
+    const old = makeSettings()
+    old.entries[0]!.enabled = true
+    read.resolve(old)
+    await pending
+    expect(state.statusBarSettings?.entries[0]?.enabled).toBe(false)
+  })
+
+  test('editing the master switch during save keeps the dialog dirty and allows another save', async () => {
+    const ack = Promise.withResolvers<StatusBarSettings>()
+    vi.spyOn(api, 'getStatusBarSettings').mockResolvedValue(makeSettings())
+    const save = vi
+      .spyOn(api, 'saveStatusBarSettings')
+      .mockReturnValueOnce(ack.promise)
+      .mockResolvedValue(makeSettings())
+    const wrapper = mount(StatusBarSettingsView, { attachTo: document.body })
+    wrappers.push(wrapper)
+    await flushPromises()
+    const master = wrapper.get('.sb-master [role="switch"]')
+    await master.trigger('click')
+    const pending = wrapper.vm.save()
+    expect(save.mock.calls[0]?.[0].enabled).toBe(false)
+    await master.trigger('click')
+    ack.resolve(makeSettings({ enabled: false }))
+    const close = await pending
+    await flushPromises()
+    expect(master.attributes('aria-checked')).toBe('true')
+    expect(wrapper.vm.dirty).toBe(true)
+    expect(close).toBe(false)
+    expect(await wrapper.vm.save()).toBe(true)
+    expect(save.mock.calls[1]?.[0].enabled).toBe(true)
+    expect(wrapper.vm.dirty).toBe(false)
   })
 })
