@@ -10,7 +10,6 @@ import {
   type DockPanel,
 } from 'dou-ui'
 import {
-  ActivityIcon,
   FileDiffIcon,
   LayoutColumnsIcon,
   LayoutRowsIcon,
@@ -239,20 +238,6 @@ function bring(group: DockGroup, key: side.ListKey) {
             <MaximizeIcon />
           </DouButton>
         </DouTooltip>
-        <DouTooltip
-          v-if="active !== undefined && side.listOf(active) === 'threads'"
-          :content="t('pulse.open')"
-          placement="bottom"
-        >
-          <DouButton
-            size="sm"
-            variant="ghost"
-            :aria-label="t('pulse.open')"
-            @click="openMain({ kind: 'pulse' })"
-          >
-            <ActivityIcon />
-          </DouButton>
-        </DouTooltip>
         <ThreadTools
           v-if="!compact || threadAt(active as PaneKey)"
           :thread="threadAt(active as PaneKey)"
@@ -327,6 +312,12 @@ function bring(group: DockGroup, key: side.ListKey) {
   --dou-dock-group-padding-bottom: 0px;
   --dou-dock-panel-gap: 0px;
   --dou-tabs-tab-max-width: 20em;
+}
+
+/* An empty action slot should not reserve a flex gap for the divider alone. */
+.side-dock :deep(.dou-tabs__extra:empty),
+.side-dock :deep(.dou-tabs__extra:has(> .rail-tab-divider:only-child)) {
+  display: contents;
 }
 
 /* Each splitter clips its panes. Anchor the extension to the tab row without widening it. */

@@ -85,6 +85,12 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
+/* The drag clone lives under body. Its wrapper keeps the measured row height. */
+.dou-sortable-ghost .projects-open {
+  --project-row-base: var(--dou-color-bg-canvas);
+  height: 100%;
+}
+
 .projects-open[data-dou-sortable-handle] {
   cursor: grab;
 }

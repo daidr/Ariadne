@@ -20,6 +20,21 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+test('the compact thread list leaves the tab actions empty except for the rail divider', () => {
+  state.side = side.defaultLayout('threads')
+  const wrapper = mount(SideLayout, {
+    props: { compact: true, active: true, duoRailVisible: true },
+    global: { stubs: { PlanPanel: true, ThreadList: true, ArtifactList: true } },
+  })
+  try {
+    const extra = wrapper.get('.dou-tabs__extra')
+    expect(extra.find('button').exists()).toBe(false)
+    expect(extra.find('.rail-tab-divider').exists()).toBe(true)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 test('only tab rows and chats touching the Duo rail extend to the right edge', async () => {
   const layout = side.open(side.defaultLayout(), side.threadKey('left'))
   const split = side.open(layout, side.threadKey('top'), { beside: 'horizontal' })

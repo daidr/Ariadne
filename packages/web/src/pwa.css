@@ -22,6 +22,32 @@ body {
   overscroll-behavior: none;
 }
 
+/* Search and toast stacks are teleported outside the safe-area-padded workspace. */
+.dou-command-dialog,
+.dou-toast {
+  max-width: calc(100% - var(--ariadne-safe-left) - var(--ariadne-safe-right));
+}
+
+.dou-command-dialog {
+  margin-left: var(--ariadne-safe-left);
+  margin-right: var(--ariadne-safe-right);
+}
+
+.dou-toast--top,
+.dou-toast--bottom {
+  left: calc((100% + var(--ariadne-safe-left) - var(--ariadne-safe-right)) / 2);
+}
+
+.dou-toast--top-left,
+.dou-toast--bottom-left {
+  left: var(--ariadne-safe-left);
+}
+
+.dou-toast--top-right,
+.dou-toast--bottom-right {
+  right: var(--ariadne-safe-right);
+}
+
 /* The footer paints to the window edges. Only its controls need the insets. */
 :is(.settings-dialog-fullscreen, .project-settings-dialog-fullscreen) {
   --settings-footer-padding: 12px;

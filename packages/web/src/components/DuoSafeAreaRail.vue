@@ -396,6 +396,10 @@ watch(
   gap: 2px;
 }
 
+.duo-rail-menu > :deep(.dou-divider) {
+  --dou-divider-spacing: 2px;
+}
+
 .duo-rail-menu-item {
   justify-content: flex-start;
   width: 100%;

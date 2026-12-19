@@ -1349,7 +1349,6 @@ export const zhCN = {
   'recap.hours': '{count} 小时',
   'recap.days': '{count} 天',
   'pulse.title': '协作时间线',
-  'pulse.open': '打开协作时间线',
   'pulse.close': '返回协作时间线前视图',
   'pulse.pill.idle': '时间线',
   'pulse.pill.running': '{count} 运行中',

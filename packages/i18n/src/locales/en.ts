@@ -1394,7 +1394,6 @@ export const en: Record<MessageKey, string> = {
   'recap.hours': '{count} h',
   'recap.days': '{count} d',
   'pulse.title': 'Pulse timeline',
-  'pulse.open': 'Open Pulse timeline',
   'pulse.close': 'Leave Pulse timeline',
   'pulse.pill.idle': 'Pulse',
   'pulse.pill.running': '{count} running',
