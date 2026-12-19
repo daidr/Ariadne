@@ -2022,6 +2022,14 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
   padding-right: 0;
 }
 
+/* The last action's expanded touch target can widen the log even while the toolbar is hidden. */
+@media (pointer: coarse) {
+  .conversation.is-flush-right
+    :deep(.dou-chat-message--assistant .dou-chat-message__actions > button:last-child::after) {
+    right: 0;
+  }
+}
+
 .conversation.is-flush-right .conversation-input :deep(.dou-chat-input:focus-within) {
   box-shadow: inset 0 0 0 2px var(--dou-chat-input-ring);
 }
