@@ -33,7 +33,13 @@ const actions = () =>
       :content="action.label"
       placement="bottom"
     >
-      <DouButton size="sm" variant="ghost" :aria-label="action.label" @click="action.run">
+      <DouButton
+        size="sm"
+        variant="ghost"
+        :class="{ 'duo-dialog-close': action.run === closeFull }"
+        :aria-label="action.label"
+        @click="action.run"
+      >
         <component :is="action.icon" />
       </DouButton>
     </DouTooltip>

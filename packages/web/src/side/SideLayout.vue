@@ -47,7 +47,7 @@ import * as side from './layout'
 import type { PaneKey } from './layout'
 import { MIN_HEIGHT, MIN_WIDTH } from './sizes'
 
-const props = defineProps<{ compact: boolean; active: boolean }>()
+const props = defineProps<{ compact: boolean; active: boolean; duoRailVisible?: boolean }>()
 
 /**
  * The right side, beside the coordinator: the project's lists and threads in groups of
@@ -142,6 +142,11 @@ watch(activeThreadId, (threadId) => {
 
 const groups = computed(() => side.groupsOf(state.side.root))
 const compactGroup = computed(() => side.compactGroup(state.side))
+const dockRoot = computed(() => (props.compact ? compactGroup.value : state.side.root))
+const railTabs = computed(() => {
+  const edge = props.duoRailVisible ? side.rightEdgeGroups(dockRoot.value) : []
+  return new Set(edge.flatMap((group) => group.tabs))
+})
 const othersThan = (group: DockGroup) => groups.value.filter((item) => item.id !== group.id)
 
 // Splitting halves the group: only offered while both halves still have room to be read.
@@ -171,7 +176,7 @@ function bring(group: DockGroup, key: side.ListKey) {
   <div class="side-layout">
     <DouDock
       ref="dock"
-      :model-value="compact ? compactGroup : state.side.root"
+      :model-value="dockRoot"
       :active-group="compact ? compactGroup.id : state.side.focused"
       :panels="panels"
       :min="min"
@@ -206,6 +211,7 @@ function bring(group: DockGroup, key: side.ListKey) {
           v-else-if="side.threadOf(value as PaneKey)"
           :thread-id="side.threadOf(value as PaneKey)!"
           :active="props.active && (!compact || value === compactGroup.active)"
+          :flush-right="railTabs.has(value)"
         />
         <OpenedView
           v-else-if="openedViewOf(value as PaneKey)"
@@ -214,6 +220,11 @@ function bring(group: DockGroup, key: side.ListKey) {
         />
       </template>
       <template #extra="{ group, active }">
+        <span
+          v-if="active !== undefined && railTabs.has(active)"
+          class="rail-tab-divider"
+          aria-hidden="true"
+        />
         <DouTooltip
           v-if="active !== undefined && side.listOf(active) === 'plan' && state.plan?.nodes.length"
           :content="t('plan.expand')"
@@ -316,6 +327,24 @@ function bring(group: DockGroup, key: side.ListKey) {
   --dou-dock-group-padding-bottom: 0px;
   --dou-dock-panel-gap: 0px;
   --dou-tabs-tab-max-width: 20em;
+}
+
+/* Each splitter clips its panes. Anchor the extension to the tab row without widening it. */
+.side-dock :deep(.dou-tabs__header:has(.rail-tab-divider)) {
+  anchor-scope: --ariadne-tab-row;
+  anchor-name: --ariadne-tab-row;
+}
+
+.rail-tab-divider {
+  position: fixed;
+  position-anchor: --ariadne-tab-row;
+  bottom: 100%;
+  bottom: anchor(bottom, 100%);
+  right: 0;
+  width: var(--ariadne-safe-right);
+  height: 1px;
+  background-color: var(--dou-color-border);
+  pointer-events: none;
 }
 
 .pane-list {

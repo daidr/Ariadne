@@ -18,6 +18,8 @@ export interface KeyLookup {
 export interface ConversationEstimateContext {
   /** Current viewport width in CSS px; falls back to a standard desktop column width. */
   viewportWidth?: number
+  /** The adjacent Duo rail supplies the right gutter. */
+  flushRight?: boolean
   /** Number of items in the inline todo checklist, when present. */
   todoCount: number
   /** Message IDs that render a `ConversationMarker` above the bubble. */
@@ -31,7 +33,7 @@ export interface ConversationEstimateContext {
 // Calibrated to DouChatList / ConversationPanel CSS:
 // `--dou-chat-list-gap: 30px` sits as top padding inside `.dou-virtual-list__item`.
 const ITEM_GAP = 30
-const LIST_PADDING_X = 32
+const LIST_PADDING = 16
 const DEFAULT_VIEWPORT_WIDTH = 640
 const MIN_CONTENT_WIDTH = 240
 const PART_GAP = 12
@@ -379,7 +381,8 @@ export function estimateConversationEntrySize(
     context.viewportWidth && context.viewportWidth > 0
       ? context.viewportWidth
       : DEFAULT_VIEWPORT_WIDTH
-  const contentWidth = Math.max(MIN_CONTENT_WIDTH, viewportWidth - LIST_PADDING_X)
+  const padding = context.flushRight ? LIST_PADDING : 2 * LIST_PADDING
+  const contentWidth = Math.max(MIN_CONTENT_WIDTH, viewportWidth - padding)
 
   if (entry.notice) {
     return Math.round(

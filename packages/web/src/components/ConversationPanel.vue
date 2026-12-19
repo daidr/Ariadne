@@ -134,9 +134,12 @@ import { provideFromThread } from '../opened-from'
 import { reconcilePendingMessages } from '../optimistic-messages'
 
 /** `threadId` shows that thread's conversation; otherwise the coordinator's. */
-const props = withDefaults(defineProps<{ threadId?: string; active?: boolean }>(), {
-  active: true,
-})
+const props = withDefaults(
+  defineProps<{ threadId?: string; active?: boolean; flushRight?: boolean }>(),
+  {
+    active: true,
+  },
+)
 const active = computed(() => props.active)
 
 // What opens from a thread shows full screen, with this thread beside it.
@@ -1083,6 +1086,7 @@ const estimateEntrySize = createConversationSizeEstimator({
   keyOf: entryKey,
   context: () => ({
     viewportWidth: list.value?.viewport?.clientWidth,
+    flushRight: props.flushRight,
     todoCount: todo.value.length,
     markedIds: markedIds.value,
     changeMessageIds: shown.value.changes,
@@ -1145,6 +1149,7 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
 <template>
   <div
     class="conversation"
+    :class="{ 'is-flush-right': flushRight }"
     :style="{ '--conversation-footer-height': footerHeight ? `${footerHeight}px` : undefined }"
     :data-panel="kind"
     @focusin="lastPanel = kind"
@@ -2008,6 +2013,17 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
 
 .conversation-footer:has([data-conversation-status-bar]) {
   padding-block-end: max(8px, var(--ariadne-safe-bottom));
+}
+
+.conversation.is-flush-right
+  .conversation-list
+  :deep(.dou-chat-list__viewport > .dou-virtual-list__spacer > .dou-virtual-list__item),
+.conversation.is-flush-right .conversation-footer {
+  padding-right: 0;
+}
+
+.conversation.is-flush-right .conversation-input :deep(.dou-chat-input:focus-within) {
+  box-shadow: inset 0 0 0 2px var(--dou-chat-input-ring);
 }
 
 .conversation-input {

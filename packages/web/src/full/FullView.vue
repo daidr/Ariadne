@@ -9,7 +9,7 @@ import { foldLayoutKey } from '../pwa'
 import { closeFull, state, threadsById } from '../store'
 import OpenedView from './OpenedView.vue'
 
-const props = defineProps<{ compact?: boolean }>()
+const props = defineProps<{ compact?: boolean; duoRailVisible?: boolean }>()
 
 /**
  * An artifact or changes over the whole page. Opened from a thread, that thread stays
@@ -80,7 +80,12 @@ const label = computed(() => {
               </div>
               <ThreadTools :thread="thread" :label="t('thread.more')" />
             </div>
-            <ConversationPanel :key="threadId" :thread-id="threadId" class="full-conversation" />
+            <ConversationPanel
+              :key="threadId"
+              :thread-id="threadId"
+              :flush-right="duoRailVisible"
+              class="full-conversation"
+            />
           </div>
         </template>
       </DouSplitter>

@@ -20,6 +20,45 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+test('only tab rows and chats touching the Duo rail extend to the right edge', async () => {
+  const layout = side.open(side.defaultLayout(), side.threadKey('left'))
+  const split = side.open(layout, side.threadKey('top'), { beside: 'horizontal' })
+  state.side = side.open(split, side.threadKey('bottom'), { beside: 'vertical' })
+  const wrapper = mount(SideLayout, {
+    props: { compact: false, active: true, duoRailVisible: true },
+    global: {
+      stubs: {
+        PlanPanel: true,
+        ThreadList: true,
+        ArtifactList: true,
+        ConversationPanel: true,
+        ThreadTools: true,
+      },
+    },
+    attachTo: document.body,
+  })
+  try {
+    await nextTick()
+    const rows = () => wrapper.findAll('.dou-tabs__header .rail-tab-divider')
+    const chats = () => wrapper.findAllComponents({ name: 'ConversationPanel' })
+    expect(rows()).toHaveLength(2)
+    expect(chats().map((chat) => [chat.props('threadId'), chat.props('flushRight')])).toEqual([
+      ['left', false],
+      ['top', true],
+      ['bottom', true],
+    ])
+
+    await wrapper.setProps({ compact: true })
+    expect(rows()).toHaveLength(1)
+    expect(chats().every((chat) => chat.props('flushRight'))).toBe(true)
+    await wrapper.setProps({ duoRailVisible: false })
+    expect(rows()).toHaveLength(0)
+    expect(chats().some((chat) => chat.props('flushRight'))).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 test('registers project artifacts in dock panels so unopened artifacts drag with their title', async () => {
   state.currentId = 'prj_1'
   state.detail = {

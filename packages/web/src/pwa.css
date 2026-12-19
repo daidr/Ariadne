@@ -10,6 +10,7 @@
   --ariadne-safe-right: env(safe-area-inset-right, 0px);
   --ariadne-safe-bottom: env(safe-area-inset-bottom, 0px);
   --ariadne-safe-left: env(safe-area-inset-left, 0px);
+  --ariadne-rail-button-size: 48px;
 }
 
 html,
@@ -19,6 +20,82 @@ body {
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
   overscroll-behavior: none;
+}
+
+/* The footer paints to the window edges. Only its controls need the insets. */
+:is(.settings-dialog-fullscreen, .project-settings-dialog-fullscreen) {
+  --settings-footer-padding: 12px;
+  --rail-close-bottom: calc(
+    var(--ariadne-safe-bottom) + var(--settings-footer-padding) +
+      (var(--dou-control-height-md) - var(--ariadne-rail-button-size)) / 2
+  );
+  padding-top: var(--ariadne-safe-top);
+}
+
+:is(.settings-dialog-fullscreen, .project-settings-dialog-fullscreen)
+  > :is(.dou-dialog__header, .dou-dialog__body) {
+  margin-left: var(--ariadne-safe-left);
+  margin-right: var(--ariadne-safe-right);
+}
+
+:is(.settings-dialog-fullscreen, .project-settings-dialog-fullscreen) > .dou-dialog__footer {
+  padding-top: var(--settings-footer-padding);
+  padding-left: calc(var(--dou-dialog-padding) + var(--ariadne-safe-left));
+  padding-right: calc(var(--dou-dialog-padding) + var(--ariadne-safe-right));
+  padding-bottom: calc(var(--settings-footer-padding) + var(--ariadne-safe-bottom));
+}
+
+/* Teleported dialogs keep their own close action inside the modal focus trap. */
+body:has([data-duo-safe-rail])
+  .dou-dialog.is-fullscreen
+  button:is(.dou-dialog__close, .duo-dialog-close) {
+  position: fixed;
+  z-index: 1;
+  right: calc((var(--ariadne-safe-right) - var(--ariadne-rail-button-size)) / 2);
+  top: var(--rail-close-top, auto);
+  bottom: var(--rail-close-bottom, max(20px, var(--ariadne-safe-bottom)));
+  margin: 0;
+}
+
+body:has([data-duo-safe-rail]) .dou-dialog.is-fullscreen .duo-dialog-close .dou-button__label {
+  display: none;
+}
+
+/* Short landscape puts the camera and status controls at the bottom of the rail. */
+body:has([data-duo-safe-rail].is-compact-height) .dou-dialog.is-fullscreen > .dou-dialog__panel {
+  --rail-close-top: max(20px, var(--ariadne-safe-top));
+  --rail-close-bottom: auto;
+}
+
+.duo-rail-button,
+body:has([data-duo-safe-rail])
+  .dou-dialog.is-fullscreen
+  button:is(.dou-dialog__close, .duo-dialog-close) {
+  width: var(--ariadne-rail-button-size);
+  height: var(--ariadne-rail-button-size);
+  padding: 0;
+  border: 1px solid var(--dou-color-border-subtle);
+  border-radius: 16px;
+  background-color: var(--dou-color-bg-surface);
+  color: var(--dou-color-text-secondary);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
+}
+
+.duo-rail-button:hover,
+body:has([data-duo-safe-rail])
+  .dou-dialog.is-fullscreen
+  button:is(.dou-dialog__close, .duo-dialog-close):hover {
+  border-color: var(--dou-color-border);
+  color: var(--dou-color-text);
+}
+
+.duo-rail-button svg,
+body:has([data-duo-safe-rail])
+  .dou-dialog.is-fullscreen
+  button:is(.dou-dialog__close, .duo-dialog-close)
+  svg {
+  width: 20px;
+  height: 20px;
 }
 
 /* Keep standalone touch inputs at >= 16px so iOS does not auto-zoom on focus. */

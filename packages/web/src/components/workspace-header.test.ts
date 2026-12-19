@@ -186,12 +186,14 @@ describe('WorkspaceHeader', () => {
     wrappers.push(wrapper)
     const headerBack = () => wrapper.find('.header-brand .header-navigation')
     expect(headerBack().attributes('aria-label')).toBe('返回项目列表')
+    expect(wrapper.find('.workspace-header-rail').exists()).toBe(false)
 
     active.value = true
     await nextTick()
     expect(headerBack().exists()).toBe(true)
     await vi.dynamicImportSettled()
     expect(wrapper.find('[data-duo-rail-back]').exists()).toBe(true)
+    expect(wrapper.find('.dou-layout-header.workspace-header-rail').exists()).toBe(true)
     expect(headerBack().exists()).toBe(false)
     expect(wrapper.find('.header-actions [aria-label="打开项目面板"]').exists()).toBe(true)
     await wrapper.get('[data-duo-rail-side]').trigger('click')
@@ -201,6 +203,7 @@ describe('WorkspaceHeader', () => {
     active.value = false
     await nextTick()
     expect(wrapper.find('[data-duo-safe-rail]').exists()).toBe(false)
+    expect(wrapper.find('.workspace-header-rail').exists()).toBe(false)
     expect(headerBack().attributes('aria-label')).toBe('返回协调器')
     await headerBack().trigger('click')
     expect(state.workspaceLevel).toBe('coordinator')

@@ -349,8 +349,6 @@ watch(
   /* Clear iPhone Duo's top-right 84x170 status + camera strip and bottom home indicator. */
   padding: max(180px, calc(16px + var(--ariadne-safe-top))) 8px
     max(20px, var(--ariadne-safe-bottom));
-  border-left: 1px solid var(--dou-color-border-subtle);
-  background-color: var(--dou-color-bg-canvas);
   user-select: none;
   -webkit-user-select: none;
 }
@@ -379,31 +377,10 @@ watch(
   display: inline-flex;
 }
 
-.duo-rail-button {
-  width: 48px;
-  height: 48px;
-  padding: 0;
-  border: 1px solid var(--dou-color-border-subtle);
-  border-radius: 16px;
-  background-color: var(--dou-color-bg-surface);
-  color: var(--dou-color-text-secondary);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
-}
-
-.duo-rail-button:hover {
-  border-color: var(--dou-color-border);
-  color: var(--dou-color-text);
-}
-
 .duo-rail-button.is-active {
   border-color: var(--dou-color-border);
   background-color: var(--dou-color-bg-muted);
   color: var(--dou-color-text);
-}
-
-.duo-rail-button :deep(svg) {
-  width: 20px;
-  height: 20px;
 }
 
 .duo-rail-badge {

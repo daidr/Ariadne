@@ -326,7 +326,7 @@ const titleTooltip = computed(() => `${props.title} (${sizeLabel.value})`)
             <DouButton
               size="sm"
               variant="ghost"
-              class="proto-fs-exit-btn"
+              class="proto-fs-exit-btn duo-dialog-close"
               :aria-label="t('artifact.prototype.exitFullscreen')"
               @click="close"
             >
@@ -337,7 +337,7 @@ const titleTooltip = computed(() => `${props.title} (${sizeLabel.value})`)
             v-else
             size="sm"
             variant="ghost"
-            class="proto-fs-exit-btn"
+            class="proto-fs-exit-btn duo-dialog-close"
             :aria-label="t('artifact.prototype.exitFullscreen')"
             @click="close"
           >

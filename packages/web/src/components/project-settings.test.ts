@@ -1,4 +1,7 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
@@ -89,6 +92,62 @@ afterEach(() => {
 })
 
 describe('ProjectSettings', () => {
+  test.each(['none', 'normal', 'compact'])(
+    'keeps the fullscreen close action in the dialog with %s Duo rail',
+    async (railMode) => {
+      vi.spyOn(api, 'getProjectSettings').mockResolvedValue(makeProjectSettingsView())
+      vi.spyOn(api, 'getMcpSettings').mockResolvedValue({ servers: [], status: [] })
+      vi.spyOn(api, 'getConcurrency').mockResolvedValue({ slots: 3, reserved: 0 })
+      const sheet = document.createElement('style')
+      const css = readFileSync(
+        resolve(dirname(fileURLToPath(import.meta.url)), '../pwa.css'),
+        'utf8',
+      )
+      const right = railMode === 'none' ? '0px' : '84px'
+      sheet.textContent = `${css}
+        :root { --ariadne-safe-bottom: 34px; --ariadne-safe-right: ${right}; }
+        .project-settings-dialog-fullscreen { --dou-dialog-padding: 16px; }`
+      const rail = document.createElement('aside')
+      rail.setAttribute('data-duo-safe-rail', '')
+      rail.classList.toggle('is-compact-height', railMode === 'compact')
+      if (railMode !== 'none') document.body.append(rail)
+      document.head.append(sheet)
+      try {
+        state.projectSettingsOpen = true
+        wrappers.push(
+          mount(ProjectSettingsDialog, {
+            props: { layoutMode: 'narrow' },
+            global: {
+              stubs: {
+                FileSourcesForm: true,
+                SourceNotes: true,
+                MemoryList: true,
+                ProjectUsage: true,
+                SecretPairs: true,
+              },
+            },
+          }),
+        )
+        await flushPromises()
+        const dialog = document.body.querySelector('.project-settings-dialog-fullscreen')!
+        const footer = getComputedStyle(dialog.querySelector('.dou-dialog__footer')!)
+        expect(footer.paddingBottom).toBe('calc(12px + 34px)')
+        expect(footer.paddingRight).toBe(`calc(16px + ${right})`)
+        const close = dialog.querySelector<HTMLButtonElement>('.dou-dialog__close')!
+        const style = getComputedStyle(close)
+        expect(style.position === 'fixed').toBe(railMode !== 'none')
+        if (railMode !== 'none') expect(style.width).toBe('48px')
+        if (railMode === 'compact') expect(style.bottom).toBe('auto')
+        close.click()
+        await flushPromises()
+        expect(state.projectSettingsOpen).toBe(false)
+      } finally {
+        sheet.remove()
+        rail.remove()
+      }
+    },
+  )
+
   test('renders icons for every tab and adapts dialog fullscreen and tab placement by layoutMode', async () => {
     const view = makeProjectSettingsView()
     view.settings.routines = [

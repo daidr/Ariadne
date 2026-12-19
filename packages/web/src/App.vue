@@ -58,7 +58,8 @@ useWorkspaceRouting()
 useShortcuts()
 useStreamStatusToast()
 const { duoRail, fold } = usePwaEnvironment()
-const mountedDuoRail = useTemplateRef('mountedDuoRail')
+const mountedDuoRail = useTemplateRef<InstanceType<typeof DuoSafeAreaRail>>('mountedDuoRail')
+const duoRailVisible = computed(() => !!mountedDuoRail.value)
 provide(foldLayoutKey, fold)
 
 const douDefaults: ComponentDefaults = {
@@ -255,7 +256,7 @@ onScopeDispose(
         :projects-collapsed="projectsCollapsed"
         :side-collapsed="mediumSideCollapsed"
         :unauthorized="unauthorized"
-        :duo-rail-visible="!!mountedDuoRail"
+        :duo-rail-visible="duoRailVisible"
         @toggle-projects="toggleProjectSidebar(!projectsCollapsed)"
         @toggle-side="toggleMediumSide()"
         @open-settings="openSettings"
@@ -328,12 +329,17 @@ onScopeDispose(
                       v-else
                       :key="state.currentId ?? undefined"
                       :active="panes.coordinatorVisible && !state.full"
+                      :flush-right="duoRailVisible && !panes.sideVisible"
                     />
                   </div>
                 </template>
                 <template #end>
                   <div class="pane">
-                    <SideLayout :compact="isNarrow" :active="panes.sideVisible && !state.full" />
+                    <SideLayout
+                      :compact="isNarrow"
+                      :active="panes.sideVisible && !state.full"
+                      :duo-rail-visible="duoRailVisible"
+                    />
                   </div>
                 </template>
               </DouSplitter>
@@ -365,7 +371,7 @@ onScopeDispose(
       <PluginConfigDialog v-if="pluginConfigMounted" />
       <ShortcutSheet v-if="shortcutSheetMounted" />
       <ProjectSettings v-if="projectSettingsMounted" :layout-mode="layoutMode" />
-      <FullView :compact="isNarrow" />
+      <FullView :compact="isNarrow" :duo-rail-visible="duoRailVisible" />
       <FilePreview v-if="filePreviewMounted" />
     </template>
     <DouToastViewport />

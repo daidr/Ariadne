@@ -175,7 +175,10 @@ function handleOpenPulse() {
 </script>
 
 <template>
-  <DouLayoutHeader :height="48" :class="{ 'workspace-header-compact': isNarrow }">
+  <DouLayoutHeader
+    :height="48"
+    :class="{ 'workspace-header-compact': isNarrow, 'workspace-header-rail': duoRailVisible }"
+  >
     <div class="workspace-header">
       <div class="header-brand">
         <DouButton
@@ -500,6 +503,20 @@ function handleOpenPulse() {
 
 .workspace-header-compact {
   --dou-layout-padding-x: 8px;
+}
+
+.workspace-header-rail {
+  position: relative;
+}
+
+.workspace-header-rail::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 100%;
+  width: var(--ariadne-safe-right);
+  border-bottom: inherit;
+  pointer-events: none;
 }
 
 .workspace-header-compact .workspace-header {

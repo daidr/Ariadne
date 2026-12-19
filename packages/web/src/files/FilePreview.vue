@@ -121,7 +121,7 @@ watch(
         </DouLink>
         <DouTooltip :content="t('view.close')" placement="bottom">
           <DouButton
-            class="file-close"
+            class="file-close duo-dialog-close"
             size="sm"
             variant="ghost"
             :aria-label="t('view.close')"

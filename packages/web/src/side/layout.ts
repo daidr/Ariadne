@@ -96,6 +96,13 @@ export function defaultLayout(front: 'plan' | 'threads' = 'plan'): SideLayout {
 /** Every group, left to right and top to bottom. */
 export const groupsOf = (node: DockNode): DockGroup[] => dockGroups(node)
 
+/** Only the right child touches the rail in a horizontal split. Stacked groups share that edge. */
+export function rightEdgeGroups(node: DockNode): DockGroup[] {
+  if (node.type === 'group') return [node]
+  if (node.direction === 'horizontal') return rightEdgeGroups(node.end)
+  return [...rightEdgeGroups(node.start), ...rightEdgeGroups(node.end)]
+}
+
 function listCopy(root: DockNode, key: ListKey): PaneKey {
   let index = 1
   while (findDockGroup(root, `list:${key}:${index}`)) index++

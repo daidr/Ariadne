@@ -732,13 +732,6 @@ async function save() {
 </template>
 
 <style scoped>
-.project-settings-dialog-fullscreen {
-  padding-top: var(--ariadne-safe-top);
-  padding-right: var(--ariadne-safe-right);
-  padding-bottom: var(--ariadne-safe-bottom);
-  padding-left: var(--ariadne-safe-left);
-}
-
 .project-settings-dialog-narrow {
   --dou-dialog-padding: 16px;
 }

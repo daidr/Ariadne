@@ -66,6 +66,17 @@ function noticeEntry(notice: NoticeView): ConversationEntryLike {
 }
 
 describe('estimateConversationEntrySize', () => {
+  test('accounts for the 16px of message width recovered next to the Duo rail', () => {
+    const reply = messageEntry(makeMessage({ content: '字'.repeat(26) }))
+    const normal = estimateConversationEntrySize(reply, context({ viewportWidth: 382 }))
+    const flush = estimateConversationEntrySize(
+      reply,
+      context({ viewportWidth: 382, flushRight: true }),
+    )
+    expect(flush).toBeLessThan(normal)
+    expect(flush).toBe(estimateConversationEntrySize(reply, context({ viewportWidth: 398 })))
+  })
+
   test('estimates short notices, short user bubbles, and collapsed relays below the old 120px default', () => {
     const notice = noticeEntry({
       id: 'ntc_1',

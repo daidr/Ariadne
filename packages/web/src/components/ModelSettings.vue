@@ -1490,13 +1490,6 @@ async function saveModels(): Promise<boolean> {
 </template>
 
 <style scoped>
-.settings-dialog-fullscreen {
-  padding-top: var(--ariadne-safe-top);
-  padding-right: var(--ariadne-safe-right);
-  padding-bottom: var(--ariadne-safe-bottom);
-  padding-left: var(--ariadne-safe-left);
-}
-
 .settings-dialog-fullscreen :deep(.dou-dialog__body) {
   display: flex;
   flex-direction: column;
