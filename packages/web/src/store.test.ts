@@ -6,23 +6,27 @@ import type {
   ThreadView,
   TodoView,
 } from '@ariadne/core'
-import { describe, expect, test, vi } from 'vitest'
+import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { api } from './api'
 import {
   affectsProjectList,
   backMain,
   closeFull,
   closeView,
+  createArtifact,
+  dismissProposal,
   fullScreenPane,
   loadEarlier,
   merge,
   openedViewOf,
   openMain,
+  openMessage,
   openPane,
   openThread,
   openView,
   partsOf,
   patchThreads,
+  saveMemory,
   setSide,
   showWorkspace,
   startNewProject,
@@ -405,5 +409,124 @@ describe('loadEarlier', () => {
       state.detail = prevDetail
       state.coordinator = prevCoordinator
     }
+  })
+})
+
+function selectTestProject(id: string) {
+  state.currentId = id
+  state.detail = {
+    project: { id, coordinatorId: 'crd_1' },
+    threads: [],
+    needsMe: [],
+  } as unknown as typeof state.detail
+}
+
+describe('late responses', () => {
+  beforeEach(() => {
+    const previous = { ...state }
+    return () => {
+      Object.assign(state, previous)
+      vi.restoreAllMocks()
+    }
+  })
+  test('a switch during a memory write skips the follow-up list request', async () => {
+    selectTestProject('a')
+    vi.spyOn(api, 'addMemory').mockResolvedValue({ memory: { id: 'm' } } as Awaited<
+      ReturnType<typeof api.addMemory>
+    >)
+    const list = vi.spyOn(api, 'listMemories').mockResolvedValue({ memories: [] })
+    const done = saveMemory(null, 'text')
+    selectTestProject('b')
+    expect(await done).toBeNull()
+    expect(list).not.toHaveBeenCalled()
+  })
+
+  test('a switch during creation skips refreshing the new project', async () => {
+    selectTestProject('a')
+    vi.spyOn(api, 'createArtifact').mockResolvedValue({ artifact: { id: 'doc_a' } } as Awaited<
+      ReturnType<typeof api.createArtifact>
+    >)
+    const request = vi.spyOn(api, 'getProject').mockRejectedValue(new Error('unexpected refresh'))
+    const done = createArtifact('document')
+    selectTestProject('b')
+    await done
+    expect(request).not.toHaveBeenCalled()
+    expect(side.groupWith(state.side, side.artifactKey('doc_a'))).toBeNull()
+  })
+
+  test('a memory list returned after switching projects stays out of the new project', async () => {
+    const list = Promise.withResolvers<Awaited<ReturnType<typeof api.listMemories>>>()
+    vi.spyOn(api, 'addMemory').mockResolvedValue({ memory: { id: 'm' } } as Awaited<
+      ReturnType<typeof api.addMemory>
+    >)
+    const request = vi.spyOn(api, 'listMemories').mockReturnValue(list.promise)
+    selectTestProject('a')
+    const done = saveMemory(null, 'text')
+    await Promise.resolve()
+    expect(request).toHaveBeenCalledWith('a')
+    selectTestProject('b')
+    state.memories = []
+    list.resolve({ memories: [{ id: 'm' } as (typeof state.memories)[number]] })
+    expect(await done).toBeNull()
+    expect(state.memories).toEqual([])
+  })
+
+  test('dismissing a proposal cannot replace another project’s plan', async () => {
+    selectTestProject('a')
+    vi.spyOn(api, 'dismissProposal').mockResolvedValue({
+      plan: {} as NonNullable<typeof state.plan>,
+    })
+    const done = dismissProposal('p')
+    selectTestProject('b')
+    state.plan = null
+    await done
+    expect(state.plan).toBeNull()
+  })
+
+  test('a switch during the post-create refresh prevents opening the old artifact', async () => {
+    selectTestProject('a')
+    vi.spyOn(api, 'createArtifact').mockResolvedValue({ artifact: { id: 'doc_a' } } as Awaited<
+      ReturnType<typeof api.createArtifact>
+    >)
+    const request = vi.spyOn(api, 'getProject').mockImplementation(async () => {
+      const detail = state.detail!
+      selectTestProject('b')
+      return { ...detail, sync: { partial: false, cursor: '' } }
+    })
+    await createArtifact('document')
+    expect(request).toHaveBeenCalled()
+    expect(side.groupWith(state.side, side.artifactKey('doc_a'))).toBeNull()
+  })
+
+  test('an older jump page reveals its target without reverting a newer refresh', async () => {
+    selectTestProject('a')
+    state.coordinator = shown()
+    vi.spyOn(api, 'getConversation').mockResolvedValue(
+      page({
+        messages: [message('msg_01'), message('msg_10'), message('msg_20')],
+        notices: [notice('ntc_1', 15)],
+        lastSeq: 5,
+      }),
+    )
+    const done = openMessage('crd_1', 'msg_01')
+    state.coordinator = merge(
+      state.coordinator,
+      page({
+        messages: [message('msg_20', 'updated'), message('msg_30')],
+        notices: [notice('ntc_1', 15, { undone: true })],
+        lastSeq: 9,
+      }),
+    )
+    await done
+    expect(state.coordinator.seq).toBe(9)
+    expect(state.coordinator.messages.map((m) => m.content)).toEqual([
+      'msg_01',
+      'msg_10',
+      'updated',
+      'msg_30',
+    ])
+    expect(state.coordinator.notices).toEqual([notice('ntc_1', 15, { undone: true })])
+    expect(state.coordinator.from).toBe('msg_01')
+    expect(state.focus?.messageId).toBe('msg_01')
   })
 })

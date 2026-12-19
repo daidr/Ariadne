@@ -745,17 +745,37 @@ export async function openMessage(
       const page = await api.getConversation(conversationId, { from: messageId })
       const now = conversationState(conversationId)
       if (!now) return
-      setConversation(conversationId, {
-        ...now,
-        conversation: page.conversation,
-        todo: page.todo,
-        model: page.model,
-        messages: page.messages,
-        notices: page.notices,
-        more: page.more,
-        from: page.messages[0]?.id ?? null,
-        seq: page.lastSeq,
-      })
+      // A refresh may have overtaken the jump. Only extend the older end of
+      // the window in that case, keeping the newer messages, notices and cursor.
+      if (now.seq !== null && page.lastSeq < now.seq) {
+        const first = now.messages[0]
+        const earlier = page.messages.filter((m) => !first || m.id < first.id)
+        const known = new Set(now.notices.map((notice) => notice.id))
+        const notices = page.notices.filter(
+          (notice) => !known.has(notice.id) && (!first || notice.createdAt < first.createdAt),
+        )
+        if (earlier.length) {
+          setConversation(conversationId, {
+            ...now,
+            messages: [...earlier, ...now.messages],
+            notices: [...notices, ...now.notices],
+            from: earlier[0]!.id,
+            more: page.more,
+          })
+        }
+      } else {
+        setConversation(conversationId, {
+          ...now,
+          conversation: page.conversation,
+          todo: page.todo,
+          model: page.model,
+          messages: page.messages,
+          notices: page.notices,
+          more: page.more,
+          from: page.messages[0]?.id ?? null,
+          seq: page.lastSeq,
+        })
+      }
     } catch (error) {
       report(error)
       return
@@ -1807,7 +1827,9 @@ export async function createArtifact(kind: ArtifactKind) {
       kind,
       title: t(`artifact.untitled.${kind}`),
     })
+    if (state.currentId !== id) return
     await refreshCurrent()
+    if (state.currentId !== id) return
     void openView({ kind: 'artifact', id: artifact.id })
   } catch (error) {
     report(error)
@@ -1919,7 +1941,8 @@ export async function dismissProposal(proposalId: string) {
   const project = state.detail?.project
   if (!project) return
   try {
-    state.plan = (await api.dismissProposal(project.id, proposalId)).plan
+    const { plan } = await api.dismissProposal(project.id, proposalId)
+    if (state.currentId === project.id) state.plan = plan
   } catch (error) {
     report(error)
   }
@@ -2441,7 +2464,9 @@ export async function saveMemory(id: string | null, text: string | null): Promis
       if (id) await api.removeMemory(projectId, id)
     } else if (id) await api.saveMemory(projectId, id, text)
     else await api.addMemory(projectId, text)
-    state.memories = (await api.listMemories(projectId)).memories
+    if (state.currentId !== projectId) return null
+    const { memories } = await api.listMemories(projectId)
+    if (state.currentId === projectId) state.memories = memories
     return null
   } catch (error) {
     return error instanceof ApiError ? tm(error.localized) : String(error)
