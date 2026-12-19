@@ -19,7 +19,7 @@ type imageKey struct {
 }
 
 // prepareImages separates the logical transcript from each wire delivery.
-// HTTP reuses encoded data only within the current turn and request window.
+// HTTP reuses encoded data only within the current turn and projected history.
 // Native sessions load a suffix after checking their live or saved prefix.
 func (turn *turn) prepareImages(ctx context.Context, req *sdk.Request, messages []transcript.Message, native, requireResume bool) error {
 	var ids []string
@@ -75,11 +75,11 @@ func (turn *turn) withImages(ctx context.Context, messages []transcript.Message)
 func (turn *turn) loadImages(ctx context.Context, store files.Store, messages []transcript.Message, info map[string]files.AttachmentInfo, native bool) []sdk.Message {
 	// A single native seed or callback can carry all images. Reserve space
 	// for the JSON envelope, tool wrappers and text before base64 encoding.
-	left := int64(transcript.MaxInputImageBytes)
+	var left int64
 	if native {
 		meta, _ := json.Marshal(messages)
 		wire := max(0, rpc.MaxMessageBytes-len(meta)-(1<<20)-len(messages)*256)
-		left = min(left, int64(wire/4*3))
+		left = min(24<<20, int64(wire/4*3))
 	}
 	selected := slices.Clone(messages)
 	for i := len(selected) - 1; i >= 0; i-- {
@@ -89,13 +89,16 @@ func (turn *turn) loadImages(ctx context.Context, store files.Store, messages []
 			a := msg.Images[j]
 			ref, ok := info[a.FileID]
 			switch {
-			case !ok || !files.IsImage(ref.MIME) || ref.MIME != a.MIME || ref.Size <= 0 || ref.Size > 5<<20:
+			// HTTP has already budgeted each occurrence using the recorded size.
+			case !ok || !files.IsImage(ref.MIME) || ref.MIME != a.MIME || ref.Size <= 0 || ref.Size > 5<<20 || (!native && ref.Size != a.Size):
 				msg.Content += "\n[image \"" + a.Name + "\" could not be read]"
-			case ref.Size > left:
+			case native && ref.Size > left:
 				msg.Content += "\n[image \"" + a.Name + "\" was omitted because of the total image size limit]"
 			default:
 				kept = append(kept, a)
-				left -= ref.Size
+				if native {
+					left -= ref.Size
+				}
 			}
 		}
 		slices.Reverse(kept)

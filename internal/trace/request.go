@@ -20,16 +20,17 @@ import (
 )
 
 type RecordedCall struct {
-	NativeHistory    bool               `json:"nativeHistory,omitempty"`
-	Provider         string             `json:"provider"`
-	Model            string             `json:"model"`
-	Effort           *string            `json:"effort"`
-	Settings         map[string]any     `json:"settings"`
-	MaxTokens        int64              `json:"maxTokens,omitempty"`
-	ExtraBody        map[string]any     `json:"extraBody,omitempty"`
-	Program          bool               `json:"program,omitempty"`
-	StatefulSessions bool               `json:"statefulSessions,omitempty"`
-	ReasoningScope   sdk.ReasoningScope `json:"reasoningScope,omitempty"`
+	NativeHistory    bool                    `json:"nativeHistory,omitempty"`
+	ImageLimits      *transcript.ImageLimits `json:"imageLimits,omitempty"`
+	Provider         string                  `json:"provider"`
+	Model            string                  `json:"model"`
+	Effort           *string                 `json:"effort"`
+	Settings         map[string]any          `json:"settings"`
+	MaxTokens        int64                   `json:"maxTokens,omitempty"`
+	ExtraBody        map[string]any          `json:"extraBody,omitempty"`
+	Program          bool                    `json:"program,omitempty"`
+	StatefulSessions bool                    `json:"statefulSessions,omitempty"`
+	ReasoningScope   sdk.ReasoningScope      `json:"reasoningScope,omitempty"`
 }
 type Call struct {
 	Provider string         `json:"provider"`
@@ -57,6 +58,9 @@ func ModelInput(ctx context.Context, repo *core.Repository, project string, call
 	options := transcript.ChatOptions{Images: images, ReadText: reader.readText}
 	if call != nil {
 		options.NativeHistory = call.NativeHistory
+		if call.ImageLimits != nil {
+			options.ImageLimits = *call.ImageLimits
+		}
 		options.KeepReasoning = reader.writtenBy(project, call)
 		if call.StatefulSessions || call.Program {
 			options.PromptUpdates = new(false)
@@ -200,7 +204,7 @@ func (reader requestReader) requestOf(event eventstore.Event) ([]transcript.Mess
 				return nil, nil, err
 			}
 			options, title := ModelInput(reader.ctx, reader.repo, event.ProjectID, call, truth(input["images"]))
-			messages := append([]transcript.Message{{Role: "system", Content: system}}, transcript.ToMessages(entries, title, options)...)
+			messages := append([]transcript.Message{{Role: "system", Content: system}}, recordedMessages(entries, title, options, call)...)
 			messages = transcript.WarmSummaryMessages(messages, entries, number(data["upTo"]), budget)
 			return messages, tools, reader.ctx.Err()
 		}
@@ -276,7 +280,7 @@ func (reader requestReader) requestOf(event eventstore.Event) ([]transcript.Mess
 		return nil, nil, err
 	}
 	options, title := ModelInput(reader.ctx, reader.repo, event.ProjectID, call, truth(input["images"]))
-	messages = append(messages, transcript.ToMessages(entries, title, options)...)
+	messages = append(messages, recordedMessages(entries, title, options, call)...)
 	return messages, tools, reader.ctx.Err()
 }
 func same(a, b transcript.Message) bool {

@@ -3,7 +3,6 @@ package transcript
 import (
 	"fmt"
 	"math"
-	"slices"
 	"strings"
 
 	"github.com/daidr/Ariadne/internal/textutil"
@@ -358,46 +357,8 @@ func ToMessages(entries []Entry, titleOf func(string) string, options ChatOption
 		// A rolling request window would invalidate an otherwise unchanged prefix.
 		return out
 	}
-	return keepNewestImages(out)
-}
-func keepNewestImages(messages []Message) []Message {
-	kept := 0
-	remaining := int64(MaxInputImageBytes)
-	for i := len(messages) - 1; i >= 0; i-- {
-		message := &messages[i]
-		if message.Role != "user" && message.Role != "tool" || len(message.Images) == 0 {
-			continue
-		}
-		var bytes int64
-		for _, image := range message.Images {
-			bytes += image.Size
-		}
-		if len(message.Images) <= MaxImages-kept && bytes <= remaining {
-			kept += len(message.Images)
-			remaining -= bytes
-			continue
-		}
-		var notes []string
-		var images []Attachment
-		for j := len(message.Images) - 1; j >= 0; j-- {
-			file := message.Images[j]
-			switch {
-			case kept == MaxImages:
-				notes = append(notes, `[image "`+file.Name+`" was shown earlier and is no longer attached]`)
-			case file.Size > remaining:
-				notes = append(notes, `[image "`+file.Name+`" was omitted because of the total image size limit]`)
-			default:
-				images = append(images, file)
-				remaining -= file.Size
-				kept++
-			}
-		}
-		slices.Reverse(notes)
-		slices.Reverse(images)
-		message.Content += "\n" + strings.Join(notes, "\n")
-		message.Images = images
-	}
-	return messages
+	options.ImageLimits.apply(out)
+	return out
 }
 
 // A nil loader prepares only text and tool identities for a native prefix check.

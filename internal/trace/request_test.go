@@ -3,12 +3,42 @@ package trace
 import (
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/daidr/Ariadne/internal/core"
 	"github.com/daidr/Ariadne/internal/eventstore"
+	"github.com/daidr/Ariadne/internal/transcript"
 	"github.com/daidr/Ariadne/sdk"
 )
+
+func TestRecordedMessagesPreserveHistoricalImagePolicy(t *testing.T) {
+	var entries []transcript.Entry
+	for i := range 21 {
+		entries = append(entries, transcript.Entry{"kind": "message", "seq": i + 1, "message": map[string]any{
+			"attachments": []any{map[string]any{"name": "img.png", "mime": "image/png", "size": 20}},
+		}})
+	}
+	for _, test := range []struct {
+		call RecordedCall
+		want int
+	}{
+		{RecordedCall{}, 20},
+		{RecordedCall{NativeHistory: true}, 21},
+		{RecordedCall{ImageLimits: &transcript.ImageLimits{}}, 21},
+		{RecordedCall{ImageLimits: &transcript.ImageLimits{Count: 20}}, 15},
+	} {
+		opts, title := ModelInput(t.Context(), nil, "", &test.call, true)
+		messages := recordedMessages(entries, title, opts, &test.call)
+		count := 0
+		for _, msg := range messages {
+			count += len(msg.Images)
+		}
+		if count != test.want || strings.Contains(messages[0].Content, "was shown earlier") != (test.want == 20) {
+			t.Errorf("got %d images, want %d, first message %q", count, test.want, messages[0].Content)
+		}
+	}
+}
 
 func TestModelInputKeepReasoningUsesCapabilitiesReasoningScope(t *testing.T) {
 	repo, err := core.Open(t.Context(), core.Options{Path: filepath.Join(t.TempDir(), "trace.sqlite")})

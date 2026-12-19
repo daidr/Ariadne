@@ -25,6 +25,7 @@ type Message struct {
 }
 type ChatOptions struct {
 	NativeHistory bool
+	ImageLimits   ImageLimits
 	Images        bool
 	ReadText      func(string) (string, bool)
 	KeepReasoning func(string) bool

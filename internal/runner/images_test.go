@@ -50,8 +50,13 @@ func TestImageProjectionAndCache(t *testing.T) {
 	}
 	http := transcript.ToMessages(entries, title, transcript.ChatOptions{Images: true})
 	full := tr.withImages(ctx, http)
-	if len(full[0].Images) != 0 || len(full[21].Images) != 1 || len(tr.imageCache) != 1 {
-		t.Fatal("full request window or cache incorrect")
+	if len(full) != 41 || len(tr.imageCache) != 1 {
+		t.Fatal("full request or cache incorrect")
+	}
+	for i, msg := range full {
+		if len(msg.Images) != 1 {
+			t.Fatalf("small image at %d was evicted", i)
+		}
 	}
 	if len(tr.withImages(ctx, http)[21].Images) != 1 {
 		t.Fatal("HTTP cache lost the image")

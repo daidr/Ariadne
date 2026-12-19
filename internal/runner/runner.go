@@ -57,6 +57,7 @@ type Runner struct {
 	OnModelResolved func(conversationID, modelLabel string, stateful bool)
 	OnStepProgress  func(projectID, conversationID string, progress modelstep.Progress)
 	files           fileState
+	imageLimits     imageLimitState
 }
 
 type turn struct {
@@ -452,6 +453,8 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 	remindedFeedback := false
 	recoveredContext := false
 	forceReplay := false
+	imageRetries := 0
+	route := imageRoute(model)
 
 	for {
 		if err := ctx.Err(); err != nil {
@@ -512,6 +515,9 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 		request := requestFor(model, conversation.ID, turn.requestVars(conversation.ID, turn.requestRole(ctx), model.Model))
 		record := recordCall(model, model.Effort, request.ExtraBody)
 		record.NativeHistory = provider.NativeHistory && turn.statefulSession
+		if model.Images && !record.NativeHistory {
+			record.ImageLimits = new(turn.imageLimits.limits(conversation.ID, route))
+		}
 		called, err := json.Marshal(record)
 		if err != nil {
 			return err
@@ -581,6 +587,7 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 						return err
 					}
 					turn.fileTracker().forgetReads(conversation.ID)
+					turn.imageLimits.clear(conversation.ID)
 					turn.todo.hintedStale = false
 					turn.staleCompactions++
 					if turn.staleCompactions >= compactionLoopHintAfter {
@@ -601,6 +608,17 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 		if err := turn.prepareImages(ctx, &request, messages, record.NativeHistory, requireResume); err != nil {
 			return err
 		}
+		retryImages := false
+		if record.ImageLimits != nil && !turn.statefulSession && imageRetries < 3 {
+			recordFailure := options.OnFailure
+			options.OnFailure = func(failure modelstep.AttemptFailure) error {
+				if !failure.WillRetry && !failure.Retryable && turn.imageLimits.learn(conversation.ID, route, failure.Detail, request.Messages) {
+					failure.WillRetry = true
+					retryImages = true
+				}
+				return recordFailure(failure)
+			}
+		}
 		answer, err := modelstep.Request(ctx, provider, model.Settings, request, options)
 		if err != nil {
 			if requireResume && errors.Is(err, modelstep.ErrReplayRequired) {
@@ -608,6 +626,13 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 				continue
 			}
 			var failure *modelstep.Failure
+			if retryImages && ctx.Err() == nil && errors.As(err, &failure) {
+				imageRetries++
+				if err := options.OnRetry(modelstep.Retry{Attempt: imageRetries, Detail: "Retrying with fewer inline images after an HTTP request limit"}); err != nil {
+					return err
+				}
+				continue
+			}
 			if ctx.Err() == nil && errors.As(err, &failure) && model.Provider.HasStatefulSessions() && failure.ContextLimit && !recoveredContext {
 				// The failed native session has been released. Compact if there is
 				// enough history, then resume the same discussion with a fresh session.
@@ -621,6 +646,7 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 			return err
 		}
 		compactedBeforeStep = false
+		imageRetries = 0
 		forceReplay = false
 		recoveredContext = false
 		if answer.NativeCompactions > 0 {
@@ -726,7 +752,11 @@ func (turn *turn) summariseForCompaction(
 		warmAsk := requestFor(model, "", turn.requestVars(conversation.ID, "summary", model.Model))
 		warmAsk.Tools = prompt.specs
 		warmAsk.Messages = turn.withImages(ctx, transcript.WarmSummaryMessages(messages, entries, cut, float64(budget)))
-		warmEncoded, err := json.Marshal(recordCall(model, warmAsk.Effort, warmAsk.ExtraBody))
+		warmRecord := recordCall(model, warmAsk.Effort, warmAsk.ExtraBody)
+		if model.Images {
+			warmRecord.ImageLimits = &chat.ImageLimits
+		}
+		warmEncoded, err := json.Marshal(warmRecord)
 		if err != nil {
 			return modelstep.Summary{}, "", nil, err
 		}
