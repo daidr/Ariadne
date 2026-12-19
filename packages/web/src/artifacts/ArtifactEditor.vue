@@ -1580,12 +1580,15 @@ async function startRename() {
 }
 
 async function rename() {
-  const next = title.value.trim()
+  if (saving.value) return
+  const submitted = title.value
+  const next = submitted.trim()
   if (!next || next === artifact.value?.title) {
     renaming.value = false
     return
   }
-  if (await save({ title: next, reason: t('artifact.renameReason') })) renaming.value = false
+  const saved = await save({ title: next, reason: t('artifact.renameReason') })
+  if (saved && title.value === submitted) renaming.value = false
 }
 </script>
 

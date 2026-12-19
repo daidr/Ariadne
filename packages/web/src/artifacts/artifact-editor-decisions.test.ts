@@ -130,6 +130,41 @@ describe('Whiteboard decision feedback', () => {
     vi.clearAllMocks()
   })
 
+  test('keeps a newer title editable and submits it against the acknowledged version', async () => {
+    const { wrapper } = await openBoard(0)
+    const ack = Promise.withResolvers<Awaited<ReturnType<typeof api.saveArtifact>>>()
+    const first = detail(3, board(), 1, 0)
+    first.artifact.title = 'A'
+    const second = detail(4, board(), 1, 0)
+    second.artifact.title = 'B'
+    const save = vi
+      .spyOn(api, 'saveArtifact')
+      .mockReturnValueOnce(ack.promise)
+      .mockResolvedValue(second)
+    try {
+      await wrapper.get('.artifact-title button').trigger('click')
+      const input = wrapper.get('.artifact-title input')
+      await input.setValue('A')
+      await wrapper.get('form.artifact-title').trigger('submit')
+      expect(save).toHaveBeenCalledWith(id, expect.objectContaining({ title: 'A', baseVersion: 2 }))
+      await input.setValue('B')
+      ack.resolve(first)
+      await flushPromises()
+      expect((wrapper.get('.artifact-title input').element as HTMLInputElement).value).toBe('B')
+      await wrapper.get('form.artifact-title').trigger('submit')
+      await flushPromises()
+      expect(save).toHaveBeenCalledTimes(2)
+      expect(save).toHaveBeenLastCalledWith(
+        id,
+        expect.objectContaining({ title: 'B', baseVersion: 3 }),
+      )
+      expect(wrapper.find('.artifact-title input').exists()).toBe(false)
+      expect(wrapper.get('.artifact-title').text()).toContain('B')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   test('recommendations and undoing the only draft pick do not enable sending', async () => {
     const { wrapper, button, send } = await openBoard(0)
     expect(button().attributes('disabled')).toBeDefined()
