@@ -221,10 +221,8 @@ function add() {
 async function check(id: string) {
   checking.value = new Set([...checking.value, id])
   try {
-    status.value = {
-      ...status.value,
-      [id]: (await api.checkMcpServer(id)).status,
-    }
+    const result = await api.checkMcpServer(id)
+    status.value = { ...status.value, [id]: result.status }
   } catch (cause) {
     error.value = message(cause)
   } finally {

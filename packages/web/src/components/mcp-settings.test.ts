@@ -73,3 +73,28 @@ describe('McpSettings', () => {
     expect(markControl.attributes(scopeId!)).toBeDefined()
   })
 })
+
+test('concurrent checks keep the tools of both connected servers', async () => {
+  const settings = makeMcpSettings()
+  const ready = settings.status[0]!
+  settings.servers.push({ ...settings.servers[0]!, id: 'second', name: 'Second' })
+  settings.status = []
+  vi.spyOn(api, 'getMcpSettings').mockResolvedValue(settings)
+  const first = Promise.withResolvers<Awaited<ReturnType<typeof api.checkMcpServer>>>()
+  const second = Promise.withResolvers<Awaited<ReturnType<typeof api.checkMcpServer>>>()
+  vi.spyOn(api, 'checkMcpServer')
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise)
+  const wrapper = mount(McpSettingsPanel)
+  wrappers.push(wrapper)
+  await flushPromises()
+  const buttons = wrapper.findAll('.mcp-status button')
+  await buttons[0]!.trigger('click')
+  await buttons[1]!.trigger('click')
+  first.resolve({ status: ready })
+  await flushPromises()
+  expect(wrapper.findAll('.mcp-tool')).toHaveLength(1)
+  second.resolve({ status: { ...ready, id: 'second' } })
+  await flushPromises()
+  expect(wrapper.findAll('.mcp-tool')).toHaveLength(2)
+})
