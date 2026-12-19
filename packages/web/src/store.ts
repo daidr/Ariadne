@@ -1282,6 +1282,7 @@ async function postUserMessageOptimistic(
     projectId,
     conversationId,
     baselineIds: (current?.messages ?? []).map((item) => item.id),
+    afterId: current?.messages.at(-1)?.id,
     message: buildOptimisticMessage({
       clientId,
       conversationId,

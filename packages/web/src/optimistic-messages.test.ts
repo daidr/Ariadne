@@ -247,6 +247,23 @@ describe('store optimistic send and upsertMessage', () => {
     expect(afterReplace.seq).toBe(3)
   })
 
+  test('an older page cannot claim the render key of an identical pending message', async () => {
+    const ack = Promise.withResolvers<Awaited<ReturnType<typeof api.postMessage>>>()
+    vi.spyOn(api, 'postMessage').mockReturnValueOnce(ack.promise)
+    state.coordinator.messages = [makeMessage('msg_002', 'other')]
+    const sending = sendMessage('crd_1', '继续')
+    const pending = state.pendingMessages.crd_1!
+    const messages = [makeMessage('msg_001', '继续'), ...state.coordinator.messages]
+    const before = reconcilePendingMessages(pending, messages)
+    const confirmed = makeMessage('msg_003', '继续')
+    const after = reconcilePendingMessages(pending, [...messages, confirmed])
+    ack.resolve({ message: confirmed })
+    await sending
+    expect(before.visible).toEqual(pending)
+    expect(before.matchedKeys.size).toBe(0)
+    expect([...after.matchedKeys]).toEqual([[confirmed.id, pending[0]!.clientId]])
+  })
+
   test('concurrent duplicate sends exclude already-claimed server ids from remaining pending entries', async () => {
     const resolvers: Array<(value: { message: MessageView }) => void> = []
     vi.spyOn(api, 'postMessage').mockImplementation(

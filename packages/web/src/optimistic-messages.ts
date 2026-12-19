@@ -9,6 +9,8 @@ export interface PendingUserMessage {
   conversationId: string
   /** Server message IDs already loaded when queued, preventing false matches with older messages. */
   baselineIds: readonly string[]
+  /** Fixed at send time, even if another pending request is acknowledged first. */
+  afterId?: string
   /** Optimistic message rendered in the timeline until confirmed or rolled back. */
   message: MessageView
 }
@@ -97,6 +99,7 @@ function commentsMatch(a: readonly LineComment[], b: readonly LineComment[]): bo
 
 function matchesServerMessage(pending: PendingUserMessage, candidate: MessageView): boolean {
   if (candidate.author !== 'user' || candidate.kind !== 'chat') return false
+  if (pending.afterId && candidate.id <= pending.afterId) return false
   if (pending.baselineIds.includes(candidate.id)) return false
   if (candidate.content !== pending.message.content) return false
   if (!attachmentsMatch(pending.message.attachments, candidate.attachments)) return false
