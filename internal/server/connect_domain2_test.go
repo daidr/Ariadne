@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,10 +32,10 @@ func newDomain2TestServer(t *testing.T) (
 ) {
 	t.Helper()
 	home := t.TempDir()
-	nowMs := int64(1_800_000_000_000)
+	var nowMs atomic.Int64
+	nowMs.Store(1_800_000_000_000)
 	now := func() time.Time {
-		nowMs += 1000
-		return time.UnixMilli(nowMs)
+		return time.UnixMilli(nowMs.Add(1_000))
 	}
 	repo, err := core.Open(t.Context(), core.Options{
 		Path: ":memory:",
