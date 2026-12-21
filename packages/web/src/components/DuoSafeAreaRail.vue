@@ -13,8 +13,8 @@ import {
   SearchIcon,
   SettingsIcon,
 } from '@dou-ui/icons'
-import { DouBadge, DouButton, DouDivider, DouPopover } from 'dou-ui'
-import { computed, ref, watch } from 'vue'
+import { DouBadge, DouButton, DouDivider } from 'dou-ui'
+import { computed, ref, useTemplateRef, watch } from 'vue'
 import { t } from '../i18n'
 import { resolveDuoBackAction } from '../pwa'
 import {
@@ -27,6 +27,9 @@ import {
   state,
 } from '../store'
 import type { WorkspaceLayoutMode } from '../workspace-layout'
+import DuoRailMenu from './DuoRailMenu.vue'
+import { provideRailGlass } from './duo-rail-glass'
+import { useRailMotion } from './duo-rail-motion'
 
 const props = defineProps<{
   layoutMode: WorkspaceLayoutMode
@@ -109,46 +112,15 @@ const projectsActionLabel = computed(() => {
   return t(props.projectsCollapsed ? 'nav.expandProjects' : 'nav.collapseProjects')
 })
 
-// Touch browsers can delay :active until release. Track contact without capturing
-// the pointer or changing the button's native click / scroll behaviour.
-let contact: { id: number; button: HTMLElement; x: number; y: number } | undefined
-
-function aimRailLight(event: PointerEvent) {
-  if (!contact || contact.id !== event.pointerId) return
-  const x = event.clientX - contact.x
-  const y = event.clientY - contact.y
-  // Keep the resting diagonal near the centre, where the angle is unstable.
-  const angle = Math.hypot(x, y) < 3 ? '-45deg' : `${Math.atan2(x, -y)}rad`
-  contact.button.style.setProperty('--rail-light', angle)
-}
-
-function releaseRailLight(event?: PointerEvent) {
-  if (!contact || (event && contact.id !== event.pointerId)) return
-  contact.button.removeAttribute('data-rail-contact')
-  contact.button.style.removeProperty('--rail-light')
-  contact = undefined
-}
-
-const railPress = {
-  pointerdown(event: PointerEvent) {
-    const button = event.currentTarget
-    if (!event.isPrimary || event.button !== 0 || !(button instanceof HTMLElement)) return
-    releaseRailLight()
-    const rect = button.getBoundingClientRect()
-    contact = {
-      id: event.pointerId,
-      button,
-      x: rect.left + rect.width / 2,
-      y: rect.top + rect.height / 2,
-    }
-    button.setAttribute('data-rail-contact', '')
-    aimRailLight(event)
-  },
-  pointermove: aimRailLight,
-  pointerup: releaseRailLight,
-  pointercancel: releaseRailLight,
-  pointerleave: releaseRailLight,
-}
+const { covered, sceneOf } = provideRailGlass()
+const { mountSide, mountBack } = useRailMotion(
+  useTemplateRef('actions'),
+  sceneOf,
+  canToggleSide,
+  computed(() => !!backAction.value),
+  menuOpen,
+  sideActive,
+)
 
 function handleBack() {
   menuOpen.value = false
@@ -211,6 +183,7 @@ watch(
 
 <template>
   <aside
+    v-show="!covered"
     class="duo-safe-rail"
     :class="{
       'is-compact-height': compactHeight,
@@ -219,24 +192,20 @@ watch(
     :aria-label="t('nav.duoRail')"
     data-duo-safe-rail
   >
-    <nav class="duo-rail-actions" :aria-label="t('nav.duoRail')">
-      <DouPopover
-        v-model:open="menuOpen"
-        trigger="click"
-        placement="left-end"
-        :width="216"
-        :aria-label="t('nav.menu')"
-      >
+    <!-- Rail controls paint above the backdrop. Never bake their icons into another lens. -->
+    <nav ref="actions" class="duo-rail-actions" data-lg-ignore :aria-label="t('nav.duoRail')">
+      <span class="duo-rail-morph" aria-hidden="true" />
+      <DuoRailMenu v-model:open="menuOpen">
         <div class="duo-rail-slot">
           <DouButton
             variant="ghost"
             class="duo-rail-button"
-            :class="{ 'is-active': menuOpen }"
             :aria-label="t('nav.menu')"
             :title="t('nav.menu')"
             :aria-expanded="menuOpen"
             data-duo-rail-menu
-            v-on="railPress"
+            aria-haspopup="menu"
+            @click="menuOpen = !menuOpen"
           >
             <MenuIcon aria-hidden="true" />
           </DouButton>
@@ -248,12 +217,14 @@ watch(
           />
         </div>
         <template #content>
-          <div class="duo-rail-menu" role="menu">
+          <div class="duo-rail-menu">
             <DouButton
               v-if="canActOnProjects"
               variant="ghost"
               size="sm"
               class="duo-rail-menu-item"
+              role="menuitem"
+              tabindex="-1"
               @click="handleProjectsAction"
             >
               <template #leading>
@@ -274,6 +245,8 @@ watch(
               variant="ghost"
               size="sm"
               class="duo-rail-menu-item"
+              role="menuitem"
+              tabindex="-1"
               @click="handleToggleSide"
             >
               <template #leading>
@@ -281,7 +254,14 @@ watch(
               </template>
               <span class="duo-rail-menu-label">{{ sideLabel }}</span>
             </DouButton>
-            <DouButton variant="ghost" size="sm" class="duo-rail-menu-item" @click="handleSearch">
+            <DouButton
+              variant="ghost"
+              size="sm"
+              class="duo-rail-menu-item"
+              role="menuitem"
+              tabindex="-1"
+              @click="handleSearch"
+            >
               <template #leading>
                 <SearchIcon aria-hidden="true" />
               </template>
@@ -292,6 +272,8 @@ watch(
               variant="ghost"
               size="sm"
               class="duo-rail-menu-item"
+              role="menuitem"
+              tabindex="-1"
               :class="{ 'is-active': isGalleryActive }"
               :aria-current="isGalleryActive ? 'page' : undefined"
               data-duo-rail-gallery
@@ -309,6 +291,8 @@ watch(
               variant="ghost"
               size="sm"
               class="duo-rail-menu-item"
+              role="menuitem"
+              tabindex="-1"
               :class="{ 'is-active': isPulseActive }"
               :disabled="!canOpenPulse"
               :aria-current="isPulseActive ? 'page' : undefined"
@@ -329,6 +313,8 @@ watch(
               variant="ghost"
               size="sm"
               class="duo-rail-menu-item"
+              role="menuitem"
+              tabindex="-1"
               @click="handleProjectSettings"
             >
               <template #leading>
@@ -336,7 +322,14 @@ watch(
               </template>
               <span class="duo-rail-menu-label">{{ t('projectSettings.open') }}</span>
             </DouButton>
-            <DouButton variant="ghost" size="sm" class="duo-rail-menu-item" @click="handleSettings">
+            <DouButton
+              variant="ghost"
+              size="sm"
+              class="duo-rail-menu-item"
+              role="menuitem"
+              tabindex="-1"
+              @click="handleSettings"
+            >
               <template #leading>
                 <SettingsIcon aria-hidden="true" />
               </template>
@@ -344,10 +337,11 @@ watch(
             </DouButton>
           </div>
         </template>
-      </DouPopover>
+      </DuoRailMenu>
 
       <DouButton
-        v-if="canToggleSide"
+        v-if="mountSide"
+        :inert="!canToggleSide"
         variant="ghost"
         class="duo-rail-button"
         :class="{ 'is-active': sideActive }"
@@ -355,20 +349,19 @@ watch(
         :title="sideLabel"
         :aria-pressed="sideActive"
         data-duo-rail-side
-        v-on="railPress"
         @click="handleToggleSide"
       >
         <PanelRightIcon aria-hidden="true" />
       </DouButton>
 
       <DouButton
-        v-if="backAction"
+        v-if="mountBack"
+        :inert="!backAction"
         variant="ghost"
         class="duo-rail-button"
         :aria-label="backLabel"
         :title="backLabel"
         data-duo-rail-back
-        v-on="railPress"
         @click="handleBack"
       >
         <ChevronLeftIcon aria-hidden="true" />
@@ -410,10 +403,24 @@ watch(
 }
 
 .duo-rail-actions {
+  --rail-gap: 12px;
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: var(--rail-gap);
+}
+
+.duo-rail-morph {
+  position: absolute;
+  inset: auto 0 0;
+  /* Keep one backing store even when the flex column shrinks to the menu. */
+  height: calc(3 * var(--ariadne-rail-button-size) + 2 * var(--rail-gap));
+  pointer-events: none;
+}
+
+.is-compact-height .duo-rail-morph {
+  inset: 0 0 auto;
 }
 
 .duo-rail-slot {
@@ -431,17 +438,36 @@ watch(
 .duo-rail-menu {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  box-sizing: border-box;
+  max-height: inherit;
+  padding: 7px;
+  gap: 0;
 }
 
 .duo-rail-menu > :deep(.dou-divider) {
-  --dou-divider-spacing: 2px;
+  --dou-divider-spacing: 5px;
+  --dou-divider-color: color-mix(in srgb, var(--dou-color-text) 14%, transparent);
+  width: auto;
+  margin-inline: 12px;
 }
 
 .duo-rail-menu-item {
   justify-content: flex-start;
   width: 100%;
-  min-height: 36px;
+  flex: 0 1 44px;
+  min-height: 40px;
+  padding-inline: 14px;
+  border-radius: 22px;
+  font-size: 16px;
+  gap: 12px;
+  color: inherit;
+  --dou-button-bg-hover: color-mix(in srgb, currentColor 8%, transparent);
+  --dou-button-bg-active: color-mix(in srgb, currentColor 13%, transparent);
+}
+
+.duo-rail-menu-item :deep(.dou-button__leading svg) {
+  width: 19px;
+  height: 19px;
 }
 
 .duo-rail-menu-item :deep(.dou-button__label) {
@@ -456,6 +482,11 @@ watch(
 .duo-rail-menu-item.is-active {
   background-color: color-mix(in oklab, var(--dou-color-primary) 8%, transparent);
   color: var(--dou-color-primary-text);
+}
+
+/* The downward panel occupies the other rail slots in short landscape. */
+.duo-rail-actions:has(.duo-menu-anchor.is-open.opens-down) > .duo-rail-button {
+  visibility: hidden;
 }
 
 .duo-rail-menu-check {
