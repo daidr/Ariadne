@@ -109,6 +109,47 @@ const projectsActionLabel = computed(() => {
   return t(props.projectsCollapsed ? 'nav.expandProjects' : 'nav.collapseProjects')
 })
 
+// Touch browsers can delay :active until release. Track contact without capturing
+// the pointer or changing the button's native click / scroll behaviour.
+let contact: { id: number; button: HTMLElement; x: number; y: number } | undefined
+
+function aimRailLight(event: PointerEvent) {
+  if (!contact || contact.id !== event.pointerId) return
+  const x = event.clientX - contact.x
+  const y = event.clientY - contact.y
+  // Keep the resting diagonal near the centre, where the angle is unstable.
+  const angle = Math.hypot(x, y) < 3 ? '-45deg' : `${Math.atan2(x, -y)}rad`
+  contact.button.style.setProperty('--rail-light', angle)
+}
+
+function releaseRailLight(event?: PointerEvent) {
+  if (!contact || (event && contact.id !== event.pointerId)) return
+  contact.button.removeAttribute('data-rail-contact')
+  contact.button.style.removeProperty('--rail-light')
+  contact = undefined
+}
+
+const railPress = {
+  pointerdown(event: PointerEvent) {
+    const button = event.currentTarget
+    if (!event.isPrimary || event.button !== 0 || !(button instanceof HTMLElement)) return
+    releaseRailLight()
+    const rect = button.getBoundingClientRect()
+    contact = {
+      id: event.pointerId,
+      button,
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+    }
+    button.setAttribute('data-rail-contact', '')
+    aimRailLight(event)
+  },
+  pointermove: aimRailLight,
+  pointerup: releaseRailLight,
+  pointercancel: releaseRailLight,
+  pointerleave: releaseRailLight,
+}
+
 function handleBack() {
   menuOpen.value = false
   if (backAction.value === 'main') backMain()
@@ -195,6 +236,7 @@ watch(
             :title="t('nav.menu')"
             :aria-expanded="menuOpen"
             data-duo-rail-menu
+            v-on="railPress"
           >
             <MenuIcon aria-hidden="true" />
           </DouButton>
@@ -313,6 +355,7 @@ watch(
         :title="sideLabel"
         :aria-pressed="sideActive"
         data-duo-rail-side
+        v-on="railPress"
         @click="handleToggleSide"
       >
         <PanelRightIcon aria-hidden="true" />
@@ -325,6 +368,7 @@ watch(
         :aria-label="backLabel"
         :title="backLabel"
         data-duo-rail-back
+        v-on="railPress"
         @click="handleBack"
       >
         <ChevronLeftIcon aria-hidden="true" />
@@ -375,12 +419,6 @@ watch(
 .duo-rail-slot {
   position: relative;
   display: inline-flex;
-}
-
-.duo-rail-button.is-active {
-  border-color: var(--dou-color-border);
-  background-color: var(--dou-color-bg-muted);
-  color: var(--dou-color-text);
 }
 
 .duo-rail-badge {
