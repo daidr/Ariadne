@@ -120,6 +120,41 @@ describe('DuoSafeAreaRail', () => {
     for (const wrapper of wrappers.splice(0)) wrapper.unmount()
   })
 
+  test('tracks the pressing finger and clears the highlight on release, cancellation or exit', () => {
+    const { wrapper } = mountRail()
+    const button = wrapper.get<HTMLButtonElement>('[data-duo-rail-menu]').element
+    const icon = button.querySelector('svg')!
+    const bounds = vi
+      .spyOn(button, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(10, 20, 48, 48))
+    function pointer(type: string, clientX: number, pointerId = 1) {
+      const target = type === 'pointerleave' ? button : icon
+      target.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: type !== 'pointerleave',
+          pointerId,
+          isPrimary: pointerId === 1,
+          clientX,
+          clientY: 44,
+        }),
+      )
+    }
+
+    for (const end of ['pointerup', 'pointercancel', 'pointerleave']) {
+      pointer('pointerdown', 34)
+      expect(button.style.getPropertyValue('--rail-light')).toBe('-45deg')
+      pointer('pointermove', 46)
+      pointer('pointerup', 46, 2)
+      expect(button.style.getPropertyValue('--rail-light')).toBe(`${Math.PI / 2}rad`)
+      expect(button.hasAttribute('data-rail-contact')).toBe(true)
+      pointer(end, 46)
+      expect(button.hasAttribute('data-rail-contact')).toBe(false)
+      expect(button.style.getPropertyValue('--rail-light')).toBe('')
+    }
+    expect(bounds).toHaveBeenCalledTimes(3)
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+  })
+
   test('navigates between side, coordinator and projects in narrow folded layout', async () => {
     const { wrapper } = mountRail({ layoutMode: 'narrow' })
 
