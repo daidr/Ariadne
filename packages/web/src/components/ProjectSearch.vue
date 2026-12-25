@@ -7,7 +7,6 @@ import {
   DouHighlight,
   DouSpinner,
   DouText,
-  DouTooltip,
   useColorMode,
   type CommandItem,
 } from 'dou-ui'
@@ -310,16 +309,6 @@ function select(item: CommandItem) {
 </script>
 
 <template>
-  <DouTooltip :content="t('search.open')" placement="bottom">
-    <DouButton
-      variant="ghost"
-      size="sm"
-      :aria-label="t('search.open')"
-      @click="state.searchOpen = true"
-    >
-      <SearchIcon />
-    </DouButton>
-  </DouTooltip>
   <DouCommandDialog
     v-model:open="state.searchOpen"
     v-model:query="query"

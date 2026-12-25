@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { DouButton, DouStatusDot } from 'dou-ui'
+import { DouButton, DouDropdownItem, DouStatusDot } from 'dou-ui'
 import { computed, ref } from 'vue'
 import { t } from '../i18n'
 import { setAutopilotPaused, state } from '../store'
 
-defineProps<{ compact?: boolean }>()
+defineProps<{ compact?: boolean; menuItem?: boolean }>()
 
 /**
  * The open project's autopilot, while it is switched on: a rippling dot while it runs, a
@@ -23,8 +23,14 @@ async function toggle() {
 </script>
 
 <template>
+  <DouDropdownItem v-if="on && menuItem" value="autopilot" :disabled="busy" @click="toggle">
+    <template #prefix>
+      <DouStatusDot :tone="paused ? 'neutral' : 'success'" :ripple="!paused" />
+    </template>
+    {{ paused ? t('autopilot.resume') : t('autopilot.pause') }}
+  </DouDropdownItem>
   <DouButton
-    v-if="on"
+    v-else-if="on"
     variant="ghost"
     size="sm"
     :loading="busy"

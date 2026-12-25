@@ -42,34 +42,39 @@ afterEach(() => {
 })
 
 test.each([
-  ['首句', 1020],
-  ['尾句', 3090],
-] as const)('reveals %s after the virtual list finishes centering a 2100px row', (text, top) => {
-  const viewport = document.createElement('div')
-  document.body.append(viewport)
-  const el = row(source.id, '首句 … 尾句')
-  viewport.append(el)
-  const node = el.firstElementChild!.firstChild!
-  const index = node.textContent!.indexOf(text)
-  const { excerpt } = selectedExcerpt(
-    viewport,
-    messages,
-    select(node, index, node, index + text.length),
-  )!
-  vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 600))
-  const position = () => new DOMRect(0, top - viewport.scrollTop, 68, 24)
-  vi.spyOn(Range.prototype, 'getBoundingClientRect').mockImplementation(position)
-  const queue: FrameRequestCallback[] = []
-  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => queue.push(cb))
-  const clear = revealExcerpt(viewport, source.id, excerpt, false, 120, () => {})
-  for (let frame = 0; frame < 6; frame++) {
-    if (frame < 2) viewport.scrollTop = 1810
-    for (const cb of queue.splice(0)) cb(frame * 16)
-  }
-  expect(position().top).toBeGreaterThanOrEqual(0)
-  expect(position().bottom).toBeLessThanOrEqual(480)
-  clear()
-})
+  ['首句', 1020, 0],
+  ['尾句', 3090, 0],
+  ['顶栏下', 1818, 72], // Inside the viewport at y=8..32, but obscured by the header.
+] as const)(
+  'reveals %s after the virtual list finishes centering a 2100px row',
+  (text, top, inset) => {
+    const viewport = document.createElement('div')
+    viewport.style.scrollPaddingBlockStart = `${inset}px`
+    document.body.append(viewport)
+    const el = row(source.id, '首句 … 顶栏下 … 尾句')
+    viewport.append(el)
+    const node = el.firstElementChild!.firstChild!
+    const index = node.textContent!.indexOf(text)
+    const { excerpt } = selectedExcerpt(
+      viewport,
+      messages,
+      select(node, index, node, index + text.length),
+    )!
+    vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 600))
+    const position = () => new DOMRect(0, top - viewport.scrollTop, 68, 24)
+    vi.spyOn(Range.prototype, 'getBoundingClientRect').mockImplementation(position)
+    const queue: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => queue.push(cb))
+    const clear = revealExcerpt(viewport, source.id, excerpt, false, 120, () => {})
+    for (let frame = 0; frame < 6; frame++) {
+      if (frame < 2) viewport.scrollTop = 1810
+      for (const cb of queue.splice(0)) cb(frame * 16)
+    }
+    expect(position().top).toBeGreaterThanOrEqual(inset)
+    expect(position().bottom).toBeLessThanOrEqual(480)
+    clear()
+  },
+)
 
 test.each(['match', 'cancel'] as const)(
   'a delayed link label in a long history row: %s',

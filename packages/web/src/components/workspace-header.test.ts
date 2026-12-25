@@ -168,9 +168,59 @@ describe('WorkspaceHeader', () => {
 
   afterEach(() => {
     while (wrappers.length) wrappers.pop()?.unmount()
+    state.searchOpen = false
     document.body.innerHTML = ''
     vi.restoreAllMocks()
     vi.useRealTimers()
+  })
+
+  test('keeps the search query and results when folding a split workspace onto the side pane', async () => {
+    vi.spyOn(workspaceRouting, 'useWorkspaceRouting').mockImplementation(() => {})
+    const mode = ref<WorkspaceLayoutMode>('medium')
+    vi.spyOn(workspaceLayout, 'resolveWorkspaceLayout').mockImplementation(() => mode.value)
+    const usePwaEnvironment = pwa.usePwaEnvironment
+    vi.spyOn(pwa, 'usePwaEnvironment').mockImplementation(() => ({
+      ...usePwaEnvironment(),
+      standalone: computed(() => true),
+    }))
+    const search = vi.spyOn(api, 'search').mockResolvedValue({
+      terms: ['部署'],
+      threads: [],
+      artifacts: [],
+      messages: [
+        {
+          kind: 'message',
+          id: 'm1',
+          conversationId: 'crd_prj_1',
+          where: null,
+          snippet: '部署时间',
+          at: 1000,
+          projectId: 'prj_1',
+          projectName: 'Ariadne',
+        },
+      ],
+    })
+    state.workspaceLevel = 'side'
+    const wrapper = mount(App, {
+      global: { stubs: { ConversationPanel: true, SideLayout: true, FullView: true } },
+    })
+    wrappers.push(wrapper)
+    await wrapper.get('.is-floating button[aria-label="搜索"]').trigger('click')
+    const input = document.querySelector<HTMLInputElement>('.dou-command-dialog input')!
+    input.value = '部署'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(250)
+    expect(document.body.textContent).toContain('部署时间')
+
+    mode.value = 'narrow'
+    await nextTick()
+    expect(wrapper.find('.is-floating').exists()).toBe(false)
+    expect(state.searchOpen).toBe(true)
+    expect(document.querySelector('.dou-command-dialog input')).toBe(input)
+    expect(input.value).toBe('部署')
+    expect(document.body.textContent).toContain('部署时间')
+    expect(search).toHaveBeenCalledTimes(1)
   })
 
   test('hands narrow Back navigation to the mounted Duo rail and restores it when the rail closes', async () => {
@@ -182,10 +232,21 @@ describe('WorkspaceHeader', () => {
       ...usePwaEnvironment(),
       duoRail: computed(() => ({ active: active.value, compactHeight: false })),
     }))
-    const wrapper = mount(App, { global: { stubs: { DouSplitter: true, FullView: true } } })
+    state.projects[0]!.name = 'Mobile'
+    const wrapper = mount(App, {
+      global: { stubs: { ConversationPanel: true, SideLayout: true, FullView: true } },
+    })
     wrappers.push(wrapper)
     const headerBack = () => wrapper.find('.header-brand .header-navigation')
     expect(headerBack().attributes('aria-label')).toBe('返回项目列表')
+    expect(wrapper.find('.header-logo').exists()).toBe(false)
+    expect(wrapper.get('.header-title').text()).toBe('Mobile')
+    expect(wrapper.find('.header-actions [aria-label="打开项目面板"]').exists()).toBe(true)
+    expect(wrapper.find('button[aria-label="设置"]').exists()).toBe(false)
+    await wrapper.get('[data-logo-menu-trigger]').trigger('click')
+    await flushPromises()
+    expect(visibleDropdowns()[0]?.textContent).toContain('项目设置')
+    expect(visibleDropdowns()[0]?.textContent).toContain('用量分析')
     expect(wrapper.find('.workspace-header-rail').exists()).toBe(false)
 
     active.value = true
@@ -195,8 +256,11 @@ describe('WorkspaceHeader', () => {
     expect(wrapper.find('[data-duo-rail-back]').exists()).toBe(true)
     expect(wrapper.find('.dou-layout-header.workspace-header-rail').exists()).toBe(true)
     expect(headerBack().exists()).toBe(false)
-    expect(wrapper.find('.header-actions [aria-label="打开项目面板"]').exists()).toBe(true)
+    expect(wrapper.find('.header-actions [aria-label="打开项目面板"]').exists()).toBe(false)
+    expect(wrapper.find('[data-logo-menu-trigger]').exists()).toBe(false)
+    expect(wrapper.get('.coordinator-pane .is-floating .header-title').text()).toBe('Mobile')
     await wrapper.get('[data-duo-rail-side]').trigger('click')
+    expect(wrapper.find('.is-floating').exists()).toBe(false)
     expect(headerBack().exists()).toBe(false)
     expect(wrapper.get('[data-duo-rail-back]').attributes('aria-label')).toBe('返回协调器')
 
@@ -207,6 +271,10 @@ describe('WorkspaceHeader', () => {
     expect(headerBack().attributes('aria-label')).toBe('返回协调器')
     await headerBack().trigger('click')
     expect(state.workspaceLevel).toBe('coordinator')
+    await headerBack().trigger('click')
+    expect(state.workspaceLevel).toBe('projects')
+    expect(wrapper.find('.header-logo').exists()).toBe(true)
+    expect(wrapper.find('.is-floating').exists()).toBe(false)
   })
 
   test('opens project list in a popover, switches project, auto-closes and suppresses hover activity', async () => {

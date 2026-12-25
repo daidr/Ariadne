@@ -19,7 +19,7 @@ import AskBlock from '../blocks/AskBlock.vue'
 import ReportArtifacts from './ReportArtifacts.vue'
 import ReviewMark from '../review/ReviewMark.vue'
 
-defineProps<{ compact?: boolean }>()
+defineProps<{ compact?: boolean; overlayCount?: boolean }>()
 
 type ResolvedNeedsMeItem =
   | {
@@ -234,8 +234,17 @@ function headline(thread: NeedsMeThreadSummary): string {
       :aria-label="t('attention.title')"
       :title="totalCount ? undefined : t('attention.title')"
     >
-      <template #leading><BellIcon /></template>
-      <template v-if="totalCount" #default>
+      <template #leading>
+        <DouBadge
+          v-if="overlayCount && totalCount"
+          class="attention-count"
+          :value="totalCount"
+          tone="warning"
+          ><BellIcon
+        /></DouBadge>
+        <BellIcon v-else />
+      </template>
+      <template v-if="totalCount && !overlayCount" #default>
         <template v-if="!compact">{{ t('attention.title') }}</template>
         <DouBadge :value="totalCount" tone="warning" />
       </template>
@@ -388,6 +397,10 @@ function headline(thread: NeedsMeThreadSummary): string {
 </template>
 
 <style scoped>
+.attention-count {
+  padding: 5px;
+}
+
 .attention-list {
   display: flex;
   flex-direction: column;
