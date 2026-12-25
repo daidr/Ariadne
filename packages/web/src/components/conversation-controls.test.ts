@@ -6,6 +6,8 @@ import { nextTick } from 'vue'
 import { api, type UpdateStatus } from '../api'
 import { locale } from '../i18n'
 import { openThread, state, stopBackground } from '../store'
+import ArtifactFeedbackNotice from './ArtifactFeedbackNotice.vue'
+import feedbackSource from './ArtifactFeedbackNotice.vue?raw'
 import BackgroundCommand from './BackgroundCommand.vue'
 import BackgroundTasks from './BackgroundTasks.vue'
 import ConversationActivity from './ConversationActivity.vue'
@@ -136,6 +138,47 @@ test('task output streams without polling and closing aborts the active stream',
   await vi.advanceTimersByTimeAsync(5000)
   expect(api.streamCommandOutput).toHaveBeenCalledTimes(1)
 })
+
+test.each([false, true])(
+  'long feedback wraps and keeps both links usable (done: %s)',
+  async (done) => {
+    // Vitest skips SFC styles. Check the shared wrapping rule here, not pixel widths in happy-dom.
+    const sheet = document.createElement('style')
+    sheet.textContent = feedbackSource.match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] ?? ''
+    document.body.append(sheet)
+    const title = 'WorkspaceConfiguration'.repeat(5)
+    const path = `src/${title}/settings.json`
+    const wrapper = mount(ArtifactFeedbackNotice, {
+      attachTo: document.body,
+      props: {
+        notice: {
+          kind: 'artifact-feedback',
+          id: 'notice-1',
+          conversationId: 'thr-1',
+          artifactId: 'art-1',
+          title,
+          round: 1,
+          createdAt: 1,
+          done,
+          summary: done ? path : null,
+          items: [{ kind: 'comment', action: 'create', threadId: 'c1', body: path, where: '' }],
+        },
+      },
+    })
+    wrappers.push(wrapper)
+    expect(getComputedStyle(wrapper.element).overflowWrap).toBe('anywhere')
+    const link = wrapper.get('.feedback-text .dou-link')
+    expect(link.text()).toBe(title)
+    await link.trigger('click')
+    expect(mocks.openView).toHaveBeenCalledWith({ kind: 'artifact', id: 'art-1' })
+    const toggle = wrapper.get('.feedback-toggle')
+    expect(wrapper.find('.feedback-items').exists()).toBe(false)
+    await toggle.trigger('click')
+    expect(wrapper.get('.feedback-items').text()).toContain(path)
+    await toggle.trigger('click')
+    expect(wrapper.find('.feedback-items').exists()).toBe(false)
+  },
+)
 
 test('changes and artifact capsules open their corresponding views', async () => {
   const artifact = { id: 'art-1', kind: 'document', title: '验收记录' } as ArtifactSummary
