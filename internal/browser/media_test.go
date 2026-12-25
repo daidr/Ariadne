@@ -252,16 +252,18 @@ func TestTabMediaAndEmulation(t *testing.T) {
    send(data){
      if(typeof data!=='string')return
      const msg=JSON.parse(data)
-     if(msg.kind==='png' && msg.rects.join()!=='0,0,64,64,0,0')throw Error('partial PNG')
+     if(msg.kind==='png' && msg.rects.join()!=='0,0,96,96,0,0')throw Error('partial PNG')
      sent.push(msg.kind+(msg.independent?'!':''))
      // Delay the first WebSocket ACK past the QUIC retry deadline.
      if(msg.seq!==1) queueMicrotask(()=>channel.dispatchEvent(new MessageEvent('message',{data:String(msg.seq)})))
    },close(){}
  })
  const video={async applyConstraints(){}}
- const done=(` + hybrid + `)({channel,video,width:64,height:64,captureSize:{width:{max:64}}},true)
+ // A static tab may deliver just one valid 1.5x frame during warmup,
+ // even though the local capture requested up to 2x.
+ const done=(` + hybrid + `)({channel,video,width:64,height:64,captureSize:{width:{max:128}}},true)
  await Promise.resolve()
- const c=new OffscreenCanvas(64,64)
+ const c=new OffscreenCanvas(96,96)
  async function feed(t){
    now=t
    const n=sent.length
@@ -270,6 +272,7 @@ func TestTabMediaAndEmulation(t *testing.T) {
    for(let i=0;i<100&&sent.length===n;i++)await new Promise(r=>setTimeout(r,5))
  }
  await feed(0)
+ if(sent.length!==1)return 'no tab video during warmup'
  await new Promise(r=>setTimeout(r,810))
  channel.dispatchEvent(new MessageEvent('message',{data:'1'}))
  await feed(810)
