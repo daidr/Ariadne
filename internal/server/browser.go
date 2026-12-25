@@ -296,7 +296,11 @@ func (api *API) liveBrowser(w http.ResponseWriter, r *http.Request) error {
 				if cmd.Name == "keyboardMap" {
 					continue
 				}
-				if !send(object{"error": err.Error(), "name": cmd.Name}) {
+				reply := object{"error": err.Error(), "name": cmd.Name}
+				if cmd.Name == "capture" || cmd.Name == "inspect" {
+					reply["tabId"], reply["request"] = cmd.TabID, cmd.Request
+				}
+				if !send(reply) {
 					return nil
 				}
 				continue

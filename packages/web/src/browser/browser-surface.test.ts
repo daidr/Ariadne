@@ -40,10 +40,17 @@ function surface(touch = false) {
       },
     },
   })
-  const viewport = wrapper.get('.viewport').element
-  viewport.setPointerCapture = vi.fn()
-  viewport.getBoundingClientRect = () => new DOMRect(10, 20, 500, 300)
+  vi.useFakeTimers()
+  let attached: Element | undefined
   function pointer(type: string, x: number, y: number, init: PointerEventInit = {}) {
+    const viewport = wrapper.get('.viewport').element
+    if (viewport !== attached) {
+      attached = viewport
+      viewport.setPointerCapture = vi.fn()
+      viewport.getBoundingClientRect = () => new DOMRect(10, 20, 500, 300)
+      // Vue ignores events stamped at or before a new listener's attachment time.
+      vi.advanceTimersByTime(1)
+    }
     viewport.dispatchEvent(
       new PointerEvent(type, {
         pointerType: touch ? 'touch' : 'mouse',
@@ -75,8 +82,6 @@ test('hover inspects the latest point and a slight wobble selects the pressed el
 }) => {
   const { wrapper, session, send, pointer, reply } = surface()
   onTestFinished(() => wrapper.unmount())
-  vi.useFakeTimers()
-  vi.advanceTimersByTime(1)
   pointer('pointermove', 10, 10)
   vi.advanceTimersByTime(25)
   pointer('pointermove', 20, 15)
@@ -155,4 +160,55 @@ test('cancelled, lost and collapsed gestures never select an element or reach th
   pointer('pointerdown', 30, 30)
   pointer('pointerup', 30, 30)
   expect(send.mock.calls.map(([name]) => name)).toEqual(['mousePressed', 'mouseReleased'])
+})
+
+test('a new touch can select after losing the viewport or navigating during a drag', async ({
+  onTestFinished,
+}) => {
+  const { wrapper, session, send, pointer } = surface(true)
+  onTestFinished(() => wrapper.unmount())
+  pointer('pointerdown', 10, 10)
+  pointer('pointermove', 50, 50)
+  await nextTick()
+  expect(wrapper.find('.box').exists()).toBe(true)
+  session.image.value = ''
+  await nextTick()
+  expect(wrapper.find('.viewport').exists()).toBe(false)
+  session.image.value = 'restored.jpg'
+  await nextTick()
+  expect(wrapper.find('.box').exists()).toBe(false)
+  pointer('pointerdown', 20, 20, { pointerId: 2 })
+  pointer('pointerup', 20, 20, { pointerId: 2 })
+  expect(send.mock.calls).toEqual([['capture', { x: 40, y: 40 }]])
+
+  pointer('pointerdown', 30, 30, { pointerId: 3 })
+  pointer('pointermove', 60, 60, { pointerId: 3 })
+  await wrapper.setProps({ tab: { ...wrapper.props('tab'), document: 2 } })
+  expect(wrapper.find('.box').exists()).toBe(false)
+  pointer('pointerup', 60, 60, { pointerId: 3 })
+  expect(send).toHaveBeenCalledTimes(1)
+  pointer('pointerdown', 40, 40, { pointerId: 4 })
+  pointer('pointerup', 40, 40, { pointerId: 4 })
+  expect(send).toHaveBeenLastCalledWith('capture', { x: 80, y: 80 })
+})
+
+test('failed capture sends and replies clear the area and restore inspection', async ({
+  onTestFinished,
+}) => {
+  const { wrapper, session, send, pointer } = surface()
+  onTestFinished(() => wrapper.unmount())
+  for (const sent of [false, true]) {
+    send.mockReturnValueOnce(sent)
+    pointer('pointerdown', 10, 10)
+    pointer('pointerup', 50, 50)
+    await nextTick()
+    expect(send).toHaveBeenLastCalledWith('capture', {})
+    expect(wrapper.find('.box').exists()).toBe(sent)
+    if (sent) session.capture.value = null
+    await nextTick()
+    expect(wrapper.find('.box').exists()).toBe(false)
+    pointer('pointermove', 20, 25)
+    vi.advanceTimersByTime(35)
+    expect(send).toHaveBeenLastCalledWith('inspect', { x: 40, y: 50 })
+  }
 })

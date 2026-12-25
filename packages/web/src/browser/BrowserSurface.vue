@@ -306,23 +306,33 @@ function escape(e: KeyboardEvent) {
   e.stopPropagation()
   cancel()
 }
+function resetMark() {
+  stopMove()
+  props.session.resetSelection()
+  start = undefined
+  area.value = undefined
+}
+// Removing a captured viewport sends lostpointercapture to the document instead.
+watch([viewport, () => props.tab.document], ([el, doc], [, previousDoc]) => {
+  if (marking.value && !annotating.value && (!el || doc !== previousDoc)) resetMark()
+})
+watch(capture, (shot) => {
+  if (shot === null) area.value = undefined
+})
 watch(
   marking,
   (value, _, cleanup) => {
     tap = undefined
-    props.session.resetSelection()
-    start = undefined
-    area.value = undefined
+    resetMark()
     note.value = ''
     if (value) window.addEventListener('keydown', escape, true)
     cleanup(() => {
-      stopMove()
       window.removeEventListener('keydown', escape, true)
     })
   },
   { immediate: true },
 )
-onBeforeUnmount(() => props.session.resetSelection())
+onBeforeUnmount(resetMark)
 async function add() {
   const shot = capture.value
   const r = selection.value
@@ -442,7 +452,7 @@ function finishMark(e: PointerEvent) {
   draw(e, point(e))
   const rect = area.value
   if (rect && (Math.abs(rect.w) < 3 || Math.abs(rect.h) < 3)) return abortMark(e)
-  props.session.send('capture', rect ? {} : start.pos)
+  if (!props.session.send('capture', rect ? {} : start.pos)) return abortMark(e)
   start = undefined
 }
 function move(e: PointerEvent) {

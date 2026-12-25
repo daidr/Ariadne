@@ -138,7 +138,8 @@ export function browserSession() {
   const error = shallowRef('')
   const busy = shallowRef(false)
   const image = shallowRef('')
-  const capture = shallowRef<{ info: Capture; image: string }>()
+  // undefined while idle or waiting; null when this selection's capture failed.
+  const capture = shallowRef<{ info: Capture; image: string } | null>()
   const hover = shallowRef<Rect>()
   const cursor = shallowRef('default')
   const selection = shallowRef<PageSelection>()
@@ -435,16 +436,19 @@ export function browserSession() {
         subscribe()
         return
       }
+      if (msg.name === 'capture' || msg.name === 'inspect') {
+        if (msg.request !== request || msg.tabId !== selected.value) return
+        if (msg.name === 'capture') {
+          capture.value =
+            msg.info && msg.image
+              ? { info: msg.info, image: 'data:image/jpeg;base64,' + msg.image }
+              : null
+        } else hover.value = msg.info?.rect
+        if (!msg.error) return
+      }
       if (msg.error) {
         error.value = msg.error
         busy.value = false
-        return
-      }
-      if (msg.name === 'inspect' || msg.name === 'capture') {
-        if (msg.request !== request || msg.tabId !== selected.value || !msg.info) return
-        if (msg.image)
-          capture.value = { info: msg.info, image: 'data:image/jpeg;base64,' + msg.image }
-        else hover.value = msg.info.rect
         return
       }
       busy.value = false
