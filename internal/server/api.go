@@ -30,6 +30,7 @@ import (
 	"github.com/daidr/Ariadne/internal/models"
 	"github.com/daidr/Ariadne/internal/notifications"
 	"github.com/daidr/Ariadne/internal/plugins"
+	"github.com/daidr/Ariadne/internal/pluginstudio"
 	"github.com/daidr/Ariadne/internal/realtime"
 	"github.com/daidr/Ariadne/internal/scheduler"
 	"github.com/daidr/Ariadne/internal/searches"
@@ -83,6 +84,7 @@ type Options struct {
 	ServiceControl   *service.Controller
 }
 type API struct {
+	studio        *pluginstudio.Studio
 	media         mediaHub
 	options       Options
 	auth          httpauth.Auth
@@ -151,6 +153,13 @@ func New(options Options) (*API, error) {
 		options.Hub = options.State.Hub()
 	}
 	api := &API{options: options, auth: httpauth.Auth{Token: options.Token, Now: options.Now}, files: files.Store{Events: options.Repository.Store, Now: options.Now}, staticAssets: newStaticAssetCache(), syncer: NewThreadSync(), hub: options.Hub, mux: http.NewServeMux(), rpcMux: http.NewServeMux()}
+	if options.Plugins != nil && options.StatusBars != nil {
+		studio, err := pluginstudio.New(options.Repository.Store.DB(), options.StatusBars)
+		if err != nil {
+			return nil, err
+		}
+		api.studio = studio
+	}
 	api.rooms = options.Rooms
 	if api.rooms == nil {
 		api.rooms = collab.NewRooms(options.Repository, api.report)
@@ -217,6 +226,9 @@ func New(options Options) (*API, error) {
 func (api *API) ServeHTTP(w http.ResponseWriter, r *http.Request) { api.handler.ServeHTTP(w, r) }
 func (api *API) Close() {
 	api.closeOnce.Do(func() {
+		if api.studio != nil {
+			api.studio.Close()
+		}
 		api.media.close()
 		api.deletionMu.Lock()
 		api.deleteClosed = true

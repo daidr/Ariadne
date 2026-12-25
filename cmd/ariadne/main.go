@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/daidr/Ariadne/internal/agentruntime"
+	"github.com/daidr/Ariadne/internal/pluginstudio"
 )
 
 var version = "dev"
@@ -36,6 +37,12 @@ func (e *exitError) Unwrap() error {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == pluginstudio.WorkerArg {
+		if pluginstudio.RunWorker(os.Stdin, os.Stdout) != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := runWithIO(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil {

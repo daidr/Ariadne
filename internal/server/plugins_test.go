@@ -124,6 +124,35 @@ func TestLuaPluginsThroughSettingsAPI(t *testing.T) {
 	env := start()
 	t.Cleanup(env.close)
 
+	t.Run("Web draft access and version checks", func(t *testing.T) {
+		ctx := t.Context()
+		open := connect.NewRequest(&ariadnev1.OpenPluginDraftRequest{})
+		if _, err := env.unauthPlugins.OpenPluginDraft(ctx, open); connect.CodeOf(err) != connect.CodeUnauthenticated {
+			t.Fatalf("unauthenticated create: %v", err)
+		}
+		created, err := env.plugins.OpenPluginDraft(ctx, connect.NewRequest(&ariadnev1.OpenPluginDraftRequest{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := created.Msg.Draft
+		if d.Active != "" || !strings.Contains(d.Source, "status_bars") || d.Revision == "" {
+			t.Fatal("new plugins must start as unpublished status items")
+		}
+		edit := &ariadnev1.UpdatePluginDraftRequest{Id: d.Id, Revision: d.Revision, Change: &ariadnev1.UpdatePluginDraftRequest_Source{Source: "unfinished"}}
+		saved, err := env.plugins.UpdatePluginDraft(ctx, connect.NewRequest(edit))
+		if err != nil || saved.Msg.Draft.Source != "unfinished" || saved.Msg.Draft.Active != "" {
+			t.Fatalf("save draft: %v", err)
+		}
+		if _, err := env.plugins.UpdatePluginDraft(ctx, connect.NewRequest(edit)); connect.CodeOf(err) != connect.CodeAborted {
+			t.Fatalf("expected conflict: %v", err)
+		}
+		if _, err := env.plugins.UpdatePluginDraft(ctx, connect.NewRequest(&ariadnev1.UpdatePluginDraftRequest{
+			Id: d.Id, Revision: saved.Msg.Draft.Revision, Change: &ariadnev1.UpdatePluginDraftRequest_Delete{Delete: true},
+		})); err != nil {
+			t.Fatal(err)
+		}
+	})
+
 	listRes, err := env.plugins.ListPlugins(t.Context(), connect.NewRequest(&ariadnev1.ListPluginsRequest{}))
 	if err != nil || len(listRes.Msg.GetPlugins()) != 1 || listRes.Msg.GetPlugins()[0].GetStatus() != "failed" {
 		t.Fatalf("ListPlugins: res=%+v err=%v", listRes, err)

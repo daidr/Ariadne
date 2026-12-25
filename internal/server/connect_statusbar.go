@@ -169,6 +169,9 @@ func (h *settingsServiceHandler) RefreshStatusBar(
 	if err != nil {
 		return nil, err
 	}
+	if update != nil && update.Superseded {
+		update = nil // invalidation already scheduled a fresh realtime snapshot
+	}
 	return connect.NewResponse(&ariadnev1.RefreshStatusBarResponse{
 		Ok:     true,
 		Update: toProtoStatusBarUpdate(update),

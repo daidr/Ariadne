@@ -3,6 +3,7 @@ syntax = "proto3";
 package ariadne.v1;
 
 import "ariadne/v1/settings.proto";
+import "ariadne/v1/statusbar.proto";
 import "google/protobuf/struct.proto";
 
 // PluginService manages installed plugins and their configuration.
@@ -13,6 +14,10 @@ service PluginService {
   rpc SetPluginEnabled(SetPluginEnabledRequest) returns (SetPluginEnabledResponse);
   rpc AddPlugin(AddPluginRequest) returns (AddPluginResponse);
   rpc DeletePlugin(DeletePluginRequest) returns (DeletePluginResponse);
+  rpc OpenPluginDraft(OpenPluginDraftRequest) returns (OpenPluginDraftResponse);
+  rpc UpdatePluginDraft(UpdatePluginDraftRequest) returns (UpdatePluginDraftResponse);
+  rpc PreviewPluginDraft(PreviewPluginDraftRequest) returns (PreviewPluginDraftResponse);
+  rpc ChatPluginDraft(ChatPluginDraftRequest) returns (ChatPluginDraftResponse);
 }
 
 message PluginProvides {
@@ -44,6 +49,76 @@ message PluginRecord {
   PluginProvides provides = 7;
   bool configurable = 8;
   PluginUsage usage = 9;
+  string revision = 10;
+}
+
+message PluginDraftMessage {
+  string role = 1;
+  string text = 2;
+}
+
+message PluginDraft {
+  string id = 1;
+  string revision = 2;
+  string name = 3;
+  string source = 4;
+  string active = 5;
+  bool can_restore = 6;
+  repeated PluginDraftMessage messages = 7;
+  bool visible = 8;
+  string failure = 9;
+  bool has_previous = 10;
+}
+
+message OpenPluginDraftRequest {
+  // Omitting the id creates a draft with a new, server-owned identity.
+  string id = 1;
+}
+message OpenPluginDraftResponse {
+  PluginDraft draft = 1;
+  repeated PluginDraftModel models = 2;
+}
+message PluginDraftModel {
+  string id = 1;
+  string label = 2;
+  bool preferred = 3;
+}
+
+message UpdatePluginDraftRequest {
+  string id = 1;
+  string revision = 2;
+  oneof change {
+    string source = 3;
+    bool apply = 4;
+    bool restore = 5;
+    bool delete = 6;
+  }
+}
+message UpdatePluginDraftResponse {
+  PluginDraft draft = 1;
+  string diagnostic = 2;
+}
+
+message PreviewPluginDraftRequest {
+  string id = 1;
+  string revision = 2;
+  double speed = 3;
+  bool active = 4;
+}
+message PreviewPluginDraftResponse {
+  string diagnostic = 1;
+  StatusBarUpdate update = 2;
+  string name = 3;
+}
+
+message ChatPluginDraftRequest {
+  string id = 1;
+  string revision = 2;
+  string prompt = 3;
+  string model = 4;
+}
+message ChatPluginDraftResponse {
+  PluginDraft draft = 1;
 }
 
 message PluginConfig {

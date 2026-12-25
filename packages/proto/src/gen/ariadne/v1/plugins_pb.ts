@@ -6,6 +6,8 @@ import type { GenFile, GenMessage, GenService } from '@bufbuild/protobuf/codegen
 import { fileDesc, messageDesc, serviceDesc } from '@bufbuild/protobuf/codegenv2'
 import type { LocalizedText, SettingsSchema } from './settings_pb'
 import { file_ariadne_v1_settings } from './settings_pb'
+import type { StatusBarUpdate } from './statusbar_pb'
+import { file_ariadne_v1_statusbar } from './statusbar_pb'
 import { file_google_protobuf_struct } from '@bufbuild/protobuf/wkt'
 import type { JsonObject, Message } from '@bufbuild/protobuf'
 
@@ -15,8 +17,8 @@ import type { JsonObject, Message } from '@bufbuild/protobuf'
 export const file_ariadne_v1_plugins: GenFile =
   /*@__PURE__*/
   fileDesc(
-    'ChhhcmlhZG5lL3YxL3BsdWdpbnMucHJvdG8SCmFyaWFkbmUudjEijwEKDlBsdWdpblByb3ZpZGVzEg4KBm1vZGVscxgBIAMoCRIQCghjb250ZXh0cxgCIAMoCRISCgpkYXNoYm9hcmRzGAMgAygJEhAKCHNlYXJjaGVzGAQgAygJEg0KBWxpbmtzGAUgAygJEhEKCW5vdGlmaWVycxgGIAMoCRITCgtzdGF0dXNfYmFycxgHIAMoCSKHAQoLUGx1Z2luVXNhZ2USFwoPbW9kZWxfcHJvdmlkZXJzGAEgAygJEhMKC21vZGVsX3JvbGVzGAIgAygJEhAKCHNlYXJjaGVzGAMgAygJEhAKCHByb2plY3RzGAQgAygJEhEKCW5vdGlmaWVycxgFIAMoCRITCgtzdGF0dXNfYmFycxgGIAMoCSKjAgoMUGx1Z2luUmVjb3JkEg8KAmlkGAEgASgJSACIAQESLAoEbmFtZRgCIAEoCzIZLmFyaWFkbmUudjEuTG9jYWxpemVkVGV4dEgBiAEBEg4KBnNvdXJjZRgDIAEoCRIRCgRwYXRoGAQgASgJSAKIAQESDgoGc3RhdHVzGAUgASgJEhIKBWVycm9yGAYgASgJSAOIAQESLAoIcHJvdmlkZXMYByABKAsyGi5hcmlhZG5lLnYxLlBsdWdpblByb3ZpZGVzEhQKDGNvbmZpZ3VyYWJsZRgIIAEoCBImCgV1c2FnZRgJIAEoCzIXLmFyaWFkbmUudjEuUGx1Z2luVXNhZ2VCBQoDX2lkQgcKBV9uYW1lQgcKBV9wYXRoQggKBl9lcnJvciLFAQoMUGx1Z2luQ29uZmlnEicKBG5hbWUYASABKAsyGS5hcmlhZG5lLnYxLkxvY2FsaXplZFRleHQSKgoGc2NoZW1hGAIgASgLMhouYXJpYWRuZS52MS5TZXR0aW5nc1NjaGVtYRITCgtmaWVsZF9vcmRlchgDIAMoCRInCgZ2YWx1ZXMYBCABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0EhMKC3NlY3JldHNfc2V0GAUgAygJEg0KBXJlYWR5GAYgASgIIhQKEkxpc3RQbHVnaW5zUmVxdWVzdCJAChNMaXN0UGx1Z2luc1Jlc3BvbnNlEikKB3BsdWdpbnMYASADKAsyGC5hcmlhZG5lLnYxLlBsdWdpblJlY29yZCIrChZHZXRQbHVnaW5Db25maWdSZXF1ZXN0EhEKCXBsdWdpbl9pZBgBIAEoCSJDChdHZXRQbHVnaW5Db25maWdSZXNwb25zZRIoCgZjb25maWcYASABKAsyGC5hcmlhZG5lLnYxLlBsdWdpbkNvbmZpZyJVChdTYXZlUGx1Z2luQ29uZmlnUmVxdWVzdBIRCglwbHVnaW5faWQYASABKAkSJwoGdmFsdWVzGAIgASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdCJEChhTYXZlUGx1Z2luQ29uZmlnUmVzcG9uc2USKAoGY29uZmlnGAEgASgLMhguYXJpYWRuZS52MS5QbHVnaW5Db25maWciPQoXU2V0UGx1Z2luRW5hYmxlZFJlcXVlc3QSEQoJcGx1Z2luX2lkGAEgASgJEg8KB2VuYWJsZWQYAiABKAgiRQoYU2V0UGx1Z2luRW5hYmxlZFJlc3BvbnNlEikKB3BsdWdpbnMYASADKAsyGC5hcmlhZG5lLnYxLlBsdWdpblJlY29yZCIgChBBZGRQbHVnaW5SZXF1ZXN0EgwKBHBhdGgYASABKAkiPgoRQWRkUGx1Z2luUmVzcG9uc2USKQoHcGx1Z2lucxgBIAMoCzIYLmFyaWFkbmUudjEuUGx1Z2luUmVjb3JkIiMKE0RlbGV0ZVBsdWdpblJlcXVlc3QSDAoEcGF0aBgBIAEoCSJBChREZWxldGVQbHVnaW5SZXNwb25zZRIpCgdwbHVnaW5zGAEgAygLMhguYXJpYWRuZS52MS5QbHVnaW5SZWNvcmQylgQKDVBsdWdpblNlcnZpY2USTgoLTGlzdFBsdWdpbnMSHi5hcmlhZG5lLnYxLkxpc3RQbHVnaW5zUmVxdWVzdBofLmFyaWFkbmUudjEuTGlzdFBsdWdpbnNSZXNwb25zZRJaCg9HZXRQbHVnaW5Db25maWcSIi5hcmlhZG5lLnYxLkdldFBsdWdpbkNvbmZpZ1JlcXVlc3QaIy5hcmlhZG5lLnYxLkdldFBsdWdpbkNvbmZpZ1Jlc3BvbnNlEl0KEFNhdmVQbHVnaW5Db25maWcSIy5hcmlhZG5lLnYxLlNhdmVQbHVnaW5Db25maWdSZXF1ZXN0GiQuYXJpYWRuZS52MS5TYXZlUGx1Z2luQ29uZmlnUmVzcG9uc2USXQoQU2V0UGx1Z2luRW5hYmxlZBIjLmFyaWFkbmUudjEuU2V0UGx1Z2luRW5hYmxlZFJlcXVlc3QaJC5hcmlhZG5lLnYxLlNldFBsdWdpbkVuYWJsZWRSZXNwb25zZRJICglBZGRQbHVnaW4SHC5hcmlhZG5lLnYxLkFkZFBsdWdpblJlcXVlc3QaHS5hcmlhZG5lLnYxLkFkZFBsdWdpblJlc3BvbnNlElEKDERlbGV0ZVBsdWdpbhIfLmFyaWFkbmUudjEuRGVsZXRlUGx1Z2luUmVxdWVzdBogLmFyaWFkbmUudjEuRGVsZXRlUGx1Z2luUmVzcG9uc2VCqQEKDmNvbS5hcmlhZG5lLnYxQgxQbHVnaW5zUHJvdG9QAVpAZ2l0aHViLmNvbS9kYWlkci9BcmlhZG5lL2ludGVybmFsL2dlbi9wcm90by9hcmlhZG5lL3YxO2FyaWFkbmV2MaICA0FYWKoCCkFyaWFkbmUuVjHKAgpBcmlhZG5lXFYx4gIWQXJpYWRuZVxWMVxHUEJNZXRhZGF0YeoCC0FyaWFkbmU6OlYxYgZwcm90bzM',
-    [file_ariadne_v1_settings, file_google_protobuf_struct],
+    'ChhhcmlhZG5lL3YxL3BsdWdpbnMucHJvdG8SCmFyaWFkbmUudjEijwEKDlBsdWdpblByb3ZpZGVzEg4KBm1vZGVscxgBIAMoCRIQCghjb250ZXh0cxgCIAMoCRISCgpkYXNoYm9hcmRzGAMgAygJEhAKCHNlYXJjaGVzGAQgAygJEg0KBWxpbmtzGAUgAygJEhEKCW5vdGlmaWVycxgGIAMoCRITCgtzdGF0dXNfYmFycxgHIAMoCSKHAQoLUGx1Z2luVXNhZ2USFwoPbW9kZWxfcHJvdmlkZXJzGAEgAygJEhMKC21vZGVsX3JvbGVzGAIgAygJEhAKCHNlYXJjaGVzGAMgAygJEhAKCHByb2plY3RzGAQgAygJEhEKCW5vdGlmaWVycxgFIAMoCRITCgtzdGF0dXNfYmFycxgGIAMoCSK1AgoMUGx1Z2luUmVjb3JkEg8KAmlkGAEgASgJSACIAQESLAoEbmFtZRgCIAEoCzIZLmFyaWFkbmUudjEuTG9jYWxpemVkVGV4dEgBiAEBEg4KBnNvdXJjZRgDIAEoCRIRCgRwYXRoGAQgASgJSAKIAQESDgoGc3RhdHVzGAUgASgJEhIKBWVycm9yGAYgASgJSAOIAQESLAoIcHJvdmlkZXMYByABKAsyGi5hcmlhZG5lLnYxLlBsdWdpblByb3ZpZGVzEhQKDGNvbmZpZ3VyYWJsZRgIIAEoCBImCgV1c2FnZRgJIAEoCzIXLmFyaWFkbmUudjEuUGx1Z2luVXNhZ2USEAoIcmV2aXNpb24YCiABKAlCBQoDX2lkQgcKBV9uYW1lQgcKBV9wYXRoQggKBl9lcnJvciIwChJQbHVnaW5EcmFmdE1lc3NhZ2USDAoEcm9sZRgBIAEoCRIMCgR0ZXh0GAIgASgJItgBCgtQbHVnaW5EcmFmdBIKCgJpZBgBIAEoCRIQCghyZXZpc2lvbhgCIAEoCRIMCgRuYW1lGAMgASgJEg4KBnNvdXJjZRgEIAEoCRIOCgZhY3RpdmUYBSABKAkSEwoLY2FuX3Jlc3RvcmUYBiABKAgSMAoIbWVzc2FnZXMYByADKAsyHi5hcmlhZG5lLnYxLlBsdWdpbkRyYWZ0TWVzc2FnZRIPCgd2aXNpYmxlGAggASgIEg8KB2ZhaWx1cmUYCSABKAkSFAoMaGFzX3ByZXZpb3VzGAogASgIIiQKFk9wZW5QbHVnaW5EcmFmdFJlcXVlc3QSCgoCaWQYASABKAkibwoXT3BlblBsdWdpbkRyYWZ0UmVzcG9uc2USJgoFZHJhZnQYASABKAsyFy5hcmlhZG5lLnYxLlBsdWdpbkRyYWZ0EiwKBm1vZGVscxgCIAMoCzIcLmFyaWFkbmUudjEuUGx1Z2luRHJhZnRNb2RlbCJAChBQbHVnaW5EcmFmdE1vZGVsEgoKAmlkGAEgASgJEg0KBWxhYmVsGAIgASgJEhEKCXByZWZlcnJlZBgDIAEoCCKKAQoYVXBkYXRlUGx1Z2luRHJhZnRSZXF1ZXN0EgoKAmlkGAEgASgJEhAKCHJldmlzaW9uGAIgASgJEhAKBnNvdXJjZRgDIAEoCUgAEg8KBWFwcGx5GAQgASgISAASEQoHcmVzdG9yZRgFIAEoCEgAEhAKBmRlbGV0ZRgGIAEoCEgAQggKBmNoYW5nZSJXChlVcGRhdGVQbHVnaW5EcmFmdFJlc3BvbnNlEiYKBWRyYWZ0GAEgASgLMhcuYXJpYWRuZS52MS5QbHVnaW5EcmFmdBISCgpkaWFnbm9zdGljGAIgASgJIlgKGVByZXZpZXdQbHVnaW5EcmFmdFJlcXVlc3QSCgoCaWQYASABKAkSEAoIcmV2aXNpb24YAiABKAkSDQoFc3BlZWQYAyABKAESDgoGYWN0aXZlGAQgASgIImsKGlByZXZpZXdQbHVnaW5EcmFmdFJlc3BvbnNlEhIKCmRpYWdub3N0aWMYASABKAkSKwoGdXBkYXRlGAIgASgLMhsuYXJpYWRuZS52MS5TdGF0dXNCYXJVcGRhdGUSDAoEbmFtZRgDIAEoCSJVChZDaGF0UGx1Z2luRHJhZnRSZXF1ZXN0EgoKAmlkGAEgASgJEhAKCHJldmlzaW9uGAIgASgJEg4KBnByb21wdBgDIAEoCRINCgVtb2RlbBgEIAEoCSJBChdDaGF0UGx1Z2luRHJhZnRSZXNwb25zZRImCgVkcmFmdBgBIAEoCzIXLmFyaWFkbmUudjEuUGx1Z2luRHJhZnQixQEKDFBsdWdpbkNvbmZpZxInCgRuYW1lGAEgASgLMhkuYXJpYWRuZS52MS5Mb2NhbGl6ZWRUZXh0EioKBnNjaGVtYRgCIAEoCzIaLmFyaWFkbmUudjEuU2V0dGluZ3NTY2hlbWESEwoLZmllbGRfb3JkZXIYAyADKAkSJwoGdmFsdWVzGAQgASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdBITCgtzZWNyZXRzX3NldBgFIAMoCRINCgVyZWFkeRgGIAEoCCIUChJMaXN0UGx1Z2luc1JlcXVlc3QiQAoTTGlzdFBsdWdpbnNSZXNwb25zZRIpCgdwbHVnaW5zGAEgAygLMhguYXJpYWRuZS52MS5QbHVnaW5SZWNvcmQiKwoWR2V0UGx1Z2luQ29uZmlnUmVxdWVzdBIRCglwbHVnaW5faWQYASABKAkiQwoXR2V0UGx1Z2luQ29uZmlnUmVzcG9uc2USKAoGY29uZmlnGAEgASgLMhguYXJpYWRuZS52MS5QbHVnaW5Db25maWciVQoXU2F2ZVBsdWdpbkNvbmZpZ1JlcXVlc3QSEQoJcGx1Z2luX2lkGAEgASgJEicKBnZhbHVlcxgCIAEoCzIXLmdvb2dsZS5wcm90b2J1Zi5TdHJ1Y3QiRAoYU2F2ZVBsdWdpbkNvbmZpZ1Jlc3BvbnNlEigKBmNvbmZpZxgBIAEoCzIYLmFyaWFkbmUudjEuUGx1Z2luQ29uZmlnIj0KF1NldFBsdWdpbkVuYWJsZWRSZXF1ZXN0EhEKCXBsdWdpbl9pZBgBIAEoCRIPCgdlbmFibGVkGAIgASgIIkUKGFNldFBsdWdpbkVuYWJsZWRSZXNwb25zZRIpCgdwbHVnaW5zGAEgAygLMhguYXJpYWRuZS52MS5QbHVnaW5SZWNvcmQiIAoQQWRkUGx1Z2luUmVxdWVzdBIMCgRwYXRoGAEgASgJIj4KEUFkZFBsdWdpblJlc3BvbnNlEikKB3BsdWdpbnMYASADKAsyGC5hcmlhZG5lLnYxLlBsdWdpblJlY29yZCIjChNEZWxldGVQbHVnaW5SZXF1ZXN0EgwKBHBhdGgYASABKAkiQQoURGVsZXRlUGx1Z2luUmVzcG9uc2USKQoHcGx1Z2lucxgBIAMoCzIYLmFyaWFkbmUudjEuUGx1Z2luUmVjb3JkMpUHCg1QbHVnaW5TZXJ2aWNlEk4KC0xpc3RQbHVnaW5zEh4uYXJpYWRuZS52MS5MaXN0UGx1Z2luc1JlcXVlc3QaHy5hcmlhZG5lLnYxLkxpc3RQbHVnaW5zUmVzcG9uc2USWgoPR2V0UGx1Z2luQ29uZmlnEiIuYXJpYWRuZS52MS5HZXRQbHVnaW5Db25maWdSZXF1ZXN0GiMuYXJpYWRuZS52MS5HZXRQbHVnaW5Db25maWdSZXNwb25zZRJdChBTYXZlUGx1Z2luQ29uZmlnEiMuYXJpYWRuZS52MS5TYXZlUGx1Z2luQ29uZmlnUmVxdWVzdBokLmFyaWFkbmUudjEuU2F2ZVBsdWdpbkNvbmZpZ1Jlc3BvbnNlEl0KEFNldFBsdWdpbkVuYWJsZWQSIy5hcmlhZG5lLnYxLlNldFBsdWdpbkVuYWJsZWRSZXF1ZXN0GiQuYXJpYWRuZS52MS5TZXRQbHVnaW5FbmFibGVkUmVzcG9uc2USSAoJQWRkUGx1Z2luEhwuYXJpYWRuZS52MS5BZGRQbHVnaW5SZXF1ZXN0Gh0uYXJpYWRuZS52MS5BZGRQbHVnaW5SZXNwb25zZRJRCgxEZWxldGVQbHVnaW4SHy5hcmlhZG5lLnYxLkRlbGV0ZVBsdWdpblJlcXVlc3QaIC5hcmlhZG5lLnYxLkRlbGV0ZVBsdWdpblJlc3BvbnNlEloKD09wZW5QbHVnaW5EcmFmdBIiLmFyaWFkbmUudjEuT3BlblBsdWdpbkRyYWZ0UmVxdWVzdBojLmFyaWFkbmUudjEuT3BlblBsdWdpbkRyYWZ0UmVzcG9uc2USYAoRVXBkYXRlUGx1Z2luRHJhZnQSJC5hcmlhZG5lLnYxLlVwZGF0ZVBsdWdpbkRyYWZ0UmVxdWVzdBolLmFyaWFkbmUudjEuVXBkYXRlUGx1Z2luRHJhZnRSZXNwb25zZRJjChJQcmV2aWV3UGx1Z2luRHJhZnQSJS5hcmlhZG5lLnYxLlByZXZpZXdQbHVnaW5EcmFmdFJlcXVlc3QaJi5hcmlhZG5lLnYxLlByZXZpZXdQbHVnaW5EcmFmdFJlc3BvbnNlEloKD0NoYXRQbHVnaW5EcmFmdBIiLmFyaWFkbmUudjEuQ2hhdFBsdWdpbkRyYWZ0UmVxdWVzdBojLmFyaWFkbmUudjEuQ2hhdFBsdWdpbkRyYWZ0UmVzcG9uc2VCqQEKDmNvbS5hcmlhZG5lLnYxQgxQbHVnaW5zUHJvdG9QAVpAZ2l0aHViLmNvbS9kYWlkci9BcmlhZG5lL2ludGVybmFsL2dlbi9wcm90by9hcmlhZG5lL3YxO2FyaWFkbmV2MaICA0FYWKoCCkFyaWFkbmUuVjHKAgpBcmlhZG5lXFYx4gIWQXJpYWRuZVxWMVxHUEJNZXRhZGF0YeoCC0FyaWFkbmU6OlYxYgZwcm90bzM',
+    [file_ariadne_v1_settings, file_ariadne_v1_statusbar, file_google_protobuf_struct],
   )
 
 /**
@@ -158,6 +160,11 @@ export type PluginRecord = Message<'ariadne.v1.PluginRecord'> & {
    * @generated from field: ariadne.v1.PluginUsage usage = 9;
    */
   usage?: PluginUsage | undefined
+
+  /**
+   * @generated from field: string revision = 10;
+   */
+  revision: string
 }
 
 /**
@@ -167,6 +174,355 @@ export type PluginRecord = Message<'ariadne.v1.PluginRecord'> & {
 export const PluginRecordSchema: GenMessage<PluginRecord> =
   /*@__PURE__*/
   messageDesc(file_ariadne_v1_plugins, 2)
+
+/**
+ * @generated from message ariadne.v1.PluginDraftMessage
+ */
+export type PluginDraftMessage = Message<'ariadne.v1.PluginDraftMessage'> & {
+  /**
+   * @generated from field: string role = 1;
+   */
+  role: string
+
+  /**
+   * @generated from field: string text = 2;
+   */
+  text: string
+}
+
+/**
+ * Describes the message ariadne.v1.PluginDraftMessage.
+ * Use `create(PluginDraftMessageSchema)` to create a new message.
+ */
+export const PluginDraftMessageSchema: GenMessage<PluginDraftMessage> =
+  /*@__PURE__*/
+  messageDesc(file_ariadne_v1_plugins, 3)
+
+/**
+ * @generated from message ariadne.v1.PluginDraft
+ */
+export type PluginDraft = Message<'ariadne.v1.PluginDraft'> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string
+
+  /**
+   * @generated from field: string revision = 2;
+   */
+  revision: string
+
+  /**
+   * @generated from field: string name = 3;
+   */
+  name: string
+
+  /**
+   * @generated from field: string source = 4;
+   */
+  source: string
+
+  /**
+   * @generated from field: string active = 5;
+   */
+  active: string
+
+  /**
+   * @generated from field: bool can_restore = 6;
+   */
+  canRestore: boolean
+
+  /**
+   * @generated from field: repeated ariadne.v1.PluginDraftMessage messages = 7;
+   */
+  messages: PluginDraftMessage[]
+
+  /**
+   * @generated from field: bool visible = 8;
+   */
+  visible: boolean
+
+  /**
+   * @generated from field: string failure = 9;
+   */
+  failure: string
+
+  /**
+   * @generated from field: bool has_previous = 10;
+   */
+  hasPrevious: boolean
+}
+
+/**
+ * Describes the message ariadne.v1.PluginDraft.
+ * Use `create(PluginDraftSchema)` to create a new message.
+ */
+export const PluginDraftSchema: GenMessage<PluginDraft> =
+  /*@__PURE__*/
+  messageDesc(file_ariadne_v1_plugins, 4)
+
+/**
+ * @generated from message ariadne.v1.OpenPluginDraftRequest
+ */
+export type OpenPluginDraftRequest = Message<'ariadne.v1.OpenPluginDraftRequest'> & {
+  /**
+   * Omitting the id creates a draft with a new, server-owned identity.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string
+}
+
+/**
+ * Describes the message ariadne.v1.OpenPluginDraftRequest.
+ * Use `create(OpenPluginDraftRequestSchema)` to create a new message.
+ */
+export const OpenPluginDraftRequestSchema: GenMessage<OpenPluginDraftRequest> =
+  /*@__PURE__*/
+  messageDesc(file_ariadne_v1_plugins, 5)
+
+/**
+ * @generated from message ariadne.v1.OpenPluginDraftResponse
+ */
+export type OpenPluginDraftResponse = Message<'ariadne.v1.OpenPluginDraftResponse'> & {
+  /**
+   * @generated from field: ariadne.v1.PluginDraft draft = 1;
+   */
+  draft?: PluginDraft | undefined
+
+  /**
+   * @generated from field: repeated ariadne.v1.PluginDraftModel models = 2;
+   */
+  models: PluginDraftModel[]
+}
+
+/**
+ * Describes the message ariadne.v1.OpenPluginDraftResponse.
+ * Use `create(OpenPluginDraftResponseSchema)` to create a new message.
+ */
+export const OpenPluginDraftResponseSchema: GenMessage<OpenPluginDraftResponse> =
+  /*@__PURE__*/
+  messageDesc(file_ariadne_v1_plugins, 6)
+
+/**
+ * @generated from message ariadne.v1.PluginDraftModel
+ */
+export type PluginDraftModel = Message<'ariadne.v1.PluginDraftModel'> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string
+
+  /**
+   * @generated from field: string label = 2;
+   */
+  label: string
+
+  /**
+   * @generated from field: bool preferred = 3;
+   */
+  preferred: boolean
+}
+
+/**
+ * Describes the message ariadne.v1.PluginDraftModel.
+ * Use `create(PluginDraftModelSchema)` to create a new message.
+ */
+export const PluginDraftModelSchema: GenMessage<PluginDraftModel> =
+  /*@__PURE__*/
+  messageDesc(file_ariadne_v1_plugins, 7)
+
+/**
+ * @generated from message ariadne.v1.UpdatePluginDraftRequest
+ */
+export type UpdatePluginDraftRequest = Message<'ariadne.v1.UpdatePluginDraftRequest'> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string
+
+  /**
+   * @generated from field: string revision = 2;
+   */
+  revision: string
+
+  /**
+   * @generated from oneof ariadne.v1.UpdatePluginDraftRequest.change
+   */
+  change:
+    | {
+        /**
+         * @generated from field: string source = 3;
+         */
+        value: string
+        case: 'source'
+      }
+    | {
+        /**
+         * @generated from field: bool apply = 4;
+         */
+        value: boolean
+        case: 'apply'
+      }
+    | {
+        /**
+         * @generated from field: bool restore = 5;
+         */
+        value: boolean
+        case: 'restore'
+      }
+    | {
+        /**
+         * @generated from field: bool delete = 6;
+         */
+        value: boolean
+        case: 'delete'
+      }
+    | { case: undefined; value?: undefined }
+}
+
+/**
+ * Describes the message ariadne.v1.UpdatePluginDraftRequest.
+ * Use `create(UpdatePluginDraftRequestSchema)` to create a new message.
+ */
+export const UpdatePluginDraftRequestSchema: GenMessage<UpdatePluginDraftRequest> =
+  /*@__PURE__*/
+  messageDesc(file_ariadne_v1_plugins, 8)
+
+/**
+ * @generated from message ariadne.v1.UpdatePluginDraftResponse
+ */
+export type UpdatePluginDraftResponse = Message<'ariadne.v1.UpdatePluginDraftResponse'> & {
+  /**
+   * @generated from field: ariadne.v1.PluginDraft draft = 1;
+   */
+  draft?: PluginDraft | undefined
+
+  /**
+   * @generated from field: string diagnostic = 2;
+   */
+  diagnostic: string
+}
+
+/**
+ * Describes the message ariadne.v1.UpdatePluginDraftResponse.
+ * Use `create(UpdatePluginDraftResponseSchema)` to create a new message.
+ */
+export const UpdatePluginDraftResponseSchema: GenMessage<UpdatePluginDraftResponse> =
+  /*@__PURE__*/
+  messageDesc(file_ariadne_v1_plugins, 9)
+
+/**
+ * @generated from message ariadne.v1.PreviewPluginDraftRequest
+ */
+export type PreviewPluginDraftRequest = Message<'ariadne.v1.PreviewPluginDraftRequest'> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string
+
+  /**
+   * @generated from field: string revision = 2;
+   */
+  revision: string
+
+  /**
+   * @generated from field: double speed = 3;
+   */
+  speed: number
+
+  /**
+   * @generated from field: bool active = 4;
+   */
+  active: boolean
+}
+
+/**
+ * Describes the message ariadne.v1.PreviewPluginDraftRequest.
+ * Use `create(PreviewPluginDraftRequestSchema)` to create a new message.
+ */
+export const PreviewPluginDraftRequestSchema: GenMessage<PreviewPluginDraftRequest> =
+  /*@__PURE__*/
+  messageDesc(file_ariadne_v1_plugins, 10)
+
+/**
+ * @generated from message ariadne.v1.PreviewPluginDraftResponse
+ */
+export type PreviewPluginDraftResponse = Message<'ariadne.v1.PreviewPluginDraftResponse'> & {
+  /**
+   * @generated from field: string diagnostic = 1;
+   */
+  diagnostic: string
+
+  /**
+   * @generated from field: ariadne.v1.StatusBarUpdate update = 2;
+   */
+  update?: StatusBarUpdate | undefined
+
+  /**
+   * @generated from field: string name = 3;
+   */
+  name: string
+}
+
+/**
+ * Describes the message ariadne.v1.PreviewPluginDraftResponse.
+ * Use `create(PreviewPluginDraftResponseSchema)` to create a new message.
+ */
+export const PreviewPluginDraftResponseSchema: GenMessage<PreviewPluginDraftResponse> =
+  /*@__PURE__*/
+  messageDesc(file_ariadne_v1_plugins, 11)
+
+/**
+ * @generated from message ariadne.v1.ChatPluginDraftRequest
+ */
+export type ChatPluginDraftRequest = Message<'ariadne.v1.ChatPluginDraftRequest'> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string
+
+  /**
+   * @generated from field: string revision = 2;
+   */
+  revision: string
+
+  /**
+   * @generated from field: string prompt = 3;
+   */
+  prompt: string
+
+  /**
+   * @generated from field: string model = 4;
+   */
+  model: string
+}
+
+/**
+ * Describes the message ariadne.v1.ChatPluginDraftRequest.
+ * Use `create(ChatPluginDraftRequestSchema)` to create a new message.
+ */
+export const ChatPluginDraftRequestSchema: GenMessage<ChatPluginDraftRequest> =
+  /*@__PURE__*/
+  messageDesc(file_ariadne_v1_plugins, 12)
+
+/**
+ * @generated from message ariadne.v1.ChatPluginDraftResponse
+ */
+export type ChatPluginDraftResponse = Message<'ariadne.v1.ChatPluginDraftResponse'> & {
+  /**
+   * @generated from field: ariadne.v1.PluginDraft draft = 1;
+   */
+  draft?: PluginDraft | undefined
+}
+
+/**
+ * Describes the message ariadne.v1.ChatPluginDraftResponse.
+ * Use `create(ChatPluginDraftResponseSchema)` to create a new message.
+ */
+export const ChatPluginDraftResponseSchema: GenMessage<ChatPluginDraftResponse> =
+  /*@__PURE__*/
+  messageDesc(file_ariadne_v1_plugins, 13)
 
 /**
  * @generated from message ariadne.v1.PluginConfig
@@ -209,7 +565,7 @@ export type PluginConfig = Message<'ariadne.v1.PluginConfig'> & {
  */
 export const PluginConfigSchema: GenMessage<PluginConfig> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_plugins, 3)
+  messageDesc(file_ariadne_v1_plugins, 14)
 
 /**
  * @generated from message ariadne.v1.ListPluginsRequest
@@ -222,7 +578,7 @@ export type ListPluginsRequest = Message<'ariadne.v1.ListPluginsRequest'> & {}
  */
 export const ListPluginsRequestSchema: GenMessage<ListPluginsRequest> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_plugins, 4)
+  messageDesc(file_ariadne_v1_plugins, 15)
 
 /**
  * @generated from message ariadne.v1.ListPluginsResponse
@@ -240,7 +596,7 @@ export type ListPluginsResponse = Message<'ariadne.v1.ListPluginsResponse'> & {
  */
 export const ListPluginsResponseSchema: GenMessage<ListPluginsResponse> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_plugins, 5)
+  messageDesc(file_ariadne_v1_plugins, 16)
 
 /**
  * @generated from message ariadne.v1.GetPluginConfigRequest
@@ -258,7 +614,7 @@ export type GetPluginConfigRequest = Message<'ariadne.v1.GetPluginConfigRequest'
  */
 export const GetPluginConfigRequestSchema: GenMessage<GetPluginConfigRequest> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_plugins, 6)
+  messageDesc(file_ariadne_v1_plugins, 17)
 
 /**
  * @generated from message ariadne.v1.GetPluginConfigResponse
@@ -276,7 +632,7 @@ export type GetPluginConfigResponse = Message<'ariadne.v1.GetPluginConfigRespons
  */
 export const GetPluginConfigResponseSchema: GenMessage<GetPluginConfigResponse> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_plugins, 7)
+  messageDesc(file_ariadne_v1_plugins, 18)
 
 /**
  * @generated from message ariadne.v1.SavePluginConfigRequest
@@ -299,7 +655,7 @@ export type SavePluginConfigRequest = Message<'ariadne.v1.SavePluginConfigReques
  */
 export const SavePluginConfigRequestSchema: GenMessage<SavePluginConfigRequest> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_plugins, 8)
+  messageDesc(file_ariadne_v1_plugins, 19)
 
 /**
  * @generated from message ariadne.v1.SavePluginConfigResponse
@@ -317,7 +673,7 @@ export type SavePluginConfigResponse = Message<'ariadne.v1.SavePluginConfigRespo
  */
 export const SavePluginConfigResponseSchema: GenMessage<SavePluginConfigResponse> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_plugins, 9)
+  messageDesc(file_ariadne_v1_plugins, 20)
 
 /**
  * @generated from message ariadne.v1.SetPluginEnabledRequest
@@ -340,7 +696,7 @@ export type SetPluginEnabledRequest = Message<'ariadne.v1.SetPluginEnabledReques
  */
 export const SetPluginEnabledRequestSchema: GenMessage<SetPluginEnabledRequest> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_plugins, 10)
+  messageDesc(file_ariadne_v1_plugins, 21)
 
 /**
  * @generated from message ariadne.v1.SetPluginEnabledResponse
@@ -358,7 +714,7 @@ export type SetPluginEnabledResponse = Message<'ariadne.v1.SetPluginEnabledRespo
  */
 export const SetPluginEnabledResponseSchema: GenMessage<SetPluginEnabledResponse> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_plugins, 11)
+  messageDesc(file_ariadne_v1_plugins, 22)
 
 /**
  * @generated from message ariadne.v1.AddPluginRequest
@@ -376,7 +732,7 @@ export type AddPluginRequest = Message<'ariadne.v1.AddPluginRequest'> & {
  */
 export const AddPluginRequestSchema: GenMessage<AddPluginRequest> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_plugins, 12)
+  messageDesc(file_ariadne_v1_plugins, 23)
 
 /**
  * @generated from message ariadne.v1.AddPluginResponse
@@ -394,7 +750,7 @@ export type AddPluginResponse = Message<'ariadne.v1.AddPluginResponse'> & {
  */
 export const AddPluginResponseSchema: GenMessage<AddPluginResponse> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_plugins, 13)
+  messageDesc(file_ariadne_v1_plugins, 24)
 
 /**
  * @generated from message ariadne.v1.DeletePluginRequest
@@ -412,7 +768,7 @@ export type DeletePluginRequest = Message<'ariadne.v1.DeletePluginRequest'> & {
  */
 export const DeletePluginRequestSchema: GenMessage<DeletePluginRequest> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_plugins, 14)
+  messageDesc(file_ariadne_v1_plugins, 25)
 
 /**
  * @generated from message ariadne.v1.DeletePluginResponse
@@ -430,7 +786,7 @@ export type DeletePluginResponse = Message<'ariadne.v1.DeletePluginResponse'> & 
  */
 export const DeletePluginResponseSchema: GenMessage<DeletePluginResponse> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_plugins, 15)
+  messageDesc(file_ariadne_v1_plugins, 26)
 
 /**
  * PluginService manages installed plugins and their configuration.
@@ -485,5 +841,37 @@ export const PluginService: GenService<{
     methodKind: 'unary'
     input: typeof DeletePluginRequestSchema
     output: typeof DeletePluginResponseSchema
+  }
+  /**
+   * @generated from rpc ariadne.v1.PluginService.OpenPluginDraft
+   */
+  openPluginDraft: {
+    methodKind: 'unary'
+    input: typeof OpenPluginDraftRequestSchema
+    output: typeof OpenPluginDraftResponseSchema
+  }
+  /**
+   * @generated from rpc ariadne.v1.PluginService.UpdatePluginDraft
+   */
+  updatePluginDraft: {
+    methodKind: 'unary'
+    input: typeof UpdatePluginDraftRequestSchema
+    output: typeof UpdatePluginDraftResponseSchema
+  }
+  /**
+   * @generated from rpc ariadne.v1.PluginService.PreviewPluginDraft
+   */
+  previewPluginDraft: {
+    methodKind: 'unary'
+    input: typeof PreviewPluginDraftRequestSchema
+    output: typeof PreviewPluginDraftResponseSchema
+  }
+  /**
+   * @generated from rpc ariadne.v1.PluginService.ChatPluginDraft
+   */
+  chatPluginDraft: {
+    methodKind: 'unary'
+    input: typeof ChatPluginDraftRequestSchema
+    output: typeof ChatPluginDraftResponseSchema
   }
 }> = /*@__PURE__*/ serviceDesc(file_ariadne_v1_plugins, 0)

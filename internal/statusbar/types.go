@@ -41,4 +41,5 @@ type Update struct {
 	ConversationID string     `json:"conversationId"`
 	Items          []ItemView `json:"items"`
 	UpdatedAt      int64      `json:"updatedAt"`
+	Superseded     bool       `json:"-"`
 }
