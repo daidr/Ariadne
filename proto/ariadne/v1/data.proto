@@ -2,20 +2,11 @@ syntax = "proto3";
 
 package ariadne.v1;
 
-// DataService manages Ariadne data directory usage, storage measurements, and database backups.
+// DataService manages Ariadne data directory usage and storage measurements.
 service DataService {
   rpc GetDataUsage(GetDataUsageRequest) returns (GetDataUsageResponse);
   rpc GetStorageSnapshot(GetStorageSnapshotRequest) returns (GetStorageSnapshotResponse);
   rpc MeasureWorktreeReclaimable(MeasureWorktreeReclaimableRequest) returns (MeasureWorktreeReclaimableResponse);
-  rpc CreateBackup(CreateBackupRequest) returns (CreateBackupResponse);
-  rpc DeleteBackup(DeleteBackupRequest) returns (DeleteBackupResponse);
-}
-
-message BackupInfo {
-  string name = 1;
-  int64 size = 2;
-  int64 created_at = 3;
-  bool auto = 4;
 }
 
 message GetDataUsageRequest {
@@ -26,8 +17,8 @@ message GetDataUsageResponse {
   string home = 1;
   int64 database = 2;
   optional int64 plugins = 3;
-  repeated BackupInfo backups = 4;
-  string backups_dir = 5;
+  reserved 4, 5;
+  reserved "backups", "backups_dir";
 }
 
 message DirectorySize {
@@ -59,15 +50,3 @@ message MeasureWorktreeReclaimableRequest {
 message MeasureWorktreeReclaimableResponse {
   optional int64 exclusive = 1;
 }
-
-message CreateBackupRequest {}
-
-message CreateBackupResponse {
-  BackupInfo backup = 1;
-}
-
-message DeleteBackupRequest {
-  string name = 1;
-}
-
-message DeleteBackupResponse {}

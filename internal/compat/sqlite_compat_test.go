@@ -233,7 +233,7 @@ func TestLegacyV67StaticSQLiteUpgradesAndPreservesData(t *testing.T) {
 		t.Fatalf("plugin table lost: %q %v", pluginValue, err)
 	}
 
-	// Appending new events (including transcript writes) and taking a backup work cleanly on the upgraded database.
+	// New events and transcript writes must survive reopening the upgraded database.
 	if _, err := repo.Store.Append(ctx, []eventstore.NewEvent{{
 		Type:      "project.renamed",
 		ProjectID: "prj_legacy",
@@ -257,18 +257,25 @@ func TestLegacyV67StaticSQLiteUpgradesAndPreservesData(t *testing.T) {
 		t.Fatalf("renamed project = %+v, err=%v", project, err)
 	}
 
-	backupPath := filepath.Join(t.TempDir(), "upgraded-backup.sqlite")
-	if err := repo.Store.Backup(ctx, backupPath); err != nil {
+	if err := repo.Close(); err != nil {
 		t.Fatal(err)
 	}
-	backupRepo, err := core.Open(ctx, core.Options{Path: backupPath})
+	reopened, err := core.Open(ctx, core.Options{Path: path})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = backupRepo.Close() })
-	backupProject, err := backupRepo.Reader.GetProject(ctx, "prj_legacy")
-	if err != nil || backupProject.Name != "升级后的项目" {
-		t.Fatalf("backup project = %+v, err=%v", backupProject, err)
+	defer reopened.Close()
+	project, err = reopened.Reader.GetProject(ctx, "prj_legacy")
+	if err != nil || project.Name != "升级后的项目" {
+		t.Fatalf("reopened project = %+v, err=%v", project, err)
+	}
+	entries, err = reopened.ListTranscript(ctx, "thr_legacy", core.TranscriptOptions{})
+	if err != nil || len(entries) != 2 || entries[0]["content"] != largeOutput {
+		t.Fatalf("reopened transcript: len=%d, err=%v", len(entries), err)
+	}
+	message, _ := entries[1]["message"].(*core.MessageView)
+	if message == nil || message.Content != "升级后消息" {
+		t.Fatalf("reopened message: %+v", message)
 	}
 }
 

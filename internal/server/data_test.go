@@ -179,25 +179,9 @@ func TestDataServiceConnectEndToEnd(t *testing.T) {
 		t.Fatalf("cached snapshot differed: got=%+v want=%+v err=%v", cached, combined, err)
 	}
 
-	// Create and delete a database backup via write RPCs.
-	created, err := client.CreateBackup(ctx, connect.NewRequest(&ariadnev1.CreateBackupRequest{}))
-	if err != nil || created.Msg.Backup == nil || created.Msg.Backup.Name == "" || created.Msg.Backup.Size == 0 {
-		t.Fatalf("create backup failed: resp=%+v err=%v", created, err)
-	}
-	if _, err := client.DeleteBackup(ctx, connect.NewRequest(&ariadnev1.DeleteBackupRequest{Name: created.Msg.Backup.Name})); err != nil {
-		t.Fatalf("delete backup failed: %v", err)
-	}
-
-	// Invalid backup name maps domainerr into Connect InvalidArgument + LocalizedError detail.
-	_, err = client.DeleteBackup(ctx, connect.NewRequest(&ariadnev1.DeleteBackupRequest{Name: "../bad"}))
-	connectErr, detail := extractLocalizedError(t, err)
-	if connectErr.Code() != connect.CodeInvalidArgument || detail == nil || detail.Key == "" {
-		t.Fatalf("expected invalid argument with localized detail, got code=%v detail=%+v", connectErr.Code(), detail)
-	}
-
 	// Invalid worktree path returns error.invalidBody with reason=path and response metadata headers.
 	_, err = client.MeasureWorktreeReclaimable(ctx, connect.NewRequest(&ariadnev1.MeasureWorktreeReclaimableRequest{Path: "relative/path"}))
-	connectErr, detail = extractLocalizedError(t, err)
+	connectErr, detail := extractLocalizedError(t, err)
 	if connectErr.Code() != connect.CodeInvalidArgument || detail == nil || detail.Key != "error.invalidBody" || detail.Params["reason"].GetStringValue() != "path" {
 		t.Fatalf("unexpected reclaimable error: code=%v detail=%+v", connectErr.Code(), detail)
 	}

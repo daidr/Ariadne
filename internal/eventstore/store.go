@@ -10,12 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -64,12 +62,6 @@ type Store struct {
 	blobsDir       string
 	isMemory       bool
 	writeMu        sync.Mutex
-	backupMu       sync.Mutex
-	backupScanMu   sync.RWMutex
-	backupWG       sync.WaitGroup
-	activeBackups  atomic.Int32
-	closeCtx       context.Context
-	closeCancel    context.CancelFunc
 	watchMu        sync.Mutex
 	watches        map[uint64]chan struct{}
 	projectWatches map[string]map[uint64]chan struct{}
@@ -162,17 +154,14 @@ func Open(ctx context.Context, options Options) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	// One writer, a dedicated backup connection when needed, and a small reader pool; PRAGMAs apply to every physical connection.
+	// One writer and a small reader pool; PRAGMAs apply to every physical connection.
 	db.SetMaxOpenConns(6)
 	db.SetMaxIdleConns(6)
-	closeCtx, closeCancel := context.WithCancel(context.Background())
 	store := &Store{
 		db:          db,
 		path:        dbPath,
 		blobsDir:    blobsDir,
 		isMemory:    options.Path == ":memory:",
-		closeCtx:    closeCtx,
-		closeCancel: closeCancel,
 		watches:     make(map[uint64]chan struct{}),
 		projections: options.Projections,
 		now:         options.Now,
@@ -198,7 +187,6 @@ func Open(ctx context.Context, options Options) (*Store, error) {
 		store.recentMaxSeq = latest
 		return nil
 	}); err != nil {
-		closeCancel()
 		_ = db.Close()
 		return nil, fmt.Errorf("open event store: %w", err)
 	}
@@ -224,25 +212,6 @@ func (store *Store) BlobsDir() string {
 		return ""
 	}
 	return store.blobsDir
-}
-
-// HasActiveBackup reports whether a database backup snapshot is currently in flight.
-func (store *Store) HasActiveBackup() bool {
-	return store != nil && store.activeBackups.Load() > 0
-}
-
-// TryHoldBackupScan acquires a non-blocking shared lock that prevents a new
-// database backup from creating or writing a backup file while callers inspect
-// the backups directory for blob reference checks. It returns (nil, false) when
-// a backup is currently in flight.
-func (store *Store) TryHoldBackupScan() (func(), bool) {
-	if store == nil {
-		return func() {}, true
-	}
-	if !store.backupScanMu.TryRLock() {
-		return nil, false
-	}
-	return store.backupScanMu.RUnlock, true
 }
 
 type txEventOp struct {
@@ -540,81 +509,11 @@ func (store *Store) Rebuild(ctx context.Context, reset func(context.Context, *sq
 	})
 }
 
-// Backup uses SQLite's consistent snapshot operation rather than copying a live
-// database file without its WAL. For file-backed WAL databases, VACUUM INTO runs
-// on a read snapshot without holding writeMu so concurrent appends are not blocked.
-// An existing destination is never overwritten.
-func (store *Store) Backup(ctx context.Context, path string) (err error) {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	store.backupMu.Lock()
-	defer store.backupMu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	store.backupScanMu.Lock()
-	defer store.backupScanMu.Unlock()
-	store.watchMu.Lock()
-	if store.closed {
-		store.watchMu.Unlock()
-		return ErrClosed
-	}
-	store.backupWG.Add(1)
-	store.activeBackups.Add(1)
-	store.watchMu.Unlock()
-	defer func() {
-		store.activeBackups.Add(-1)
-		store.backupWG.Done()
-	}()
-
-	backupCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stop := context.AfterFunc(store.closeCtx, cancel)
-	defer stop()
-
-	// SQLite accepts an existing empty destination, so reserve the name ourselves
-	// to protect even zero-byte files and concurrent backup requests.
-	reserved, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
-	if err != nil {
-		return err
-	}
-	info, statErr := reserved.Stat()
-	closeErr := reserved.Close()
-	defer func() {
-		if err != nil && info != nil {
-			if current, statErr := os.Lstat(path); statErr == nil && os.SameFile(info, current) {
-				_ = os.Remove(path)
-			}
-		}
-	}()
-	if statErr != nil {
-		return statErr
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if store.isMemory {
-		// Shared-cache in-memory SQLite does not support WAL mode; serialize
-		// against writes to avoid SQLITE_LOCKED.
-		store.writeMu.Lock()
-		defer store.writeMu.Unlock()
-	}
-	_, err = store.db.ExecContext(backupCtx, "VACUUM INTO ?", path)
-	if err != nil && store.closeCtx.Err() != nil && ctx.Err() == nil {
-		return ErrClosed
-	}
-	return err
-}
-
 // Compact reclaims unused SQLite freelist pages and truncates the WAL file.
-// It serializes with backups and writes (lock order: backupMu -> writeMu).
 func (store *Store) Compact(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	store.backupMu.Lock()
-	defer store.backupMu.Unlock()
 	store.writeMu.Lock()
 	defer store.writeMu.Unlock()
 	store.watchMu.Lock()
@@ -821,13 +720,7 @@ func (store *Store) Close() error {
 		}
 		delete(store.projectWatches, projectID)
 	}
-	closeCancel := store.closeCancel
 	store.watchMu.Unlock()
-
-	if closeCancel != nil {
-		closeCancel()
-	}
-	store.backupWG.Wait()
 
 	store.writeMu.Lock()
 	defer store.writeMu.Unlock()

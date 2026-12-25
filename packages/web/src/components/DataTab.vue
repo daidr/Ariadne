@@ -6,10 +6,6 @@ import { tm } from '../i18n'
 import DataSettings from './DataSettings.vue'
 import WorktreeSettings from './WorktreeSettings.vue'
 
-/**
- * What Ariadne keeps on this machine and how it runs there: data and backups, threads'
- * worktrees. Backups and removals act at once.
- */
 const storage = ref<StorageSnapshot | null>(null)
 const measuring = ref(true)
 const error = ref<string | null>(null)

@@ -339,7 +339,6 @@ func Open(ctx context.Context, options Options) (_ *Application, err error) {
 	rooms.SetOnUserEdit(serviceControl.RecordUserActivity)
 	app.ServiceControl = serviceControl
 	addSimple(func() error { serviceControl.Close(); return nil })
-	daily := &data.Daily{Store: storage, OnError: onError}
 	alarms, err := timers.New(timers.Options{Repository: repo, OnError: onError})
 	if err != nil {
 		return nil, err
@@ -429,8 +428,6 @@ func Open(ctx context.Context, options Options) (_ *Application, err error) {
 		return nil, err
 	}
 	add(janitor.Stop)
-	daily.Start(life)
-	add(daily.Stop)
 	blobMaintDone := make(chan struct{})
 	go func() {
 		defer close(blobMaintDone)

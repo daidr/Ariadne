@@ -46,16 +46,10 @@ func (h *dataServiceHandler) GetDataUsage(
 	if err != nil {
 		return nil, err
 	}
-	backups := make([]*ariadnev1.BackupInfo, 0, len(usage.Backups))
-	for _, item := range usage.Backups {
-		backups = append(backups, toProtoBackupInfo(item))
-	}
 	return connect.NewResponse(&ariadnev1.GetDataUsageResponse{
-		Home:       usage.Home,
-		Database:   usage.Database,
-		Plugins:    usage.Plugins,
-		Backups:    backups,
-		BackupsDir: usage.BackupsDir,
+		Home:     usage.Home,
+		Database: usage.Database,
+		Plugins:  usage.Plugins,
 	}), nil
 }
 
@@ -120,46 +114,6 @@ func (h *dataServiceHandler) MeasureWorktreeReclaimable(
 		}
 	}
 	return nil, badInput("path")
-}
-
-func (h *dataServiceHandler) CreateBackup(
-	ctx context.Context,
-	_ *connect.Request[ariadnev1.CreateBackupRequest],
-) (*connect.Response[ariadnev1.CreateBackupResponse], error) {
-	store := h.api.options.Data
-	if store == nil {
-		return nil, badInput("data")
-	}
-	backup, err := store.Backup(ctx, false, h.api.now())
-	if err != nil {
-		return nil, err
-	}
-	return connect.NewResponse(&ariadnev1.CreateBackupResponse{
-		Backup: toProtoBackupInfo(backup),
-	}), nil
-}
-
-func (h *dataServiceHandler) DeleteBackup(
-	_ context.Context,
-	req *connect.Request[ariadnev1.DeleteBackupRequest],
-) (*connect.Response[ariadnev1.DeleteBackupResponse], error) {
-	store := h.api.options.Data
-	if store == nil {
-		return nil, badInput("data")
-	}
-	if err := store.RemoveBackup(req.Msg.GetName()); err != nil {
-		return nil, err
-	}
-	return connect.NewResponse(&ariadnev1.DeleteBackupResponse{}), nil
-}
-
-func toProtoBackupInfo(item data.BackupInfo) *ariadnev1.BackupInfo {
-	return &ariadnev1.BackupInfo{
-		Name:      item.Name,
-		Size:      item.Size,
-		CreatedAt: item.CreatedAt,
-		Auto:      item.Auto,
-	}
 }
 
 func toProtoStorageSnapshot(snapshot *data.StorageSnapshot) *ariadnev1.StorageSnapshot {

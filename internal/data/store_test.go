@@ -34,104 +34,8 @@ func testStore(t *testing.T, scan func(context.Context, string) *int64) (*Store,
 	t.Cleanup(store.Close)
 	return store, repo
 }
-func TestBackupNamesRestoreRemovalAndDailyRetention(t *testing.T) {
-	t.Parallel()
-	store, repo := testStore(t, nil)
-	ctx := t.Context()
-	name := "备份测试"
-	if _, err := repo.CreateProject(ctx, &name, core.ProjectStart{}); err != nil {
-		t.Fatal(err)
-	}
-	stamp := time.Now()
-	first, err := store.Backup(ctx, false, stamp)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := store.Backup(ctx, false, stamp)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first.Name == second.Name || !backupName.MatchString(first.Name) || !backupName.MatchString(second.Name) {
-		t.Fatal(first, second)
-	}
-	copy, err := core.Open(ctx, core.Options{Path: filepath.Join(store.backupsDir(), first.Name)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	projects, err := copy.ListProjects(ctx)
-	copy.Close()
-	if err != nil || len(projects) != 1 || projects[0].Name != name {
-		t.Fatal(projects, err)
-	}
-	if err := store.RemoveBackup("../ariadne.db"); err == nil {
-		t.Fatal("path escape accepted")
-	}
-	if err := store.RemoveBackup(first.Name); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.RemoveBackup(first.Name); err == nil {
-		t.Fatal("missing backup accepted")
-	}
-	if made, err := store.DailyBackup(ctx, stamp); err != nil || made == nil {
-		t.Fatal(made, err)
-	}
-	if made, err := store.DailyBackup(ctx, stamp); err != nil || made != nil {
-		t.Fatal(made, err)
-	}
-	// Seed older snapshots with real, ordered timestamps. The current snapshot
-	// must sort ahead of them before retention runs.
-	for day := 1; day <= 9; day++ {
-		at := stamp.AddDate(0, 0, -day)
-		made, err := store.Backup(ctx, true, at)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chtimes(filepath.Join(store.backupsDir(), made.Name), at, at); err != nil {
-			t.Fatal(err)
-		}
-	}
-	backups, err := store.Backups()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, item := range backups {
-		if item.Auto && item.CreatedAt >= stamp.Add(-time.Hour).UnixMilli() {
-			at := stamp.Add(-2 * time.Hour)
-			if err := os.Chtimes(filepath.Join(store.backupsDir(), item.Name), at, at); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	changed := stamp.Add(-time.Hour)
-	for _, path := range []string{store.options.DatabasePath, store.options.DatabasePath + "-wal"} {
-		if err := os.Chtimes(path, changed, changed); err != nil && !os.IsNotExist(err) {
-			t.Fatal(err)
-		}
-	}
-	if made, err := store.DailyBackup(ctx, stamp.AddDate(0, 0, 1)); err != nil || made == nil {
-		t.Fatal(made, err)
-	}
-	if made, err := store.DailyBackup(ctx, stamp.AddDate(0, 0, 2)); err != nil || made != nil {
-		t.Fatal(made, err)
-	}
-	backups, err = store.Backups()
-	if err != nil {
-		t.Fatal(err)
-	}
-	count, mine := 0, false
-	for _, item := range backups {
-		if item.Auto {
-			count++
-		}
-		if item.Name == second.Name {
-			mine = true
-		}
-	}
-	if count != AutoBackupsKept || !mine {
-		t.Fatal(backups)
-	}
-}
-func TestSummaryReturnsBackupsWithoutScanningPlugins(t *testing.T) {
+
+func TestSummarySkipsPluginScan(t *testing.T) {
 	t.Parallel()
 	store, _ := testStore(t, func(context.Context, string) *int64 {
 		t.Error("summary started a disk scan")
@@ -140,13 +44,8 @@ func TestSummaryReturnsBackupsWithoutScanningPlugins(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(store.options.Home, "plugins"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	backup, err := store.Backup(t.Context(), false, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
 	summary, err := store.Summary()
-	if err != nil || summary.Database == 0 || summary.Plugins != nil ||
-		len(summary.Backups) != 1 || summary.Backups[0].Name != backup.Name {
+	if err != nil || summary.Database == 0 || summary.Plugins != nil {
 		t.Fatalf("unexpected summary: %+v, %v", summary, err)
 	}
 }
@@ -237,44 +136,41 @@ func TestUsageScansShareWorkExpireAndClose(t *testing.T) {
 	}
 }
 
-func TestDailyBackupStopsAndCanRestart(t *testing.T) {
+func TestUnreadableLegacyBackupPreventsBlobDeletion(t *testing.T) {
 	t.Parallel()
-	store, _ := testStore(t, nil)
-	daily := &Daily{Store: store, OnError: func(err error) { t.Error(err) }}
-	daily.Start(t.Context())
-	daily.Start(t.Context())
-	until := time.NewTimer(5 * time.Second)
-	defer until.Stop()
-	ticker := time.NewTicker(time.Millisecond)
-	defer ticker.Stop()
-	for {
-		backups, err := store.Backups()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(backups) > 0 {
-			break
-		}
-		select {
-		case <-until.C:
-			t.Fatal("initial daily backup did not run")
-		case <-ticker.C:
-		}
-	}
-	if err := daily.Stop(t.Context()); err != nil {
+	store, repo := testStore(t, nil)
+	ctx := t.Context()
+	backupsDir := filepath.Join(store.options.Home, "backups")
+	if err := os.Mkdir(backupsDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	daily.Start(t.Context())
-	if err := daily.Stop(t.Context()); err != nil {
+	path := filepath.Join(backupsDir, "ariadne-20261201-103000.db")
+	if err := os.WriteFile(path, []byte("unreadable SQLite file"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	backups, err := store.Backups()
-	if err != nil || len(backups) != 1 {
-		t.Fatal(backups, err)
+	payload := []byte("possibly referenced")
+	sum := sha256.Sum256(payload)
+	digest := hex.EncodeToString(sum[:])
+	if err := files.WriteBlob(repo.Store.BlobsDir(), digest, payload); err != nil {
+		t.Fatal(err)
+	}
+	fileStore := files.Store{Events: repo.Store}
+	if stats, err := fileStore.PruneOrphanBlobs(ctx, backupsDir); err == nil || stats.RemovedFiles != 0 {
+		t.Fatalf("expected safe failure: %+v, %v", stats, err)
+	}
+	if got, err := os.ReadFile(files.BlobPath(repo.Store.BlobsDir(), digest)); err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("orphan candidate changed: %q, %v", got, err)
+	}
+	// Once the unreadable file is gone, a retry can claim the orphan again.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if stats, err := fileStore.PruneOrphanBlobs(ctx, backupsDir); err != nil || stats.RemovedFiles != 1 || stats.RemovedBytes != int64(len(payload)) {
+		t.Fatalf("retry: %+v, %v", stats, err)
 	}
 }
 
-func TestExternalBlobsUsageBackupRestoreAndOrphanGC(t *testing.T) {
+func TestLegacyBackupProtectsExternalBlobsDuringDeletionAndOrphanGC(t *testing.T) {
 	t.Parallel()
 	scanCalled := false
 	store, repo := testStore(t, func(context.Context, string) *int64 {
@@ -329,14 +225,28 @@ func TestExternalBlobsUsageBackupRestoreAndOrphanGC(t *testing.T) {
 		t.Fatalf("Summary usage = (database=%d blobs=%d), want blobs=%d", summary.Database, summary.Blobs, wantBlobs)
 	}
 
-	// Backup stays slim (no 4 MiB blob duplication inside the .db file).
-	backup, err := store.Backup(ctx, false, time.Now())
+	// Model an old snapshot using a closed database, with its WAL checkpointed.
+	if err := repo.Close(); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := os.ReadFile(store.options.DatabasePath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if backup.Size >= 1<<20 {
-		t.Fatalf("backup .db bloated with external blobs: size=%d", backup.Size)
+	backupsDir := filepath.Join(store.options.Home, "backups")
+	if err := os.Mkdir(backupsDir, 0700); err != nil {
+		t.Fatal(err)
 	}
+	backupPath := filepath.Join(backupsDir, "ariadne-20261201-103000-2-auto.db")
+	if err := os.WriteFile(backupPath, legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	repo, err = core.Open(ctx, core.Options{Path: store.options.DatabasePath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	fileStore = files.Store{Events: repo.Store}
 
 	// Deleting P1 retains unique blob because backup still references it, and retains shared blob for P2.
 	if err := repo.DeleteProject(ctx, p1.ID); err != nil {
@@ -349,8 +259,18 @@ func TestExternalBlobsUsageBackupRestoreAndOrphanGC(t *testing.T) {
 		t.Fatalf("blob shared with P2 was prematurely deleted: %v", err)
 	}
 
-	// Opening the backup directly inside <home>/backups/ reads P1's attachments via sibling <home>/blobs fallback.
-	backupPath := filepath.Join(store.backupsDir(), backup.Name)
+	// Both failed-write cleanup and the startup sweep must respect the old reference.
+	if err := fileStore.PruneCandidateBlobs(ctx, []string{hex.EncodeToString(uniqueSum[:])}, backupsDir); err != nil {
+		t.Fatal(err)
+	}
+	if stats, err := fileStore.PruneOrphanBlobs(ctx, backupsDir); err != nil || stats.RemovedFiles != 0 {
+		t.Fatalf("legacy snapshot sweep: %+v, %v", stats, err)
+	}
+	if got, err := os.ReadFile(backupPath); err != nil || !bytes.Equal(got, legacy) {
+		t.Fatalf("legacy snapshot changed during cleanup: %v", err)
+	}
+
+	// Opening the old database inside <home>/backups/ can still use <home>/blobs.
 	backupRepo, err := core.Open(ctx, core.Options{Path: backupPath})
 	if err != nil {
 		t.Fatal(err)
@@ -389,29 +309,12 @@ func TestExternalBlobsUsageBackupRestoreAndOrphanGC(t *testing.T) {
 		t.Fatal("unique attachment missing from backup project export")
 	}
 
-	// In-place restore (copying backup .db alongside <home>/blobs) reads attachments cleanly.
-	restoredPath := filepath.Join(store.options.Home, "restored.db")
-	rawBackup, err := os.ReadFile(backupPath)
-	if err != nil {
+	// Only after the user removes the file can the next sweep reclaim P1's blob.
+	if err := os.Remove(backupPath); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(restoredPath, rawBackup, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	restoredRepo, err := core.Open(ctx, core.Options{Path: restoredPath})
-	if err != nil {
-		t.Fatal(err)
-	}
-	gotRestored, err := (files.Store{Events: restoredRepo.Store}).Read(ctx, savedUniqueP1.ID)
-	restoredRepo.Close()
-	if err != nil || !bytes.Equal(gotRestored.Data, uniqueData) {
-		t.Fatalf("reading attachment from in-place restored db failed: len=%d err=%v", len(gotRestored.Data), err)
-	}
-	_ = os.Remove(restoredPath)
-
-	// Removing the backup prunes the now-orphaned unique blob while keeping P2's shared blob.
-	if err := store.RemoveBackup(backup.Name); err != nil {
-		t.Fatal(err)
+	if stats, err := fileStore.PruneOrphanBlobs(ctx, backupsDir); err != nil || stats.RemovedFiles != 1 || stats.RemovedBytes != int64(len(uniqueData)) {
+		t.Fatalf("orphan sweep after removal: %+v, %v", stats, err)
 	}
 	if _, err := os.Stat(uniquePath); !os.IsNotExist(err) {
 		t.Fatalf("orphaned blob was not reclaimed after backup removal: err=%v", err)
@@ -437,7 +340,7 @@ func TestExternalBlobsUsageBackupRestoreAndOrphanGC(t *testing.T) {
 	}
 }
 
-func TestLegacyInlineBackupRestoreWorksSeamlessly(t *testing.T) {
+func TestLegacyInlineFileReadableAcrossMigration(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	home := t.TempDir()
@@ -452,7 +355,7 @@ func TestLegacyInlineBackupRestoreWorksSeamlessly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inlineBytes := []byte("restored-from-legacy-sqlite-backup")
+	inlineBytes := []byte("legacy-inline-attachment")
 	sum := sha256.Sum256(inlineBytes)
 	digest := hex.EncodeToString(sum[:])
 	if _, err := repo.Store.DB().ExecContext(
