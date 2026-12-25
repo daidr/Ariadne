@@ -244,8 +244,10 @@ function headline(thread: NeedsMeThreadSummary): string {
         /></DouBadge>
         <BellIcon v-else />
       </template>
-      <template v-if="totalCount && !overlayCount" #default>
-        <template v-if="!compact">{{ t('attention.title') }}</template>
+      <template v-if="totalCount && !overlayCount && !compact" #default>
+        {{ t('attention.title') }}
+      </template>
+      <template v-if="totalCount && !overlayCount" #trailing>
         <DouBadge :value="totalCount" tone="warning" />
       </template>
     </DouButton>
