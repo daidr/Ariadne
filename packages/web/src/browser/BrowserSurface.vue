@@ -28,7 +28,7 @@ const props = defineProps<{
   picker?: boolean
   session: ReturnType<typeof browserSession>
 }>()
-const mode = defineModel<'element' | 'area' | null>('mode', { required: true })
+const marking = defineModel<boolean>('marking', { required: true })
 const emit = defineEmits<{ color: [value?: { r: number; g: number; b: number; a: number }] }>()
 let colorGeneration = 0
 onBeforeUnmount(() => colorGeneration++)
@@ -80,7 +80,7 @@ watch(
 const note = shallowRef('')
 const saving = shallowRef(false)
 const area = shallowRef<Rect>()
-const capture = computed(() => (mode.value ? props.session.capture.value : undefined))
+const capture = computed(() => (marking.value ? props.session.capture.value : undefined))
 const size = computed(() => capture.value?.info ?? props.tab)
 const src = computed(() => capture.value?.image ?? props.session.image.value)
 const media = props.session.media
@@ -101,15 +101,14 @@ function fitFrame(event: Event) {
   img.style.width = padded ? (100 * sw) / width + '%' : '100%'
   img.style.height = padded ? (100 * sh) / height + '%' : '100%'
 }
-const selection = computed(() => (mode.value === 'element' ? capture.value?.info.rect : area.value))
+const selection = computed(() => area.value ?? capture.value?.info.rect)
 const notePlacement = computed(() => {
   const rect = selection.value
   return rect && 2 * rect.y + rect.h < size.value.height ? 'bottom' : 'top'
 })
 const box = computed(() => {
   const r =
-    selection.value ??
-    (mode.value === 'element' && !capture.value ? props.session.hover.value : undefined)
+    selection.value ?? (marking.value && !capture.value ? props.session.hover.value : undefined)
   if (!r) return undefined
   const { width, height } = size.value
   const { x, y, w, h } = visibleRect(r, width, height)
@@ -121,7 +120,7 @@ const box = computed(() => {
   }
 })
 type Point = { x: number; y: number }
-const start = shallowRef<Point>()
+let start: { pointerId: number; clientX: number; clientY: number; pos: Point } | undefined
 const selected = computed(() => props.session.selection.value?.text)
 const clipboard = useClipboard()
 async function copy(text: string) {
@@ -172,7 +171,7 @@ const menuOpen = shallowRef(false)
 function beforeMenu(event: MouseEvent) {
   if (
     !viewport.value ||
-    mode.value ||
+    marking.value ||
     event.shiftKey ||
     !(event.target instanceof Node) ||
     !viewport.value.contains(event.target)
@@ -184,7 +183,7 @@ function beforeMenu(event: MouseEvent) {
 }
 async function annotate() {
   if (!contextPoint) return
-  mode.value = 'element'
+  marking.value = true
   await nextTick()
   props.session.send('capture', contextPoint)
 }
@@ -213,20 +212,13 @@ const items = computed<ContextMenuItem[]>(() => {
     divided: !!list.length,
     run: () => props.session.command('reload'),
   })
-  return [
-    ...list,
-    ...props.actions.map((item) =>
-      item.key === 'element'
-        ? {
-            key: 'annotate',
-            label: t('browser.annotate'),
-            icon: MousePointerClickIcon,
-            divided: true,
-            run: annotate,
-          }
-        : item,
-    ),
-  ]
+  list.push({
+    key: 'annotate',
+    label: t('browser.annotate'),
+    icon: MousePointerClickIcon,
+    run: annotate,
+  })
+  return [...list, ...props.actions]
 })
 let touch: Point | undefined
 // Prefer an exact hit test. On a fast tap the visible field map lets us
@@ -246,7 +238,11 @@ function finishTap() {
   if (!tap?.released || tap.editable === undefined) return
   const pending = tap
   tap = undefined
-  if (mode.value || performance.now() > pending.expires || document.activeElement !== pending.focus)
+  if (
+    marking.value ||
+    performance.now() > pending.expires ||
+    document.activeElement !== pending.focus
+  )
     return
   if (pending.editable) focusKeyboard()
   else keyboard.value?.blur()
@@ -255,13 +251,13 @@ function focusKeyboard() {
   tap = undefined
   keyboard.value?.focus({ preventScroll: true })
 }
-const annotating = computed(() => !!(selection.value && capture.value && !start.value))
+const annotating = computed(() => !!(selection.value && capture.value))
 const compact = window.matchMedia?.('(pointer: coarse)')?.matches ?? false
 const stage = useTemplateRef<HTMLElement>('stage')
 const { transform, zoomed, resetZoom, nativeSize, handle } = usePreviewZoom(
   stage,
   viewport,
-  () => props.phone && !props.actualSize && !mode.value && !props.picker,
+  () => props.phone && !props.actualSize && !marking.value && !props.picker,
   () => {
     tap = touch = downAt = undefined
     if (emulating) props.session.send('touchCancel')
@@ -280,42 +276,47 @@ watch(
   resetZoom,
 )
 defineExpose({ focusKeyboard, zoomed, resetZoom, nativeSize })
+const dragThreshold = 6
 function trackTap(e: PointerEvent) {
-  if (tap && (e.type === 'pointercancel' || Math.hypot(tap.x - e.clientX, tap.y - e.clientY) > 6))
+  if (
+    tap &&
+    (e.type === 'pointercancel' || Math.hypot(tap.x - e.clientX, tap.y - e.clientY) > dragThreshold)
+  )
     tap = undefined
 }
 let emulating = false
 let scrolling = false
 let lastMove = 0
+let inspectPoint: Point
 let inspectTimer: ReturnType<typeof setTimeout> | undefined
 let moveTimer: ReturnType<typeof setTimeout> | undefined
 let cursorTimer: ReturnType<typeof setTimeout> | undefined
 function stopMove() {
+  clearTimeout(inspectTimer)
+  inspectTimer = undefined
   clearTimeout(moveTimer)
   clearTimeout(cursorTimer)
 }
 function cancel() {
-  mode.value = null
+  marking.value = false
 }
 function escape(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || e.isComposing || !mode.value) return
+  if (e.key !== 'Escape' || e.isComposing || !marking.value) return
   e.preventDefault()
   e.stopPropagation()
   cancel()
 }
 watch(
-  mode,
+  marking,
   (value, _, cleanup) => {
     tap = undefined
     props.session.resetSelection()
-    start.value = undefined
+    start = undefined
     area.value = undefined
     note.value = ''
-    if (value === 'area') props.session.send('capture')
     if (value) window.addEventListener('keydown', escape, true)
     cleanup(() => {
       stopMove()
-      clearTimeout(inspectTimer)
       window.removeEventListener('keydown', escape, true)
     })
   },
@@ -372,23 +373,21 @@ function mouse(name: string, e: PointerEvent, pos = point(e)) {
 function down(e: PointerEvent) {
   if (!e.isPrimary) return
   if (e.button === 2 && !e.shiftKey) return
-  props.session.clearSelection()
   stopMove()
   const pos = point(e)
-  if (mode.value === 'element') {
-    if (capture.value?.info.rect) return
-    clearTimeout(inspectTimer)
-    props.session.send('capture', pos)
+  if (marking.value) {
+    if (e.button !== 0 || start) return
+    // Consume the press that dismisses the form before returning to page input.
+    if (annotating.value) return cancel()
+    viewport.value?.setPointerCapture(e.pointerId)
+    // Invalidate any late capture from a previous gesture before drawing a new box.
+    props.session.resetSelection()
+    area.value = undefined
+    start = { pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY, pos }
     return
   }
+  props.session.clearSelection()
   viewport.value?.setPointerCapture(e.pointerId)
-  if (mode.value === 'area') {
-    if (capture.value) {
-      area.value = undefined
-      start.value = pos
-    }
-    return
-  }
   tap = undefined
   positionKeyboard(pos)
   if (e.pointerType === 'touch' || e.pointerType === 'pen') {
@@ -422,22 +421,46 @@ function down(e: PointerEvent) {
   mouse('mousePressed', e, pos)
   downAt = pos
 }
+function draw(e: PointerEvent, pos: Point) {
+  if (!start || start.pointerId !== e.pointerId) return
+  // Measure drift on the viewer, but draw in page coordinates, even when zoomed.
+  if (
+    !area.value &&
+    Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) <= dragThreshold
+  )
+    return
+  area.value = { ...start.pos, w: pos.x - start.pos.x, h: pos.y - start.pos.y }
+}
+function abortMark(e: PointerEvent) {
+  if (start?.pointerId !== e.pointerId) return
+  start = undefined
+  area.value = undefined
+}
+function finishMark(e: PointerEvent) {
+  if (!start || start.pointerId !== e.pointerId) return
+  if (e.type === 'pointercancel') return abortMark(e)
+  draw(e, point(e))
+  const rect = area.value
+  if (rect && (Math.abs(rect.w) < 3 || Math.abs(rect.h) < 3)) return abortMark(e)
+  props.session.send('capture', rect ? {} : start.pos)
+  start = undefined
+}
 function move(e: PointerEvent) {
   if (!e.isPrimary) return
   trackTap(e)
   const pos = point(e)
-  if (mode.value === 'area') {
-    if (start.value)
-      area.value = { ...start.value, w: pos.x - start.value.x, h: pos.y - start.value.y }
-    return
-  }
-  if (mode.value === 'element') {
-    if (!capture.value) {
-      clearTimeout(inspectTimer)
-      inspectTimer = setTimeout(() => props.session.send('inspect', pos), 35)
+  if (marking.value) {
+    if (start) draw(e, pos)
+    else if (!capture.value && !area.value && !e.buttons) {
+      inspectPoint = pos
+      inspectTimer ??= setTimeout(() => {
+        inspectTimer = undefined
+        props.session.send('inspect', inspectPoint)
+      }, 35)
     }
     return
   }
+  if (e.buttons && !downAt && !touch && !emulating) return
   if (props.tab.touch) {
     if (emulating && e.timeStamp - lastMove > 14) {
       props.session.send('touchMove', pos)
@@ -471,6 +494,9 @@ function up(e: PointerEvent) {
   if (!e.isPrimary) return
   if (e.button === 2 && !e.shiftKey) return
   stopMove()
+  if (marking.value) return finishMark(e)
+  // Escape or an outside click may have closed the annotation during this press.
+  if (!downAt && !touch && !emulating) return
   trackTap(e)
   if (e.pointerType === 'touch' || e.pointerType === 'pen') props.session.refreshKeyboardMap(120)
   if (touch && !tap) scrolling = true
@@ -488,34 +514,27 @@ function up(e: PointerEvent) {
     touch = undefined
     return
   }
-  if (start.value) {
-    move(e)
-    start.value = undefined
-    if (area.value && (Math.abs(area.value.w) < 3 || Math.abs(area.value.h) < 3))
-      area.value = undefined
-  } else if (!mode.value) {
-    if (touch && !scrolling)
-      props.session.send('mousePressed', { ...touch, button: 'left', buttons: 1, clicks: 1 })
-    if (!touch || !scrolling) {
-      const pos = point(e)
-      if (downAt && e.button === 0 && Math.hypot(pos.x - downAt.x, pos.y - downAt.y) > 2) {
-        // The throttled trailing move may have been cancelled by pointerup.
-        props.session.send('mouseMoved', {
-          ...pos,
-          button: 'left',
-          buttons: 1,
-          modifiers: modifiers(e),
-        })
-      }
-      downAt = undefined
-      mouse('mouseReleased', e, pos)
-      props.session.readSelection(pos)
+  if (touch && !scrolling)
+    props.session.send('mousePressed', { ...touch, button: 'left', buttons: 1, clicks: 1 })
+  if (!touch || !scrolling) {
+    const pos = point(e)
+    if (downAt && e.button === 0 && Math.hypot(pos.x - downAt.x, pos.y - downAt.y) > 2) {
+      // The throttled trailing move may have been cancelled by pointerup.
+      props.session.send('mouseMoved', {
+        ...pos,
+        button: 'left',
+        buttons: 1,
+        modifiers: modifiers(e),
+      })
     }
+    downAt = undefined
+    mouse('mouseReleased', e, pos)
+    props.session.readSelection(pos)
   }
   touch = undefined
 }
 function wheel(e: WheelEvent) {
-  if (mode.value) return
+  if (marking.value) return
   props.session.refreshKeyboardMap(120)
   const pos = point(e)
   stopMove()
@@ -531,7 +550,7 @@ function wheel(e: WheelEvent) {
 let forwardedText = ''
 function key(e: KeyboardEvent) {
   forwardedText = ''
-  if (mode.value || e.isComposing || e.keyCode === 229) return
+  if (marking.value || e.isComposing || e.keyCode === 229) return
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyV') return
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyC' && selected.value) {
     e.preventDefault()
@@ -565,7 +584,7 @@ function insert(e: Event) {
   // keydown. Paste, IME commits and soft keyboards still need insertText.
   if (
     text &&
-    !mode.value &&
+    !marking.value &&
     (text !== forwardedText || (e as InputEvent).inputType !== 'insertText')
   )
     props.session.send('text', { text })
@@ -594,22 +613,23 @@ function insert(e: Event) {
           v-if="src || media.direct.value"
           ref="viewport"
           class="viewport"
-          :class="{ picking: mode }"
+          :class="{ picking: marking }"
           :style="{
             '--ratio': size.width / size.height,
             '--native': size.width + 'px',
             transform,
-            cursor: mode ? 'crosshair' : tab.touch ? 'default' : session.cursor.value,
+            cursor: marking ? 'crosshair' : tab.touch ? 'default' : session.cursor.value,
           }"
           @pointerdown.prevent="down"
           @pointermove="move"
           @pointerleave="stopMove"
           @pointerup="up"
           @pointercancel="up"
+          @lostpointercapture="abortMark"
           @wheel.prevent="wheel"
           @contextmenu="
             (e) => {
-              if (e.shiftKey || mode) e.preventDefault()
+              if (e.shiftKey || marking) e.preventDefault()
             }
           "
         >
@@ -643,8 +663,9 @@ function insert(e: Event) {
           />
           <DouPopover
             v-if="box"
+            trigger="manual"
             :open="annotating"
-            :teleport="root?.closest<HTMLElement>('[role=dialog]') ?? 'body'"
+            :teleport="root?.closest('.full-view') ? '.full-view' : 'body'"
             :width="322"
             :placement="notePlacement"
             :offset="10"
@@ -689,7 +710,7 @@ function insert(e: Event) {
         }}</span>
       </div>
     </DouContextMenu>
-    <div v-if="selected && !mode && !menuOpen" class="text-actions" @pointerdown.prevent>
+    <div v-if="selected && !marking && !menuOpen" class="text-actions" @pointerdown.prevent>
       <DouButton size="sm" variant="ghost" @click="copy(selected)">
         <template #leading><CopyIcon /></template>
         {{ t('browser.copy') }}
