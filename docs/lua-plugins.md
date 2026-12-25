@@ -1,5 +1,17 @@
 # Lua 插件
 
+## 在 Web 中编写状态栏插件
+
+从「设置 → 插件 → 新建插件」打开 [单文件模板](../internal/pluginstudio/template.lua)。编辑器自动保存草稿。试运行会覆盖无指标、低速、正常速度和滑块选中的样例。「当前 / 草稿」切换的是预览；「应用到全局」会重新检查该版草稿，然后更新已打开的讨论串。已关闭的状态栏或隐藏的条目仍保持关闭。
+
+- 首版仅接受一个纯展示的 `status_bars`，最多 16 KiB、32 个 Web 插件。保留模板的名称结构和相同的 `id`、`kind`；宿主为每份草稿分配独立标识。Web 编辑器不修改路径插件。
+- `render(ctx, cfg)` 只接收 `ctx.metrics` 和空配置。指标可能缺失，可用字段见 [StatusBarMetricsContext](../sdk/statusbar.go)。可以使用局部变量、条件、算术、比较、逻辑、`string.format`（最多 8 个参数）和 `math.floor/ceil/min/max/abs/sqrt/pow`。不支持赋值修改、循环、字符串拼接、调用自定义函数和外部 I/O。
+- 返回单个表，字段为字符串 `id`、`text`，以及可选的 `icon`、`tone`、`tooltip`、`align`；空表表示隐藏。图标和颜色由[状态栏规则](../internal/statusbar/sanitize.go)限定。预览使用示例数据，正式运行只传入实际指标。两者均在独立进程执行；限制并发、输入、表达式和时间，Go 内存目标不是操作系统硬上限。
+- 每个插件保留最近 24 条会话消息。发送时会把当前源码、诊断、消息和请求发给所选的内置 OpenAI 兼容或 Anthropic API 模型，不附带项目工具或宿主设置。不要在源码和消息中填写凭据。AI 只能修改草稿。
+- 应用后可以恢复上一版，首次启用可以撤销。运行时报错会回退或停用，草稿仍然保留。若另一个窗口先保存了冲突的修改，查看差异后再选择要保留的版本。
+
+## 从本机路径加载插件
+
 Go 后端加载绝对路径指向的 `.lua` 文件，也可指定包含 `plugin.lua` 的目录。文件返回一个表，
 包含 `version = 1`、唯一的 `id`、本地化 `name` 以及一个或多个 provider。标识可包含字母、
 数字、点、下划线和连字符，并以字母或数字开头。名称和标题需要 `zh-CN`，可同时提供 `en`。
@@ -52,7 +64,7 @@ return {
 | `links`       | `match(url)` 返回标签字符串、`{kind, label, reference, repositoryUrl}` 对象或 `nil`；`preview(url)` 返回预览对象（支持 `LinkPreview` / PR / Issue 完整字段）或 `nil`。                                                                                                                   |
 | `contexts`    | 提供只读引用来源。`list(settings, path)` 返回 `{name, kind}` 数组，`kind` 为 `file` 或 `directory`。`read(settings, path, maxBytes)` 返回 Lua 字节串。可选 `check(settings)`、`browse(settings, folder)`。                                                                               |
 | `notifiers`   | 离线通知渠道。`send(settings, payload)` 发送通知，`payload` 包含 `{event, title, body, url, projectId, projectName, threadId, threadTitle, tag, needsMe, at}`；可选 `check(settings)` 用于连接或发送测试（返回布尔值或 `{ok, status, message}`）。支持声明 `settings` 与 `description`。 |
-| `status_bars` | 状态栏扩展。`render(settings, context)` 返回状态栏条目；可选 `check(settings)`，支持声明 `scope`、`cacheScope`、`minIntervalSec`、`events` 和 `usesNetwork`。                                                                                                                            |
+| `status_bars` | 状态栏扩展。`render(context, settings)` 返回状态栏条目；可选 `check(settings)`，支持声明 `scope`、`cacheScope`、`minIntervalSec`、`events` 和 `usesNetwork`。                                                                                                                            |
 | `hostings`    | 自定义 Git 托管平台，完整接入共享裸仓库克隆、讨论串 worktree、推送/PR/CI 检查、Issue 跟踪与链接预览。详见下文。                                                                                                                                                                          |
 
 模型请求、流式事件、仓库/Issue/链接预览和返回对象字段沿用 `sdk/` 目录下的 Go SDK JSON 字段定义（如 [model.go](../sdk/model.go)、[capabilities.go](../sdk/capabilities.go)、[link.go](../sdk/link.go)）。

@@ -632,3 +632,9 @@ CREATE INDEX threads_ready_review ON threads (project_id, id)
 CREATE INDEX transcript_conversation ON transcript (conversation_id, id);
 
 CREATE INDEX transcript_wake_seq ON transcript (conversation_id, seq) WHERE woke = 1;
+
+-- User-managed plugin state is independent of the event projection.
+CREATE TABLE plugin_drafts (
+  id TEXT PRIMARY KEY,
+  state TEXT NOT NULL
+);

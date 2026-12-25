@@ -63,6 +63,19 @@ func (h *pluginServiceHandler) pluginRecordsProto(ctx context.Context) []*ariadn
 		proto.Usage = h.pluginUsageProto(record.Provides, activeSearch, activeNotifiers, activeStatusBars, projects)
 		out = append(out, proto)
 	}
+	if h.api.studio != nil {
+		for _, d := range h.api.studio.List() {
+			status := "disabled"
+			if d.Active.Source != "" {
+				status = "loaded"
+			}
+			provides := plugins.Provides{StatusBars: []string{d.ID}}
+			p := toProtoPluginRecord(plugins.Record{ID: &d.ID, Name: sdk.LocalizedText{"zh-CN": d.Name()}, Source: "web", Status: status, Provides: provides})
+			p.Revision = d.Revision
+			p.Usage = h.pluginUsageProto(provides, activeSearch, activeNotifiers, activeStatusBars, projects)
+			out = append(out, p)
+		}
+	}
 	return out
 }
 
