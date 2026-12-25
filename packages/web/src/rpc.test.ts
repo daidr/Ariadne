@@ -85,8 +85,6 @@ describe('ConnectRPC transport and error mapping', () => {
         home: '/tmp/ariadne',
         database: 4096n,
         plugins: 1024n,
-        backups: [],
-        backupsDir: '/tmp/ariadne/backups',
       }),
     )
     const mockFetch: RpcFetch = async (input, init) => {

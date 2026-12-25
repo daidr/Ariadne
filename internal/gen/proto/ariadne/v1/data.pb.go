@@ -21,74 +21,6 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-type BackupInfo struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Size          int64                  `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
-	CreatedAt     int64                  `protobuf:"varint,3,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	Auto          bool                   `protobuf:"varint,4,opt,name=auto,proto3" json:"auto,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *BackupInfo) Reset() {
-	*x = BackupInfo{}
-	mi := &file_ariadne_v1_data_proto_msgTypes[0]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *BackupInfo) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*BackupInfo) ProtoMessage() {}
-
-func (x *BackupInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_data_proto_msgTypes[0]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use BackupInfo.ProtoReflect.Descriptor instead.
-func (*BackupInfo) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{0}
-}
-
-func (x *BackupInfo) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *BackupInfo) GetSize() int64 {
-	if x != nil {
-		return x.Size
-	}
-	return 0
-}
-
-func (x *BackupInfo) GetCreatedAt() int64 {
-	if x != nil {
-		return x.CreatedAt
-	}
-	return 0
-}
-
-func (x *BackupInfo) GetAuto() bool {
-	if x != nil {
-		return x.Auto
-	}
-	return false
-}
-
 type GetDataUsageRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	IncludeSizes  bool                   `protobuf:"varint,1,opt,name=include_sizes,json=includeSizes,proto3" json:"include_sizes,omitempty"`
@@ -98,7 +30,7 @@ type GetDataUsageRequest struct {
 
 func (x *GetDataUsageRequest) Reset() {
 	*x = GetDataUsageRequest{}
-	mi := &file_ariadne_v1_data_proto_msgTypes[1]
+	mi := &file_ariadne_v1_data_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -110,7 +42,7 @@ func (x *GetDataUsageRequest) String() string {
 func (*GetDataUsageRequest) ProtoMessage() {}
 
 func (x *GetDataUsageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_data_proto_msgTypes[1]
+	mi := &file_ariadne_v1_data_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -123,7 +55,7 @@ func (x *GetDataUsageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDataUsageRequest.ProtoReflect.Descriptor instead.
 func (*GetDataUsageRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{1}
+	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *GetDataUsageRequest) GetIncludeSizes() bool {
@@ -138,15 +70,13 @@ type GetDataUsageResponse struct {
 	Home          string                 `protobuf:"bytes,1,opt,name=home,proto3" json:"home,omitempty"`
 	Database      int64                  `protobuf:"varint,2,opt,name=database,proto3" json:"database,omitempty"`
 	Plugins       *int64                 `protobuf:"varint,3,opt,name=plugins,proto3,oneof" json:"plugins,omitempty"`
-	Backups       []*BackupInfo          `protobuf:"bytes,4,rep,name=backups,proto3" json:"backups,omitempty"`
-	BackupsDir    string                 `protobuf:"bytes,5,opt,name=backups_dir,json=backupsDir,proto3" json:"backups_dir,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetDataUsageResponse) Reset() {
 	*x = GetDataUsageResponse{}
-	mi := &file_ariadne_v1_data_proto_msgTypes[2]
+	mi := &file_ariadne_v1_data_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -158,7 +88,7 @@ func (x *GetDataUsageResponse) String() string {
 func (*GetDataUsageResponse) ProtoMessage() {}
 
 func (x *GetDataUsageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_data_proto_msgTypes[2]
+	mi := &file_ariadne_v1_data_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -171,7 +101,7 @@ func (x *GetDataUsageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDataUsageResponse.ProtoReflect.Descriptor instead.
 func (*GetDataUsageResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{2}
+	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *GetDataUsageResponse) GetHome() string {
@@ -195,20 +125,6 @@ func (x *GetDataUsageResponse) GetPlugins() int64 {
 	return 0
 }
 
-func (x *GetDataUsageResponse) GetBackups() []*BackupInfo {
-	if x != nil {
-		return x.Backups
-	}
-	return nil
-}
-
-func (x *GetDataUsageResponse) GetBackupsDir() string {
-	if x != nil {
-		return x.BackupsDir
-	}
-	return ""
-}
-
 type DirectorySize struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	Bytes               *int64                 `protobuf:"varint,1,opt,name=bytes,proto3,oneof" json:"bytes,omitempty"`
@@ -220,7 +136,7 @@ type DirectorySize struct {
 
 func (x *DirectorySize) Reset() {
 	*x = DirectorySize{}
-	mi := &file_ariadne_v1_data_proto_msgTypes[3]
+	mi := &file_ariadne_v1_data_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -232,7 +148,7 @@ func (x *DirectorySize) String() string {
 func (*DirectorySize) ProtoMessage() {}
 
 func (x *DirectorySize) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_data_proto_msgTypes[3]
+	mi := &file_ariadne_v1_data_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -245,7 +161,7 @@ func (x *DirectorySize) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DirectorySize.ProtoReflect.Descriptor instead.
 func (*DirectorySize) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{3}
+	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *DirectorySize) GetBytes() int64 {
@@ -282,7 +198,7 @@ type StorageSnapshot struct {
 
 func (x *StorageSnapshot) Reset() {
 	*x = StorageSnapshot{}
-	mi := &file_ariadne_v1_data_proto_msgTypes[4]
+	mi := &file_ariadne_v1_data_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -294,7 +210,7 @@ func (x *StorageSnapshot) String() string {
 func (*StorageSnapshot) ProtoMessage() {}
 
 func (x *StorageSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_data_proto_msgTypes[4]
+	mi := &file_ariadne_v1_data_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -307,7 +223,7 @@ func (x *StorageSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageSnapshot.ProtoReflect.Descriptor instead.
 func (*StorageSnapshot) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{4}
+	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *StorageSnapshot) GetManaged() int64 {
@@ -354,7 +270,7 @@ type GetStorageSnapshotRequest struct {
 
 func (x *GetStorageSnapshotRequest) Reset() {
 	*x = GetStorageSnapshotRequest{}
-	mi := &file_ariadne_v1_data_proto_msgTypes[5]
+	mi := &file_ariadne_v1_data_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -366,7 +282,7 @@ func (x *GetStorageSnapshotRequest) String() string {
 func (*GetStorageSnapshotRequest) ProtoMessage() {}
 
 func (x *GetStorageSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_data_proto_msgTypes[5]
+	mi := &file_ariadne_v1_data_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -379,7 +295,7 @@ func (x *GetStorageSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStorageSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*GetStorageSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{5}
+	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *GetStorageSnapshotRequest) GetCachedOnly() bool {
@@ -398,7 +314,7 @@ type GetStorageSnapshotResponse struct {
 
 func (x *GetStorageSnapshotResponse) Reset() {
 	*x = GetStorageSnapshotResponse{}
-	mi := &file_ariadne_v1_data_proto_msgTypes[6]
+	mi := &file_ariadne_v1_data_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -410,7 +326,7 @@ func (x *GetStorageSnapshotResponse) String() string {
 func (*GetStorageSnapshotResponse) ProtoMessage() {}
 
 func (x *GetStorageSnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_data_proto_msgTypes[6]
+	mi := &file_ariadne_v1_data_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -423,7 +339,7 @@ func (x *GetStorageSnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStorageSnapshotResponse.ProtoReflect.Descriptor instead.
 func (*GetStorageSnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{6}
+	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *GetStorageSnapshotResponse) GetStorage() *StorageSnapshot {
@@ -442,7 +358,7 @@ type MeasureWorktreeReclaimableRequest struct {
 
 func (x *MeasureWorktreeReclaimableRequest) Reset() {
 	*x = MeasureWorktreeReclaimableRequest{}
-	mi := &file_ariadne_v1_data_proto_msgTypes[7]
+	mi := &file_ariadne_v1_data_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -454,7 +370,7 @@ func (x *MeasureWorktreeReclaimableRequest) String() string {
 func (*MeasureWorktreeReclaimableRequest) ProtoMessage() {}
 
 func (x *MeasureWorktreeReclaimableRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_data_proto_msgTypes[7]
+	mi := &file_ariadne_v1_data_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -467,7 +383,7 @@ func (x *MeasureWorktreeReclaimableRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use MeasureWorktreeReclaimableRequest.ProtoReflect.Descriptor instead.
 func (*MeasureWorktreeReclaimableRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{7}
+	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *MeasureWorktreeReclaimableRequest) GetPath() string {
@@ -486,7 +402,7 @@ type MeasureWorktreeReclaimableResponse struct {
 
 func (x *MeasureWorktreeReclaimableResponse) Reset() {
 	*x = MeasureWorktreeReclaimableResponse{}
-	mi := &file_ariadne_v1_data_proto_msgTypes[8]
+	mi := &file_ariadne_v1_data_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -498,7 +414,7 @@ func (x *MeasureWorktreeReclaimableResponse) String() string {
 func (*MeasureWorktreeReclaimableResponse) ProtoMessage() {}
 
 func (x *MeasureWorktreeReclaimableResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_data_proto_msgTypes[8]
+	mi := &file_ariadne_v1_data_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -511,7 +427,7 @@ func (x *MeasureWorktreeReclaimableResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use MeasureWorktreeReclaimableResponse.ProtoReflect.Descriptor instead.
 func (*MeasureWorktreeReclaimableResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{8}
+	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *MeasureWorktreeReclaimableResponse) GetExclusive() int64 {
@@ -521,190 +437,20 @@ func (x *MeasureWorktreeReclaimableResponse) GetExclusive() int64 {
 	return 0
 }
 
-type CreateBackupRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *CreateBackupRequest) Reset() {
-	*x = CreateBackupRequest{}
-	mi := &file_ariadne_v1_data_proto_msgTypes[9]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *CreateBackupRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*CreateBackupRequest) ProtoMessage() {}
-
-func (x *CreateBackupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_data_proto_msgTypes[9]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use CreateBackupRequest.ProtoReflect.Descriptor instead.
-func (*CreateBackupRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{9}
-}
-
-type CreateBackupResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Backup        *BackupInfo            `protobuf:"bytes,1,opt,name=backup,proto3" json:"backup,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *CreateBackupResponse) Reset() {
-	*x = CreateBackupResponse{}
-	mi := &file_ariadne_v1_data_proto_msgTypes[10]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *CreateBackupResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*CreateBackupResponse) ProtoMessage() {}
-
-func (x *CreateBackupResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_data_proto_msgTypes[10]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use CreateBackupResponse.ProtoReflect.Descriptor instead.
-func (*CreateBackupResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{10}
-}
-
-func (x *CreateBackupResponse) GetBackup() *BackupInfo {
-	if x != nil {
-		return x.Backup
-	}
-	return nil
-}
-
-type DeleteBackupRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *DeleteBackupRequest) Reset() {
-	*x = DeleteBackupRequest{}
-	mi := &file_ariadne_v1_data_proto_msgTypes[11]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *DeleteBackupRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*DeleteBackupRequest) ProtoMessage() {}
-
-func (x *DeleteBackupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_data_proto_msgTypes[11]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use DeleteBackupRequest.ProtoReflect.Descriptor instead.
-func (*DeleteBackupRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{11}
-}
-
-func (x *DeleteBackupRequest) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-type DeleteBackupResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *DeleteBackupResponse) Reset() {
-	*x = DeleteBackupResponse{}
-	mi := &file_ariadne_v1_data_proto_msgTypes[12]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *DeleteBackupResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*DeleteBackupResponse) ProtoMessage() {}
-
-func (x *DeleteBackupResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_data_proto_msgTypes[12]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use DeleteBackupResponse.ProtoReflect.Descriptor instead.
-func (*DeleteBackupResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_data_proto_rawDescGZIP(), []int{12}
-}
-
 var File_ariadne_v1_data_proto protoreflect.FileDescriptor
 
 const file_ariadne_v1_data_proto_rawDesc = "" +
 	"\n" +
 	"\x15ariadne/v1/data.proto\x12\n" +
-	"ariadne.v1\"g\n" +
-	"\n" +
-	"BackupInfo\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
-	"\x04size\x18\x02 \x01(\x03R\x04size\x12\x1d\n" +
-	"\n" +
-	"created_at\x18\x03 \x01(\x03R\tcreatedAt\x12\x12\n" +
-	"\x04auto\x18\x04 \x01(\bR\x04auto\":\n" +
+	"ariadne.v1\":\n" +
 	"\x13GetDataUsageRequest\x12#\n" +
-	"\rinclude_sizes\x18\x01 \x01(\bR\fincludeSizes\"\xc4\x01\n" +
+	"\rinclude_sizes\x18\x01 \x01(\bR\fincludeSizes\"\x93\x01\n" +
 	"\x14GetDataUsageResponse\x12\x12\n" +
 	"\x04home\x18\x01 \x01(\tR\x04home\x12\x1a\n" +
 	"\bdatabase\x18\x02 \x01(\x03R\bdatabase\x12\x1d\n" +
-	"\aplugins\x18\x03 \x01(\x03H\x00R\aplugins\x88\x01\x01\x120\n" +
-	"\abackups\x18\x04 \x03(\v2\x16.ariadne.v1.BackupInfoR\abackups\x12\x1f\n" +
-	"\vbackups_dir\x18\x05 \x01(\tR\n" +
-	"backupsDirB\n" +
+	"\aplugins\x18\x03 \x01(\x03H\x00R\aplugins\x88\x01\x01B\n" +
 	"\n" +
-	"\b_plugins\"\xb6\x01\n" +
+	"\b_pluginsJ\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\abackupsR\vbackups_dir\"\xb6\x01\n" +
 	"\rDirectorySize\x12\x19\n" +
 	"\x05bytes\x18\x01 \x01(\x03H\x00R\x05bytes\x88\x01\x01\x12!\n" +
 	"\texclusive\x18\x02 \x01(\x03H\x01R\texclusive\x88\x01\x01\x126\n" +
@@ -738,19 +484,11 @@ const file_ariadne_v1_data_proto_rawDesc = "" +
 	"\"MeasureWorktreeReclaimableResponse\x12!\n" +
 	"\texclusive\x18\x01 \x01(\x03H\x00R\texclusive\x88\x01\x01B\f\n" +
 	"\n" +
-	"_exclusive\"\x15\n" +
-	"\x13CreateBackupRequest\"F\n" +
-	"\x14CreateBackupResponse\x12.\n" +
-	"\x06backup\x18\x01 \x01(\v2\x16.ariadne.v1.BackupInfoR\x06backup\")\n" +
-	"\x13DeleteBackupRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\"\x16\n" +
-	"\x14DeleteBackupResponse2\xe8\x03\n" +
+	"_exclusive2\xc2\x02\n" +
 	"\vDataService\x12Q\n" +
 	"\fGetDataUsage\x12\x1f.ariadne.v1.GetDataUsageRequest\x1a .ariadne.v1.GetDataUsageResponse\x12c\n" +
 	"\x12GetStorageSnapshot\x12%.ariadne.v1.GetStorageSnapshotRequest\x1a&.ariadne.v1.GetStorageSnapshotResponse\x12{\n" +
-	"\x1aMeasureWorktreeReclaimable\x12-.ariadne.v1.MeasureWorktreeReclaimableRequest\x1a..ariadne.v1.MeasureWorktreeReclaimableResponse\x12Q\n" +
-	"\fCreateBackup\x12\x1f.ariadne.v1.CreateBackupRequest\x1a .ariadne.v1.CreateBackupResponse\x12Q\n" +
-	"\fDeleteBackup\x12\x1f.ariadne.v1.DeleteBackupRequest\x1a .ariadne.v1.DeleteBackupResponseB\xa6\x01\n" +
+	"\x1aMeasureWorktreeReclaimable\x12-.ariadne.v1.MeasureWorktreeReclaimableRequest\x1a..ariadne.v1.MeasureWorktreeReclaimableResponseB\xa6\x01\n" +
 	"\x0ecom.ariadne.v1B\tDataProtoP\x01Z@github.com/daidr/Ariadne/internal/gen/proto/ariadne/v1;ariadnev1\xa2\x02\x03AXX\xaa\x02\n" +
 	"Ariadne.V1\xca\x02\n" +
 	"Ariadne\\V1\xe2\x02\x16Ariadne\\V1\\GPBMetadata\xea\x02\vAriadne::V1b\x06proto3"
@@ -767,44 +505,33 @@ func file_ariadne_v1_data_proto_rawDescGZIP() []byte {
 	return file_ariadne_v1_data_proto_rawDescData
 }
 
-var file_ariadne_v1_data_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_ariadne_v1_data_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_ariadne_v1_data_proto_goTypes = []any{
-	(*BackupInfo)(nil),                         // 0: ariadne.v1.BackupInfo
-	(*GetDataUsageRequest)(nil),                // 1: ariadne.v1.GetDataUsageRequest
-	(*GetDataUsageResponse)(nil),               // 2: ariadne.v1.GetDataUsageResponse
-	(*DirectorySize)(nil),                      // 3: ariadne.v1.DirectorySize
-	(*StorageSnapshot)(nil),                    // 4: ariadne.v1.StorageSnapshot
-	(*GetStorageSnapshotRequest)(nil),          // 5: ariadne.v1.GetStorageSnapshotRequest
-	(*GetStorageSnapshotResponse)(nil),         // 6: ariadne.v1.GetStorageSnapshotResponse
-	(*MeasureWorktreeReclaimableRequest)(nil),  // 7: ariadne.v1.MeasureWorktreeReclaimableRequest
-	(*MeasureWorktreeReclaimableResponse)(nil), // 8: ariadne.v1.MeasureWorktreeReclaimableResponse
-	(*CreateBackupRequest)(nil),                // 9: ariadne.v1.CreateBackupRequest
-	(*CreateBackupResponse)(nil),               // 10: ariadne.v1.CreateBackupResponse
-	(*DeleteBackupRequest)(nil),                // 11: ariadne.v1.DeleteBackupRequest
-	(*DeleteBackupResponse)(nil),               // 12: ariadne.v1.DeleteBackupResponse
-	nil,                                        // 13: ariadne.v1.StorageSnapshot.WorktreesEntry
+	(*GetDataUsageRequest)(nil),                // 0: ariadne.v1.GetDataUsageRequest
+	(*GetDataUsageResponse)(nil),               // 1: ariadne.v1.GetDataUsageResponse
+	(*DirectorySize)(nil),                      // 2: ariadne.v1.DirectorySize
+	(*StorageSnapshot)(nil),                    // 3: ariadne.v1.StorageSnapshot
+	(*GetStorageSnapshotRequest)(nil),          // 4: ariadne.v1.GetStorageSnapshotRequest
+	(*GetStorageSnapshotResponse)(nil),         // 5: ariadne.v1.GetStorageSnapshotResponse
+	(*MeasureWorktreeReclaimableRequest)(nil),  // 6: ariadne.v1.MeasureWorktreeReclaimableRequest
+	(*MeasureWorktreeReclaimableResponse)(nil), // 7: ariadne.v1.MeasureWorktreeReclaimableResponse
+	nil, // 8: ariadne.v1.StorageSnapshot.WorktreesEntry
 }
 var file_ariadne_v1_data_proto_depIdxs = []int32{
-	0,  // 0: ariadne.v1.GetDataUsageResponse.backups:type_name -> ariadne.v1.BackupInfo
-	13, // 1: ariadne.v1.StorageSnapshot.worktrees:type_name -> ariadne.v1.StorageSnapshot.WorktreesEntry
-	4,  // 2: ariadne.v1.GetStorageSnapshotResponse.storage:type_name -> ariadne.v1.StorageSnapshot
-	0,  // 3: ariadne.v1.CreateBackupResponse.backup:type_name -> ariadne.v1.BackupInfo
-	3,  // 4: ariadne.v1.StorageSnapshot.WorktreesEntry.value:type_name -> ariadne.v1.DirectorySize
-	1,  // 5: ariadne.v1.DataService.GetDataUsage:input_type -> ariadne.v1.GetDataUsageRequest
-	5,  // 6: ariadne.v1.DataService.GetStorageSnapshot:input_type -> ariadne.v1.GetStorageSnapshotRequest
-	7,  // 7: ariadne.v1.DataService.MeasureWorktreeReclaimable:input_type -> ariadne.v1.MeasureWorktreeReclaimableRequest
-	9,  // 8: ariadne.v1.DataService.CreateBackup:input_type -> ariadne.v1.CreateBackupRequest
-	11, // 9: ariadne.v1.DataService.DeleteBackup:input_type -> ariadne.v1.DeleteBackupRequest
-	2,  // 10: ariadne.v1.DataService.GetDataUsage:output_type -> ariadne.v1.GetDataUsageResponse
-	6,  // 11: ariadne.v1.DataService.GetStorageSnapshot:output_type -> ariadne.v1.GetStorageSnapshotResponse
-	8,  // 12: ariadne.v1.DataService.MeasureWorktreeReclaimable:output_type -> ariadne.v1.MeasureWorktreeReclaimableResponse
-	10, // 13: ariadne.v1.DataService.CreateBackup:output_type -> ariadne.v1.CreateBackupResponse
-	12, // 14: ariadne.v1.DataService.DeleteBackup:output_type -> ariadne.v1.DeleteBackupResponse
-	10, // [10:15] is the sub-list for method output_type
-	5,  // [5:10] is the sub-list for method input_type
-	5,  // [5:5] is the sub-list for extension type_name
-	5,  // [5:5] is the sub-list for extension extendee
-	0,  // [0:5] is the sub-list for field type_name
+	8, // 0: ariadne.v1.StorageSnapshot.worktrees:type_name -> ariadne.v1.StorageSnapshot.WorktreesEntry
+	3, // 1: ariadne.v1.GetStorageSnapshotResponse.storage:type_name -> ariadne.v1.StorageSnapshot
+	2, // 2: ariadne.v1.StorageSnapshot.WorktreesEntry.value:type_name -> ariadne.v1.DirectorySize
+	0, // 3: ariadne.v1.DataService.GetDataUsage:input_type -> ariadne.v1.GetDataUsageRequest
+	4, // 4: ariadne.v1.DataService.GetStorageSnapshot:input_type -> ariadne.v1.GetStorageSnapshotRequest
+	6, // 5: ariadne.v1.DataService.MeasureWorktreeReclaimable:input_type -> ariadne.v1.MeasureWorktreeReclaimableRequest
+	1, // 6: ariadne.v1.DataService.GetDataUsage:output_type -> ariadne.v1.GetDataUsageResponse
+	5, // 7: ariadne.v1.DataService.GetStorageSnapshot:output_type -> ariadne.v1.GetStorageSnapshotResponse
+	7, // 8: ariadne.v1.DataService.MeasureWorktreeReclaimable:output_type -> ariadne.v1.MeasureWorktreeReclaimableResponse
+	6, // [6:9] is the sub-list for method output_type
+	3, // [3:6] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_ariadne_v1_data_proto_init() }
@@ -812,18 +539,18 @@ func file_ariadne_v1_data_proto_init() {
 	if File_ariadne_v1_data_proto != nil {
 		return
 	}
+	file_ariadne_v1_data_proto_msgTypes[1].OneofWrappers = []any{}
 	file_ariadne_v1_data_proto_msgTypes[2].OneofWrappers = []any{}
 	file_ariadne_v1_data_proto_msgTypes[3].OneofWrappers = []any{}
-	file_ariadne_v1_data_proto_msgTypes[4].OneofWrappers = []any{}
-	file_ariadne_v1_data_proto_msgTypes[6].OneofWrappers = []any{}
-	file_ariadne_v1_data_proto_msgTypes[8].OneofWrappers = []any{}
+	file_ariadne_v1_data_proto_msgTypes[5].OneofWrappers = []any{}
+	file_ariadne_v1_data_proto_msgTypes[7].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ariadne_v1_data_proto_rawDesc), len(file_ariadne_v1_data_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   14,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

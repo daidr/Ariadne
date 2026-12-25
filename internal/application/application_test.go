@@ -410,4 +410,7 @@ func TestApplicationStartupMigratesLegacyInlineBlobs(t *testing.T) {
 	if err != nil || !bytes.Equal(got.Data, payload) {
 		t.Fatalf("migrated attachment read failed: len=%d err=%v", len(got.Data), err)
 	}
+	if _, err := os.Stat(filepath.Join(home, "backups")); !os.IsNotExist(err) {
+		t.Fatalf("startup should not create a backups directory: %v", err)
+	}
 }

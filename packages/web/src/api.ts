@@ -55,7 +55,6 @@ import {
   ThreadService,
   UpdateService,
   WorkspaceService,
-  type BackupInfo as ProtoBackupInfo,
   type StorageSnapshot as ProtoStorageSnapshot,
   type StreamEventsResponse as ProtoStreamEventsResponse,
 } from '@ariadne/proto'
@@ -245,15 +244,6 @@ function requireField<T>(value: T | undefined, name: string): T {
     throw new ApiError(500, { key: 'error.invalidBody', params: { reason: name } })
   }
   return value
-}
-
-function fromProtoBackupInfo(item: ProtoBackupInfo): BackupInfo {
-  return {
-    name: item.name,
-    size: Number(item.size),
-    createdAt: Number(item.createdAt),
-    auto: item.auto,
-  }
 }
 
 function fromProtoStorageSnapshot(snapshot?: ProtoStorageSnapshot): StorageSnapshot | null {
@@ -796,19 +786,10 @@ export interface ProjectSettingsView {
   hostedMerge: boolean
 }
 
-export interface BackupInfo {
-  name: string
-  size: number
-  createdAt: number
-  auto: boolean
-}
-
 export interface DataUsage {
   home: string
   database: number
   plugins: number | null
-  backups: BackupInfo[]
-  backupsDir: string
 }
 
 /** One model on one of the providers; `note` says what it is for, for the coordinator. */
@@ -1621,8 +1602,6 @@ export const api = {
       home: response.home,
       database: Number(response.database),
       plugins: response.plugins === undefined ? null : Number(response.plugins),
-      backups: response.backups.map(fromProtoBackupInfo),
-      backupsDir: response.backupsDir,
     }
   },
   getStorage: async (
@@ -1638,16 +1617,6 @@ export const api = {
   ): Promise<{ exclusive: number | null }> => {
     const response = await dataClient.measureWorktreeReclaimable({ path }, { signal })
     return { exclusive: response.exclusive === undefined ? null : Number(response.exclusive) }
-  },
-  backupData: async (): Promise<{ backup: BackupInfo }> => {
-    const response = await dataClient.createBackup({})
-    if (!response.backup) {
-      throw new ApiError(500, { key: 'error.invalidBody', params: { reason: 'backup' } })
-    }
-    return { backup: fromProtoBackupInfo(response.backup) }
-  },
-  removeBackup: async (name: string): Promise<void> => {
-    await dataClient.deleteBackup({ name })
   },
   getProjectSettings: (projectId: string): Promise<ProjectSettingsView> =>
     domain2Api.getProjectSettings(projectId),

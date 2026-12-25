@@ -42,12 +42,6 @@ const (
 	// DataServiceMeasureWorktreeReclaimableProcedure is the fully-qualified name of the DataService's
 	// MeasureWorktreeReclaimable RPC.
 	DataServiceMeasureWorktreeReclaimableProcedure = "/ariadne.v1.DataService/MeasureWorktreeReclaimable"
-	// DataServiceCreateBackupProcedure is the fully-qualified name of the DataService's CreateBackup
-	// RPC.
-	DataServiceCreateBackupProcedure = "/ariadne.v1.DataService/CreateBackup"
-	// DataServiceDeleteBackupProcedure is the fully-qualified name of the DataService's DeleteBackup
-	// RPC.
-	DataServiceDeleteBackupProcedure = "/ariadne.v1.DataService/DeleteBackup"
 )
 
 // DataServiceClient is a client for the ariadne.v1.DataService service.
@@ -55,8 +49,6 @@ type DataServiceClient interface {
 	GetDataUsage(context.Context, *connect.Request[v1.GetDataUsageRequest]) (*connect.Response[v1.GetDataUsageResponse], error)
 	GetStorageSnapshot(context.Context, *connect.Request[v1.GetStorageSnapshotRequest]) (*connect.Response[v1.GetStorageSnapshotResponse], error)
 	MeasureWorktreeReclaimable(context.Context, *connect.Request[v1.MeasureWorktreeReclaimableRequest]) (*connect.Response[v1.MeasureWorktreeReclaimableResponse], error)
-	CreateBackup(context.Context, *connect.Request[v1.CreateBackupRequest]) (*connect.Response[v1.CreateBackupResponse], error)
-	DeleteBackup(context.Context, *connect.Request[v1.DeleteBackupRequest]) (*connect.Response[v1.DeleteBackupResponse], error)
 }
 
 // NewDataServiceClient constructs a client for the ariadne.v1.DataService service. By default, it
@@ -88,18 +80,6 @@ func NewDataServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 			connect.WithSchema(dataServiceMethods.ByName("MeasureWorktreeReclaimable")),
 			connect.WithClientOptions(opts...),
 		),
-		createBackup: connect.NewClient[v1.CreateBackupRequest, v1.CreateBackupResponse](
-			httpClient,
-			baseURL+DataServiceCreateBackupProcedure,
-			connect.WithSchema(dataServiceMethods.ByName("CreateBackup")),
-			connect.WithClientOptions(opts...),
-		),
-		deleteBackup: connect.NewClient[v1.DeleteBackupRequest, v1.DeleteBackupResponse](
-			httpClient,
-			baseURL+DataServiceDeleteBackupProcedure,
-			connect.WithSchema(dataServiceMethods.ByName("DeleteBackup")),
-			connect.WithClientOptions(opts...),
-		),
 	}
 }
 
@@ -108,8 +88,6 @@ type dataServiceClient struct {
 	getDataUsage               *connect.Client[v1.GetDataUsageRequest, v1.GetDataUsageResponse]
 	getStorageSnapshot         *connect.Client[v1.GetStorageSnapshotRequest, v1.GetStorageSnapshotResponse]
 	measureWorktreeReclaimable *connect.Client[v1.MeasureWorktreeReclaimableRequest, v1.MeasureWorktreeReclaimableResponse]
-	createBackup               *connect.Client[v1.CreateBackupRequest, v1.CreateBackupResponse]
-	deleteBackup               *connect.Client[v1.DeleteBackupRequest, v1.DeleteBackupResponse]
 }
 
 // GetDataUsage calls ariadne.v1.DataService.GetDataUsage.
@@ -127,23 +105,11 @@ func (c *dataServiceClient) MeasureWorktreeReclaimable(ctx context.Context, req 
 	return c.measureWorktreeReclaimable.CallUnary(ctx, req)
 }
 
-// CreateBackup calls ariadne.v1.DataService.CreateBackup.
-func (c *dataServiceClient) CreateBackup(ctx context.Context, req *connect.Request[v1.CreateBackupRequest]) (*connect.Response[v1.CreateBackupResponse], error) {
-	return c.createBackup.CallUnary(ctx, req)
-}
-
-// DeleteBackup calls ariadne.v1.DataService.DeleteBackup.
-func (c *dataServiceClient) DeleteBackup(ctx context.Context, req *connect.Request[v1.DeleteBackupRequest]) (*connect.Response[v1.DeleteBackupResponse], error) {
-	return c.deleteBackup.CallUnary(ctx, req)
-}
-
 // DataServiceHandler is an implementation of the ariadne.v1.DataService service.
 type DataServiceHandler interface {
 	GetDataUsage(context.Context, *connect.Request[v1.GetDataUsageRequest]) (*connect.Response[v1.GetDataUsageResponse], error)
 	GetStorageSnapshot(context.Context, *connect.Request[v1.GetStorageSnapshotRequest]) (*connect.Response[v1.GetStorageSnapshotResponse], error)
 	MeasureWorktreeReclaimable(context.Context, *connect.Request[v1.MeasureWorktreeReclaimableRequest]) (*connect.Response[v1.MeasureWorktreeReclaimableResponse], error)
-	CreateBackup(context.Context, *connect.Request[v1.CreateBackupRequest]) (*connect.Response[v1.CreateBackupResponse], error)
-	DeleteBackup(context.Context, *connect.Request[v1.DeleteBackupRequest]) (*connect.Response[v1.DeleteBackupResponse], error)
 }
 
 // NewDataServiceHandler builds an HTTP handler from the service implementation. It returns the path
@@ -171,18 +137,6 @@ func NewDataServiceHandler(svc DataServiceHandler, opts ...connect.HandlerOption
 		connect.WithSchema(dataServiceMethods.ByName("MeasureWorktreeReclaimable")),
 		connect.WithHandlerOptions(opts...),
 	)
-	dataServiceCreateBackupHandler := connect.NewUnaryHandler(
-		DataServiceCreateBackupProcedure,
-		svc.CreateBackup,
-		connect.WithSchema(dataServiceMethods.ByName("CreateBackup")),
-		connect.WithHandlerOptions(opts...),
-	)
-	dataServiceDeleteBackupHandler := connect.NewUnaryHandler(
-		DataServiceDeleteBackupProcedure,
-		svc.DeleteBackup,
-		connect.WithSchema(dataServiceMethods.ByName("DeleteBackup")),
-		connect.WithHandlerOptions(opts...),
-	)
 	return "/ariadne.v1.DataService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case DataServiceGetDataUsageProcedure:
@@ -191,10 +145,6 @@ func NewDataServiceHandler(svc DataServiceHandler, opts ...connect.HandlerOption
 			dataServiceGetStorageSnapshotHandler.ServeHTTP(w, r)
 		case DataServiceMeasureWorktreeReclaimableProcedure:
 			dataServiceMeasureWorktreeReclaimableHandler.ServeHTTP(w, r)
-		case DataServiceCreateBackupProcedure:
-			dataServiceCreateBackupHandler.ServeHTTP(w, r)
-		case DataServiceDeleteBackupProcedure:
-			dataServiceDeleteBackupHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -214,12 +164,4 @@ func (UnimplementedDataServiceHandler) GetStorageSnapshot(context.Context, *conn
 
 func (UnimplementedDataServiceHandler) MeasureWorktreeReclaimable(context.Context, *connect.Request[v1.MeasureWorktreeReclaimableRequest]) (*connect.Response[v1.MeasureWorktreeReclaimableResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ariadne.v1.DataService.MeasureWorktreeReclaimable is not implemented"))
-}
-
-func (UnimplementedDataServiceHandler) CreateBackup(context.Context, *connect.Request[v1.CreateBackupRequest]) (*connect.Response[v1.CreateBackupResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ariadne.v1.DataService.CreateBackup is not implemented"))
-}
-
-func (UnimplementedDataServiceHandler) DeleteBackup(context.Context, *connect.Request[v1.DeleteBackupRequest]) (*connect.Response[v1.DeleteBackupResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ariadne.v1.DataService.DeleteBackup is not implemented"))
 }

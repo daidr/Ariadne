@@ -20,7 +20,9 @@ import (
 	"github.com/daidr/Ariadne/internal/eventstore"
 )
 
-var backupFilePattern = regexp.MustCompile(`^ariadne-[0-9]{8}-[0-9]{6}(-[0-9]+)?(-auto)?\.db$`)
+// Older Ariadne snapshots share <home>/blobs with the live database. Only
+// inspect them read-only for garbage collection; never rotate or remove them.
+var legacyBackupFilePattern = regexp.MustCompile(`^ariadne-[0-9]{8}-[0-9]{6}(-[0-9]+)?(-auto)?\.db$`)
 
 const (
 	migrateBatchLimit  = 32
@@ -415,24 +417,31 @@ func ReleaseDeletionClaims(blobsDir string, digests []string) {
 // DeleteClaimedBlobs removes claimed blobs that are not referenced by any backup
 // database in backupsDir, then releases all deletion claims.
 func DeleteClaimedBlobs(ctx context.Context, blobsDir, backupsDir string, claimed []string) error {
+	_, err := deleteClaimedBlobs(ctx, blobsDir, backupsDir, claimed, nil)
+	return err
+}
+
+func deleteClaimedBlobs(ctx context.Context, blobsDir, backupsDir string, claimed []string, sizes map[string]int64) (PruneStats, error) {
 	defer ReleaseDeletionClaims(blobsDir, claimed)
+	var stats PruneStats
 	if blobsDir == "" || len(claimed) == 0 {
-		return nil
+		return stats, nil
 	}
-	keep, err := referencedByBackups(ctx, backupsDir, claimed)
+	keep, err := referencedByLegacyBackups(ctx, backupsDir, claimed)
 	if err != nil {
-		// Fail safe: if any backup DB could not be inspected, keep all candidates.
-		return err
+		// If any old database cannot be inspected, keep all candidates.
+		return stats, err
 	}
 	for _, digest := range claimed {
 		if _, referenced := keep[digest]; referenced {
 			continue
 		}
-		if path := BlobPath(blobsDir, digest); path != "" {
-			_ = os.Remove(path)
+		if path := BlobPath(blobsDir, digest); path != "" && os.Remove(path) == nil {
+			stats.RemovedFiles++
+			stats.RemovedBytes += sizes[digest]
 		}
 	}
-	return nil
+	return stats, nil
 }
 
 func openReadOnlySQLite(path string) (*sql.DB, error) {
@@ -459,7 +468,7 @@ func openReadOnlySQLite(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-func referencedByBackups(ctx context.Context, backupsDir string, candidates []string) (map[string]struct{}, error) {
+func referencedByLegacyBackups(ctx context.Context, backupsDir string, candidates []string) (map[string]struct{}, error) {
 	referenced := make(map[string]struct{})
 	if backupsDir == "" || len(candidates) == 0 {
 		return referenced, nil
@@ -481,7 +490,7 @@ func referencedByBackups(ctx context.Context, backupsDir string, candidates []st
 		if len(remaining) == 0 {
 			break
 		}
-		if entry.IsDir() || !backupFilePattern.MatchString(entry.Name()) {
+		if entry.IsDir() || !legacyBackupFilePattern.MatchString(entry.Name()) {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -683,15 +692,34 @@ type PruneStats struct {
 // PruneCandidateBlobs removes the given candidate digests if they are not pinned,
 // not referenced in the live database, and not referenced by any backup in backupsDir.
 func (store Store) PruneCandidateBlobs(ctx context.Context, candidates []string, backupsDir string) error {
+	_, err := store.pruneBlobs(ctx, candidates, backupsDir, nil)
+	return err
+}
+
+// PruneOrphanBlobs applies the same reference checks to all blobs on disk.
+func (store Store) PruneOrphanBlobs(ctx context.Context, backupsDir string) (PruneStats, error) {
 	blobsDir := store.blobsDir()
-	if blobsDir == "" || store.Events == nil || len(candidates) == 0 || store.Events.HasActiveBackup() {
-		return nil
+	if blobsDir == "" || store.Events == nil {
+		return PruneStats{}, nil
+	}
+	onDisk, err := scanBlobsDir(blobsDir, time.Now())
+	if err != nil || len(onDisk) == 0 {
+		return PruneStats{}, err
+	}
+	candidates := make([]string, 0, len(onDisk))
+	for digest := range onDisk {
+		candidates = append(candidates, digest)
+	}
+	return store.pruneBlobs(ctx, candidates, backupsDir, onDisk)
+}
+
+func (store Store) pruneBlobs(ctx context.Context, candidates []string, backupsDir string, sizes map[string]int64) (PruneStats, error) {
+	blobsDir := store.blobsDir()
+	if blobsDir == "" || store.Events == nil || len(candidates) == 0 {
+		return PruneStats{}, nil
 	}
 	var claimed []string
 	err := store.Events.Within(ctx, func(tx *eventstore.Transaction) error {
-		if store.Events.HasActiveBackup() {
-			return nil
-		}
 		unreferenced := make([]string, 0, len(candidates))
 		seen := make(map[string]struct{}, len(candidates))
 		for _, digest := range candidates {
@@ -712,118 +740,15 @@ func (store Store) PruneCandidateBlobs(ctx context.Context, candidates []string,
 		}
 		if len(unreferenced) > 0 {
 			tx.AfterCommit(func() {
-				if !store.Events.HasActiveBackup() {
-					claimed = ClaimUnpinnedForDeletion(blobsDir, unreferenced)
-				}
+				claimed = ClaimUnpinnedForDeletion(blobsDir, unreferenced)
 			})
 		}
 		return nil
 	})
-	if err != nil || len(claimed) == 0 {
-		return err
-	}
-	releaseScan, ok := store.Events.TryHoldBackupScan()
-	if !ok {
-		ReleaseDeletionClaims(blobsDir, claimed)
-		return nil
-	}
-	defer releaseScan()
-	return DeleteClaimedBlobs(ctx, blobsDir, backupsDir, claimed)
-}
-
-// PruneOrphanBlobs removes blob files on disk that are no longer referenced by
-// either the live database or any backup .db file in backupsDir.
-func (store Store) PruneOrphanBlobs(ctx context.Context, backupsDir string) (PruneStats, error) {
-	var stats PruneStats
-	blobsDir := store.blobsDir()
-	if blobsDir == "" || store.Events == nil || store.Events.HasActiveBackup() {
-		return stats, nil
-	}
-	onDisk, err := scanBlobsDir(blobsDir, time.Now())
-	if err != nil || len(onDisk) == 0 {
-		return stats, err
-	}
-	allDigests := make([]string, 0, len(onDisk))
-	for digest := range onDisk {
-		allDigests = append(allDigests, digest)
-	}
-	var backupRefs map[string]struct{}
-	if backupsDir != "" {
-		releaseScan, ok := store.Events.TryHoldBackupScan()
-		if !ok {
-			return stats, nil
-		}
-		backupRefs, err = referencedByBackups(ctx, backupsDir, allDigests)
-		releaseScan()
-		if err != nil {
-			return stats, err
-		}
-	}
-	candidates := make([]string, 0, len(allDigests))
-	for _, digest := range allDigests {
-		if _, keep := backupRefs[digest]; !keep {
-			candidates = append(candidates, digest)
-		}
-	}
-	if len(candidates) == 0 {
-		return stats, nil
-	}
-
-	var claimed []string
-	err = store.Events.Within(ctx, func(tx *eventstore.Transaction) error {
-		if store.Events.HasActiveBackup() {
-			return nil
-		}
-		unreferenced := make([]string, 0, len(candidates))
-		for _, digest := range candidates {
-			var found int
-			queryErr := tx.SQL().QueryRowContext(ctx, "SELECT 1 FROM files WHERE sha256 = ? LIMIT 1", digest).Scan(&found)
-			if errors.Is(queryErr, sql.ErrNoRows) {
-				unreferenced = append(unreferenced, digest)
-			} else if queryErr != nil {
-				return queryErr
-			}
-		}
-		if len(unreferenced) > 0 {
-			tx.AfterCommit(func() {
-				if !store.Events.HasActiveBackup() {
-					claimed = ClaimUnpinnedForDeletion(blobsDir, unreferenced)
-				}
-			})
-		}
-		return nil
-	})
-	if err != nil || len(claimed) == 0 {
-		return stats, err
-	}
-	defer ReleaseDeletionClaims(blobsDir, claimed)
-
-	releaseScan, ok := store.Events.TryHoldBackupScan()
-	if !ok {
-		return stats, nil
-	}
-	defer releaseScan()
-	if store.Events.HasActiveBackup() {
-		return stats, nil
-	}
-	recheckRefs, err := referencedByBackups(ctx, backupsDir, claimed)
 	if err != nil {
-		return stats, err
+		return PruneStats{}, err
 	}
-	for _, digest := range claimed {
-		if _, keep := recheckRefs[digest]; keep {
-			continue
-		}
-		path := BlobPath(blobsDir, digest)
-		if path == "" {
-			continue
-		}
-		if err := os.Remove(path); err == nil {
-			stats.RemovedFiles++
-			stats.RemovedBytes += onDisk[digest]
-		}
-	}
-	return stats, nil
+	return deleteClaimedBlobs(ctx, blobsDir, backupsDir, claimed, sizes)
 }
 
 func scanBlobsDir(blobsDir string, now time.Time) (map[string]int64, error) {

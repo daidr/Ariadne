@@ -1,42 +1,25 @@
-// Package data manages database snapshots and directory usage independently of
+// Package data manages directory usage independently of
 // the HTTP layer. Slow usage scans are shared and never hold the database writer.
 package data
 
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
-	"slices"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/daidr/Ariadne/internal/domainerr"
 	"github.com/daidr/Ariadne/internal/eventstore"
 	"github.com/daidr/Ariadne/internal/files"
 	"github.com/daidr/Ariadne/internal/fsutil"
 )
 
-const AutoBackupsKept = 7
-
-var backupName = regexp.MustCompile(`^ariadne-[0-9]{8}-[0-9]{6}(-[0-9]+)?(-auto)?\.db$`)
-
-type BackupInfo struct {
-	Name      string `json:"name"`
-	Size      int64  `json:"size"`
-	CreatedAt int64  `json:"createdAt"`
-	Auto      bool   `json:"auto"`
-}
 type Usage struct {
-	Home       string       `json:"home"`
-	Database   int64        `json:"database"`
-	Blobs      int64        `json:"blobs,omitempty"`
-	Plugins    *int64       `json:"plugins"`
-	Backups    []BackupInfo `json:"backups"`
-	BackupsDir string       `json:"backupsDir"`
+	Home     string `json:"home"`
+	Database int64  `json:"database"`
+	Blobs    int64  `json:"blobs,omitempty"`
+	Plugins  *int64 `json:"plugins"`
 }
 type Options struct {
 	Events             *eventstore.Store
@@ -53,7 +36,6 @@ type scan struct {
 }
 type Store struct {
 	options        Options
-	backupMu       sync.Mutex
 	mu             sync.Mutex
 	ctx            context.Context
 	cancel         context.CancelFunc
@@ -63,7 +45,6 @@ type Store struct {
 	bytes          *int64
 	expires        time.Time
 	generation     uint64
-	writingBackup  string
 	storage        *storageScan
 	storagePending *storageScan
 }
@@ -89,7 +70,6 @@ func New(options Options) (*Store, error) {
 	store.storage = store.readStorageCache()
 	return store, nil
 }
-func (store *Store) backupsDir() string { return filepath.Join(store.options.Home, "backups") }
 func (store *Store) blobsDir() string {
 	if dir := store.options.Events.BlobsDir(); dir != "" {
 		return dir
@@ -98,51 +78,6 @@ func (store *Store) blobsDir() string {
 		return filepath.Join(filepath.Dir(store.options.DatabasePath), "blobs")
 	}
 	return ""
-}
-func (store *Store) pruneOrphanBlobs(ctx context.Context) {
-	blobsDir := store.blobsDir()
-	if blobsDir == "" {
-		return
-	}
-	pruneCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	_, _ = (files.Store{Events: store.options.Events, BlobsDir: blobsDir}).PruneOrphanBlobs(pruneCtx, store.backupsDir())
-}
-func (store *Store) Backups() ([]BackupInfo, error) {
-	entries, err := os.ReadDir(store.backupsDir())
-	if errors.Is(err, os.ErrNotExist) {
-		return []BackupInfo{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	result := []BackupInfo{}
-	for _, entry := range entries {
-		store.mu.Lock()
-		writing := store.writingBackup
-		store.mu.Unlock()
-		if entry.Name() == writing || !backupName.MatchString(entry.Name()) {
-			continue
-		}
-		info, err := os.Stat(filepath.Join(store.backupsDir(), entry.Name()))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, BackupInfo{Name: entry.Name(), Size: info.Size(), CreatedAt: info.ModTime().UnixMilli(), Auto: strings.HasSuffix(entry.Name(), "-auto.db")})
-	}
-	slices.SortStableFunc(result, func(a, b BackupInfo) int {
-		if a.CreatedAt > b.CreatedAt {
-			return -1
-		}
-		if a.CreatedAt < b.CreatedAt {
-			return 1
-		}
-		return 0
-	})
-	return result, nil
 }
 func fileSize(path string) (int64, error) {
 	info, err := os.Stat(path)
@@ -155,10 +90,10 @@ func fileSize(path string) (int64, error) {
 	return info.Size(), nil
 }
 
-// Summary lists backups and database size (including external attachment blobs)
+// Summary reports database size (including external attachment blobs)
 // without walking managed workspace/plugin directories.
 func (store *Store) Summary() (Usage, error) {
-	result := Usage{Home: store.options.Home, BackupsDir: store.backupsDir()}
+	result := Usage{Home: store.options.Home}
 	for _, path := range []string{store.options.DatabasePath, store.options.DatabasePath + "-wal", store.options.DatabasePath + "-shm"} {
 		size, err := fileSize(path)
 		if err != nil {
@@ -172,8 +107,7 @@ func (store *Store) Summary() (Usage, error) {
 	}
 	result.Blobs = blobBytes
 	result.Database += blobBytes
-	result.Backups, err = store.Backups()
-	return result, err
+	return result, nil
 }
 
 func (store *Store) Usage(ctx context.Context) (Usage, error) {
@@ -246,139 +180,7 @@ func (store *Store) InvalidateUsage() {
 		store.storagePending.cancel()
 	}
 }
-func (store *Store) Backup(ctx context.Context, auto bool, now time.Time) (BackupInfo, error) {
-	store.backupMu.Lock()
-	defer store.backupMu.Unlock()
-	return store.backup(ctx, auto, now)
-}
-func (store *Store) backup(ctx context.Context, auto bool, now time.Time) (BackupInfo, error) {
-	if store.ctx.Err() != nil {
-		return BackupInfo{}, errors.New("data store is closed")
-	}
-	invocation, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stop := context.AfterFunc(store.ctx, cancel)
-	defer stop()
-	ctx = invocation
-	if err := os.MkdirAll(store.backupsDir(), 0700); err != nil {
-		return BackupInfo{}, err
-	}
-	tail := ".db"
-	if auto {
-		tail = "-auto.db"
-	}
-	stamp := now.UTC().Format("20060102-150405")
-	for n := 1; ; n++ {
-		name := "ariadne-" + stamp
-		if n > 1 {
-			name += fmt.Sprintf("-%d", n)
-		}
-		name += tail
-		path := filepath.Join(store.backupsDir(), name)
-		if _, err := os.Lstat(path); err == nil {
-			continue
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return BackupInfo{}, err
-		}
-		info, err := store.writeBackup(ctx, name, path, auto)
-		if errors.Is(err, os.ErrExist) {
-			continue
-		}
-		return info, err
-	}
-}
 
-func (store *Store) writeBackup(ctx context.Context, name, path string, auto bool) (BackupInfo, error) {
-	store.mu.Lock()
-	store.writingBackup = name
-	store.mu.Unlock()
-	defer func() {
-		store.mu.Lock()
-		store.writingBackup = ""
-		store.mu.Unlock()
-	}()
-	if err := store.options.Events.Backup(ctx, path); err != nil {
-		return BackupInfo{}, err
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return BackupInfo{}, err
-	}
-	return BackupInfo{Name: name, Size: info.Size(), CreatedAt: info.ModTime().UnixMilli(), Auto: auto}, nil
-}
-func (store *Store) DailyBackup(ctx context.Context, now time.Time) (*BackupInfo, error) {
-	store.backupMu.Lock()
-	defer store.backupMu.Unlock()
-	backups, err := store.Backups()
-	if err != nil {
-		return nil, err
-	}
-	daily := []BackupInfo{}
-	for _, backup := range backups {
-		if backup.Auto {
-			daily = append(daily, backup)
-		}
-	}
-	if len(daily) > 0 {
-		last := daily[0]
-		lastDay := time.UnixMilli(last.CreatedAt).In(time.Local)
-		local := now.In(time.Local)
-		sameDay := lastDay.Year() == local.Year() && lastDay.YearDay() == local.YearDay()
-		written := int64(0)
-		for _, path := range []string{store.options.DatabasePath, store.options.DatabasePath + "-wal"} {
-			info, err := os.Stat(path)
-			if err == nil {
-				written = max(written, info.ModTime().UnixMilli())
-			} else if !errors.Is(err, os.ErrNotExist) {
-				return nil, err
-			}
-		}
-		if sameDay || written <= last.CreatedAt {
-			return nil, nil
-		}
-	}
-	made, err := store.backup(ctx, true, now)
-	if err != nil {
-		return nil, err
-	}
-	backups, err = store.Backups()
-	if err != nil {
-		return nil, err
-	}
-	count := 0
-	removedAny := false
-	for _, backup := range backups {
-		if backup.Auto {
-			count++
-			if count > AutoBackupsKept {
-				if err := os.Remove(filepath.Join(store.backupsDir(), backup.Name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-					return nil, err
-				}
-				removedAny = true
-			}
-		}
-	}
-	if removedAny {
-		store.pruneOrphanBlobs(ctx)
-	}
-	return &made, nil
-}
-func (store *Store) RemoveBackup(name string) error {
-	if !backupName.MatchString(name) || filepath.Base(name) != name {
-		return domainerr.New("error.invalidBody", map[string]any{"reason": "name"})
-	}
-	store.backupMu.Lock()
-	defer store.backupMu.Unlock()
-	err := os.Remove(filepath.Join(store.backupsDir(), name))
-	if errors.Is(err, os.ErrNotExist) {
-		return domainerr.New("error.invalidBody", map[string]any{"reason": "name"})
-	}
-	if err != nil {
-		return err
-	}
-	store.pruneOrphanBlobs(store.ctx)
-	return nil
-}
 func (store *Store) Close() {
 	store.mu.Lock()
 	store.closed = true
@@ -395,8 +197,6 @@ func (store *Store) Close() {
 	if measuring != nil {
 		<-measuring.done
 	}
-	store.backupMu.Lock()
-	store.backupMu.Unlock()
 }
 func copyBytes(value *int64) *int64 {
 	if value == nil {

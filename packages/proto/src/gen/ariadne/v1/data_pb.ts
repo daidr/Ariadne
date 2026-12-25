@@ -12,41 +12,8 @@ import type { Message } from '@bufbuild/protobuf'
 export const file_ariadne_v1_data: GenFile =
   /*@__PURE__*/
   fileDesc(
-    'ChVhcmlhZG5lL3YxL2RhdGEucHJvdG8SCmFyaWFkbmUudjEiSgoKQmFja3VwSW5mbxIMCgRuYW1lGAEgASgJEgwKBHNpemUYAiABKAMSEgoKY3JlYXRlZF9hdBgDIAEoAxIMCgRhdXRvGAQgASgIIiwKE0dldERhdGFVc2FnZVJlcXVlc3QSFQoNaW5jbHVkZV9zaXplcxgBIAEoCCKWAQoUR2V0RGF0YVVzYWdlUmVzcG9uc2USDAoEaG9tZRgBIAEoCRIQCghkYXRhYmFzZRgCIAEoAxIUCgdwbHVnaW5zGAMgASgDSACIAQESJwoHYmFja3VwcxgEIAMoCzIWLmFyaWFkbmUudjEuQmFja3VwSW5mbxITCgtiYWNrdXBzX2RpchgFIAEoCUIKCghfcGx1Z2lucyKPAQoNRGlyZWN0b3J5U2l6ZRISCgVieXRlcxgBIAEoA0gAiAEBEhYKCWV4Y2x1c2l2ZRgCIAEoA0gBiAEBEiEKFHJlY2xhaW1hYmxlX2VzdGltYXRlGAMgASgDSAKIAQFCCAoGX2J5dGVzQgwKCl9leGNsdXNpdmVCFwoVX3JlY2xhaW1hYmxlX2VzdGltYXRlIoMCCg9TdG9yYWdlU25hcHNob3QSFAoHbWFuYWdlZBgBIAEoA0gAiAEBEhIKBXRvdGFsGAIgASgDSAGIAQESPQoJd29ya3RyZWVzGAMgAygLMiouYXJpYWRuZS52MS5TdG9yYWdlU25hcHNob3QuV29ya3RyZWVzRW50cnkSDwoHbG9naWNhbBgEIAEoCBITCgttZWFzdXJlZF9hdBgFIAEoAxpLCg5Xb3JrdHJlZXNFbnRyeRILCgNrZXkYASABKAkSKAoFdmFsdWUYAiABKAsyGS5hcmlhZG5lLnYxLkRpcmVjdG9yeVNpemU6AjgBQgoKCF9tYW5hZ2VkQggKBl90b3RhbCIwChlHZXRTdG9yYWdlU25hcHNob3RSZXF1ZXN0EhMKC2NhY2hlZF9vbmx5GAEgASgIIlsKGkdldFN0b3JhZ2VTbmFwc2hvdFJlc3BvbnNlEjEKB3N0b3JhZ2UYASABKAsyGy5hcmlhZG5lLnYxLlN0b3JhZ2VTbmFwc2hvdEgAiAEBQgoKCF9zdG9yYWdlIjEKIU1lYXN1cmVXb3JrdHJlZVJlY2xhaW1hYmxlUmVxdWVzdBIMCgRwYXRoGAEgASgJIkoKIk1lYXN1cmVXb3JrdHJlZVJlY2xhaW1hYmxlUmVzcG9uc2USFgoJZXhjbHVzaXZlGAEgASgDSACIAQFCDAoKX2V4Y2x1c2l2ZSIVChNDcmVhdGVCYWNrdXBSZXF1ZXN0Ij4KFENyZWF0ZUJhY2t1cFJlc3BvbnNlEiYKBmJhY2t1cBgBIAEoCzIWLmFyaWFkbmUudjEuQmFja3VwSW5mbyIjChNEZWxldGVCYWNrdXBSZXF1ZXN0EgwKBG5hbWUYASABKAkiFgoURGVsZXRlQmFja3VwUmVzcG9uc2Uy6AMKC0RhdGFTZXJ2aWNlElEKDEdldERhdGFVc2FnZRIfLmFyaWFkbmUudjEuR2V0RGF0YVVzYWdlUmVxdWVzdBogLmFyaWFkbmUudjEuR2V0RGF0YVVzYWdlUmVzcG9uc2USYwoSR2V0U3RvcmFnZVNuYXBzaG90EiUuYXJpYWRuZS52MS5HZXRTdG9yYWdlU25hcHNob3RSZXF1ZXN0GiYuYXJpYWRuZS52MS5HZXRTdG9yYWdlU25hcHNob3RSZXNwb25zZRJ7ChpNZWFzdXJlV29ya3RyZWVSZWNsYWltYWJsZRItLmFyaWFkbmUudjEuTWVhc3VyZVdvcmt0cmVlUmVjbGFpbWFibGVSZXF1ZXN0Gi4uYXJpYWRuZS52MS5NZWFzdXJlV29ya3RyZWVSZWNsYWltYWJsZVJlc3BvbnNlElEKDENyZWF0ZUJhY2t1cBIfLmFyaWFkbmUudjEuQ3JlYXRlQmFja3VwUmVxdWVzdBogLmFyaWFkbmUudjEuQ3JlYXRlQmFja3VwUmVzcG9uc2USUQoMRGVsZXRlQmFja3VwEh8uYXJpYWRuZS52MS5EZWxldGVCYWNrdXBSZXF1ZXN0GiAuYXJpYWRuZS52MS5EZWxldGVCYWNrdXBSZXNwb25zZUKmAQoOY29tLmFyaWFkbmUudjFCCURhdGFQcm90b1ABWkBnaXRodWIuY29tL2RhaWRyL0FyaWFkbmUvaW50ZXJuYWwvZ2VuL3Byb3RvL2FyaWFkbmUvdjE7YXJpYWRuZXYxogIDQVhYqgIKQXJpYWRuZS5WMcoCCkFyaWFkbmVcVjHiAhZBcmlhZG5lXFYxXEdQQk1ldGFkYXRh6gILQXJpYWRuZTo6VjFiBnByb3RvMw',
+    'ChVhcmlhZG5lL3YxL2RhdGEucHJvdG8SCmFyaWFkbmUudjEiLAoTR2V0RGF0YVVzYWdlUmVxdWVzdBIVCg1pbmNsdWRlX3NpemVzGAEgASgIInoKFEdldERhdGFVc2FnZVJlc3BvbnNlEgwKBGhvbWUYASABKAkSEAoIZGF0YWJhc2UYAiABKAMSFAoHcGx1Z2lucxgDIAEoA0gAiAEBQgoKCF9wbHVnaW5zSgQIBBAFSgQIBRAGUgdiYWNrdXBzUgtiYWNrdXBzX2RpciKPAQoNRGlyZWN0b3J5U2l6ZRISCgVieXRlcxgBIAEoA0gAiAEBEhYKCWV4Y2x1c2l2ZRgCIAEoA0gBiAEBEiEKFHJlY2xhaW1hYmxlX2VzdGltYXRlGAMgASgDSAKIAQFCCAoGX2J5dGVzQgwKCl9leGNsdXNpdmVCFwoVX3JlY2xhaW1hYmxlX2VzdGltYXRlIoMCCg9TdG9yYWdlU25hcHNob3QSFAoHbWFuYWdlZBgBIAEoA0gAiAEBEhIKBXRvdGFsGAIgASgDSAGIAQESPQoJd29ya3RyZWVzGAMgAygLMiouYXJpYWRuZS52MS5TdG9yYWdlU25hcHNob3QuV29ya3RyZWVzRW50cnkSDwoHbG9naWNhbBgEIAEoCBITCgttZWFzdXJlZF9hdBgFIAEoAxpLCg5Xb3JrdHJlZXNFbnRyeRILCgNrZXkYASABKAkSKAoFdmFsdWUYAiABKAsyGS5hcmlhZG5lLnYxLkRpcmVjdG9yeVNpemU6AjgBQgoKCF9tYW5hZ2VkQggKBl90b3RhbCIwChlHZXRTdG9yYWdlU25hcHNob3RSZXF1ZXN0EhMKC2NhY2hlZF9vbmx5GAEgASgIIlsKGkdldFN0b3JhZ2VTbmFwc2hvdFJlc3BvbnNlEjEKB3N0b3JhZ2UYASABKAsyGy5hcmlhZG5lLnYxLlN0b3JhZ2VTbmFwc2hvdEgAiAEBQgoKCF9zdG9yYWdlIjEKIU1lYXN1cmVXb3JrdHJlZVJlY2xhaW1hYmxlUmVxdWVzdBIMCgRwYXRoGAEgASgJIkoKIk1lYXN1cmVXb3JrdHJlZVJlY2xhaW1hYmxlUmVzcG9uc2USFgoJZXhjbHVzaXZlGAEgASgDSACIAQFCDAoKX2V4Y2x1c2l2ZTLCAgoLRGF0YVNlcnZpY2USUQoMR2V0RGF0YVVzYWdlEh8uYXJpYWRuZS52MS5HZXREYXRhVXNhZ2VSZXF1ZXN0GiAuYXJpYWRuZS52MS5HZXREYXRhVXNhZ2VSZXNwb25zZRJjChJHZXRTdG9yYWdlU25hcHNob3QSJS5hcmlhZG5lLnYxLkdldFN0b3JhZ2VTbmFwc2hvdFJlcXVlc3QaJi5hcmlhZG5lLnYxLkdldFN0b3JhZ2VTbmFwc2hvdFJlc3BvbnNlEnsKGk1lYXN1cmVXb3JrdHJlZVJlY2xhaW1hYmxlEi0uYXJpYWRuZS52MS5NZWFzdXJlV29ya3RyZWVSZWNsYWltYWJsZVJlcXVlc3QaLi5hcmlhZG5lLnYxLk1lYXN1cmVXb3JrdHJlZVJlY2xhaW1hYmxlUmVzcG9uc2VCpgEKDmNvbS5hcmlhZG5lLnYxQglEYXRhUHJvdG9QAVpAZ2l0aHViLmNvbS9kYWlkci9BcmlhZG5lL2ludGVybmFsL2dlbi9wcm90by9hcmlhZG5lL3YxO2FyaWFkbmV2MaICA0FYWKoCCkFyaWFkbmUuVjHKAgpBcmlhZG5lXFYx4gIWQXJpYWRuZVxWMVxHUEJNZXRhZGF0YeoCC0FyaWFkbmU6OlYxYgZwcm90bzM',
   )
-
-/**
- * @generated from message ariadne.v1.BackupInfo
- */
-export type BackupInfo = Message<'ariadne.v1.BackupInfo'> & {
-  /**
-   * @generated from field: string name = 1;
-   */
-  name: string
-
-  /**
-   * @generated from field: int64 size = 2;
-   */
-  size: bigint
-
-  /**
-   * @generated from field: int64 created_at = 3;
-   */
-  createdAt: bigint
-
-  /**
-   * @generated from field: bool auto = 4;
-   */
-  auto: boolean
-}
-
-/**
- * Describes the message ariadne.v1.BackupInfo.
- * Use `create(BackupInfoSchema)` to create a new message.
- */
-export const BackupInfoSchema: GenMessage<BackupInfo> =
-  /*@__PURE__*/
-  messageDesc(file_ariadne_v1_data, 0)
 
 /**
  * @generated from message ariadne.v1.GetDataUsageRequest
@@ -64,7 +31,7 @@ export type GetDataUsageRequest = Message<'ariadne.v1.GetDataUsageRequest'> & {
  */
 export const GetDataUsageRequestSchema: GenMessage<GetDataUsageRequest> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_data, 1)
+  messageDesc(file_ariadne_v1_data, 0)
 
 /**
  * @generated from message ariadne.v1.GetDataUsageResponse
@@ -84,16 +51,6 @@ export type GetDataUsageResponse = Message<'ariadne.v1.GetDataUsageResponse'> & 
    * @generated from field: optional int64 plugins = 3;
    */
   plugins?: bigint | undefined
-
-  /**
-   * @generated from field: repeated ariadne.v1.BackupInfo backups = 4;
-   */
-  backups: BackupInfo[]
-
-  /**
-   * @generated from field: string backups_dir = 5;
-   */
-  backupsDir: string
 }
 
 /**
@@ -102,7 +59,7 @@ export type GetDataUsageResponse = Message<'ariadne.v1.GetDataUsageResponse'> & 
  */
 export const GetDataUsageResponseSchema: GenMessage<GetDataUsageResponse> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_data, 2)
+  messageDesc(file_ariadne_v1_data, 1)
 
 /**
  * @generated from message ariadne.v1.DirectorySize
@@ -130,7 +87,7 @@ export type DirectorySize = Message<'ariadne.v1.DirectorySize'> & {
  */
 export const DirectorySizeSchema: GenMessage<DirectorySize> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_data, 3)
+  messageDesc(file_ariadne_v1_data, 2)
 
 /**
  * @generated from message ariadne.v1.StorageSnapshot
@@ -168,7 +125,7 @@ export type StorageSnapshot = Message<'ariadne.v1.StorageSnapshot'> & {
  */
 export const StorageSnapshotSchema: GenMessage<StorageSnapshot> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_data, 4)
+  messageDesc(file_ariadne_v1_data, 3)
 
 /**
  * @generated from message ariadne.v1.GetStorageSnapshotRequest
@@ -186,7 +143,7 @@ export type GetStorageSnapshotRequest = Message<'ariadne.v1.GetStorageSnapshotRe
  */
 export const GetStorageSnapshotRequestSchema: GenMessage<GetStorageSnapshotRequest> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_data, 5)
+  messageDesc(file_ariadne_v1_data, 4)
 
 /**
  * @generated from message ariadne.v1.GetStorageSnapshotResponse
@@ -204,7 +161,7 @@ export type GetStorageSnapshotResponse = Message<'ariadne.v1.GetStorageSnapshotR
  */
 export const GetStorageSnapshotResponseSchema: GenMessage<GetStorageSnapshotResponse> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_data, 6)
+  messageDesc(file_ariadne_v1_data, 5)
 
 /**
  * @generated from message ariadne.v1.MeasureWorktreeReclaimableRequest
@@ -223,7 +180,7 @@ export type MeasureWorktreeReclaimableRequest =
  */
 export const MeasureWorktreeReclaimableRequestSchema: GenMessage<MeasureWorktreeReclaimableRequest> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_data, 7)
+  messageDesc(file_ariadne_v1_data, 6)
 
 /**
  * @generated from message ariadne.v1.MeasureWorktreeReclaimableResponse
@@ -242,72 +199,10 @@ export type MeasureWorktreeReclaimableResponse =
  */
 export const MeasureWorktreeReclaimableResponseSchema: GenMessage<MeasureWorktreeReclaimableResponse> =
   /*@__PURE__*/
-  messageDesc(file_ariadne_v1_data, 8)
+  messageDesc(file_ariadne_v1_data, 7)
 
 /**
- * @generated from message ariadne.v1.CreateBackupRequest
- */
-export type CreateBackupRequest = Message<'ariadne.v1.CreateBackupRequest'> & {}
-
-/**
- * Describes the message ariadne.v1.CreateBackupRequest.
- * Use `create(CreateBackupRequestSchema)` to create a new message.
- */
-export const CreateBackupRequestSchema: GenMessage<CreateBackupRequest> =
-  /*@__PURE__*/
-  messageDesc(file_ariadne_v1_data, 9)
-
-/**
- * @generated from message ariadne.v1.CreateBackupResponse
- */
-export type CreateBackupResponse = Message<'ariadne.v1.CreateBackupResponse'> & {
-  /**
-   * @generated from field: ariadne.v1.BackupInfo backup = 1;
-   */
-  backup?: BackupInfo | undefined
-}
-
-/**
- * Describes the message ariadne.v1.CreateBackupResponse.
- * Use `create(CreateBackupResponseSchema)` to create a new message.
- */
-export const CreateBackupResponseSchema: GenMessage<CreateBackupResponse> =
-  /*@__PURE__*/
-  messageDesc(file_ariadne_v1_data, 10)
-
-/**
- * @generated from message ariadne.v1.DeleteBackupRequest
- */
-export type DeleteBackupRequest = Message<'ariadne.v1.DeleteBackupRequest'> & {
-  /**
-   * @generated from field: string name = 1;
-   */
-  name: string
-}
-
-/**
- * Describes the message ariadne.v1.DeleteBackupRequest.
- * Use `create(DeleteBackupRequestSchema)` to create a new message.
- */
-export const DeleteBackupRequestSchema: GenMessage<DeleteBackupRequest> =
-  /*@__PURE__*/
-  messageDesc(file_ariadne_v1_data, 11)
-
-/**
- * @generated from message ariadne.v1.DeleteBackupResponse
- */
-export type DeleteBackupResponse = Message<'ariadne.v1.DeleteBackupResponse'> & {}
-
-/**
- * Describes the message ariadne.v1.DeleteBackupResponse.
- * Use `create(DeleteBackupResponseSchema)` to create a new message.
- */
-export const DeleteBackupResponseSchema: GenMessage<DeleteBackupResponse> =
-  /*@__PURE__*/
-  messageDesc(file_ariadne_v1_data, 12)
-
-/**
- * DataService manages Ariadne data directory usage, storage measurements, and database backups.
+ * DataService manages Ariadne data directory usage and storage measurements.
  *
  * @generated from service ariadne.v1.DataService
  */
@@ -335,21 +230,5 @@ export const DataService: GenService<{
     methodKind: 'unary'
     input: typeof MeasureWorktreeReclaimableRequestSchema
     output: typeof MeasureWorktreeReclaimableResponseSchema
-  }
-  /**
-   * @generated from rpc ariadne.v1.DataService.CreateBackup
-   */
-  createBackup: {
-    methodKind: 'unary'
-    input: typeof CreateBackupRequestSchema
-    output: typeof CreateBackupResponseSchema
-  }
-  /**
-   * @generated from rpc ariadne.v1.DataService.DeleteBackup
-   */
-  deleteBackup: {
-    methodKind: 'unary'
-    input: typeof DeleteBackupRequestSchema
-    output: typeof DeleteBackupResponseSchema
   }
 }> = /*@__PURE__*/ serviceDesc(file_ariadne_v1_data, 0)

@@ -487,7 +487,7 @@ func (repo *Repository) DeleteProject(ctx context.Context, projectID string) err
 					delete(repo.issueWrites, id)
 				}
 			}
-			if blobsDir != "" && len(unreferenced) > 0 && !repo.Store.HasActiveBackup() {
+			if blobsDir != "" && len(unreferenced) > 0 {
 				claimedBlobs = files.ClaimUnpinnedForDeletion(blobsDir, unreferenced)
 			}
 		})
@@ -497,15 +497,9 @@ func (repo *Repository) DeleteProject(ctx context.Context, projectID string) err
 		return err
 	}
 	if len(claimedBlobs) > 0 {
-		releaseScan, ok := repo.Store.TryHoldBackupScan()
-		if !ok {
-			files.ReleaseDeletionClaims(blobsDir, claimedBlobs)
-		} else {
-			defer releaseScan()
-			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-			defer cancel()
-			_ = files.DeleteClaimedBlobs(cleanupCtx, blobsDir, repo.backupsDir(), claimedBlobs)
-		}
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		_ = files.DeleteClaimedBlobs(cleanupCtx, blobsDir, repo.backupsDir(), claimedBlobs)
 	}
 	return nil
 }

@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { DouAutocomplete, DouPopconfirm, DouSegmentedControl } from 'dou-ui'
+import { DouAutocomplete, DouSegmentedControl } from 'dou-ui'
 import { afterEach, expect, test, vi } from 'vitest'
-import { api, DEFAULT_KEYS, type DataUsage, type InputSettings } from '../api'
+import { api, DEFAULT_KEYS, type InputSettings } from '../api'
+import { formatBytes } from '../bytes'
 import { state } from '../store'
 import DataSettings from './DataSettings.vue'
 import DirectoryInput from './DirectoryInput.vue'
@@ -32,34 +33,18 @@ test('initial settings arriving late preserve the edited shortcut and snippet', 
   expect((panel.get('.snippet input').element as HTMLInputElement).value).toBe('review')
 })
 
-function usage(...names: string[]): DataUsage {
-  return {
+test('data settings show disk usage without requesting a plugin scan', async () => {
+  const getUsage = vi.spyOn(api, 'getDataUsage').mockResolvedValue({
     home: '/data',
-    database: 1,
+    database: 4096,
     plugins: null,
-    backupsDir: '/backups',
-    backups: names.map((name) => ({ name, size: 10, auto: false, createdAt: 1000 })),
-  }
-}
-
-test('an older backup refresh cannot bring a deleted backup back', async () => {
-  const older = Promise.withResolvers<DataUsage>()
-  vi.spyOn(api, 'getDataUsage')
-    .mockResolvedValueOnce(usage('X.db'))
-    .mockReturnValueOnce(older.promise)
-    .mockResolvedValueOnce(usage('Y.db'))
-  vi.spyOn(api, 'backupData').mockResolvedValue({ backup: usage('Y.db').backups[0]! })
-  vi.spyOn(api, 'removeBackup').mockResolvedValue(undefined)
+  })
   wrapper = mount(DataSettings, { props: { storage: null, measuring: false } })
   await flushPromises()
-  await wrapper.get('.data-head button').trigger('click')
-  await flushPromises()
-  wrapper.getComponent(DouPopconfirm).vm.$emit('confirm')
-  await flushPromises()
-  expect(wrapper.text()).toContain('Y.db')
-  older.resolve(usage('X.db', 'Y.db'))
-  await flushPromises()
-  expect(wrapper.text()).not.toContain('X.db')
+  expect(getUsage).toHaveBeenCalledWith(false, expect.any(AbortSignal))
+  expect(wrapper.text()).toContain('/data')
+  expect(wrapper.text()).toContain(formatBytes(4096))
+  expect(wrapper.find('button').exists()).toBe(false)
 })
 
 test.each(['success', 'failure'])(
