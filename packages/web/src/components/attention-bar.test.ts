@@ -235,6 +235,25 @@ describe('Cross-project AttentionBar', () => {
     vi.restoreAllMocks()
   })
 
+  test('keeps the count separate from the button label and returns to a bell at zero', async () => {
+    const trigger = mountWithProvider(AttentionBar).get('button.attention-trigger')
+    for (const [count, text] of [
+      [2, '2'],
+      [12, '12'],
+      [100, '99+'],
+    ] as const) {
+      state.projects = [makeProjectSummary('prj_alpha', 'Alpha', count)]
+      await nextTick()
+      expect(trigger.get('.dou-button__label').text()).toBe(t('attention.title'))
+      expect(trigger.get('.dou-button__icon .dou-badge__mark').text()).toBe(text)
+    }
+
+    state.projects = [makeProjectSummary('prj_alpha', 'Alpha')]
+    await nextTick()
+    expect(trigger.text()).toBe('')
+    expect(trigger.find('svg').exists()).toBe(true)
+  })
+
   test('stays visible in WorkspaceHeader with total count even on start screen and mobile projects view', () => {
     state.currentId = null
     state.detail = null
