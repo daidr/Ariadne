@@ -2021,6 +2021,18 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
   line-height: 1.75;
 }
 
+/* Limit prose, not the message: tables, code and images can use the full column. */
+.conversation-list
+  :deep(
+    .dou-markdown
+      > :where(p, ul, ol, blockquote):not(
+        :has(.dou-markdown__table, .dou-markdown__code, .message-image)
+      )
+  ) {
+  box-sizing: border-box;
+  max-inline-size: 40em;
+}
+
 .conversation-list :deep(.dou-markdown :where(h1, h2, h3, h4, h5, h6)) {
   margin-block: 0;
   line-height: 1.45;

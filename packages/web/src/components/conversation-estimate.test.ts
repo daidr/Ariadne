@@ -138,6 +138,27 @@ describe('estimateConversationEntrySize', () => {
     expect(mobile).toBeGreaterThan(desktop)
   })
 
+  test('only caps the reading width of markdown prose on wide screens', () => {
+    const text = '字'.repeat(100)
+    const wide = context({ viewportWidth: 1200 })
+    const capped = context({ viewportWidth: 40 * 14 + 2 * 16 }) // 40em plus gutters
+    const mobile = context({ viewportWidth: 390 })
+
+    for (const content of [text, `- ${text}`, `1. ${text}`, `> ${text}`]) {
+      const reply = messageEntry(makeMessage({ content }))
+      const height = estimateConversationEntrySize(reply, capped)
+      expect(estimateConversationEntrySize(reply, wide)).toBe(height)
+      expect(estimateConversationEntrySize(reply, mobile)).toBeGreaterThan(height)
+    }
+    const user = messageEntry(makeMessage({ content: text, author: 'user' }))
+    const heading = messageEntry(makeMessage({ content: `# ${text}` }))
+    for (const entry of [user, heading]) {
+      expect(estimateConversationEntrySize(entry, wide)).toBeLessThan(
+        estimateConversationEntrySize(entry, capped),
+      )
+    }
+  })
+
   test('accounts for markers, structured blocks, ask blocks, attachments, changes, reactions, todo, and activity', () => {
     const base = makeMessage({ id: 'msg_rich', content: '请确认以下图表与步骤。' })
     const plain = estimateConversationEntrySize(messageEntry(base), context())

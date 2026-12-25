@@ -46,6 +46,7 @@ const SINGLE_LINE_NOTICE_HEIGHT = 22
 const USER_LINE_HEIGHT = 22.4 // 14px * 1.6
 const USER_BUBBLE_PADDING_Y = 16
 const USER_BUBBLE_PADDING_X = 28
+const MARKDOWN_PROSE_WIDTH = 40 * 14 // ConversationPanel caps prose at 40em
 const MARKDOWN_LINE_HEIGHT = 24.5 // 14px * 1.75
 const MARKDOWN_GAP = 13 // ~0.95em at 14px
 const CODE_LINE_HEIGHT = 22 // 13px * 1.7
@@ -99,6 +100,7 @@ function estimatePlainTextHeight(text: string, maxWidth: number, lineHeight: num
 }
 
 function estimateMarkdownHeight(text: string, contentWidth: number): number {
+  const proseWidth = Math.min(contentWidth, MARKDOWN_PROSE_WIDTH)
   let height = 0
   let blocks = 0
   let inCode = false
@@ -176,7 +178,7 @@ function estimateMarkdownHeight(text: string, contentWidth: number): number {
 
     // Bullet or ordered list item
     if (/^(?:[-*+]\s|\d+\.\s)/.test(trimmed)) {
-      const listWidth = Math.max(180, contentWidth - 22)
+      const listWidth = Math.max(180, proseWidth - 22)
       const lines = wrappedLines(trimmed, 2, trimmed.length, listWidth)
       height += lines * MARKDOWN_LINE_HEIGHT + (inList ? 7 : 0)
       if (!inList) {
@@ -196,12 +198,7 @@ function estimateMarkdownHeight(text: string, contentWidth: number): number {
 
     // Regular paragraph or blockquote line
     const quoteIndent = trimmed.startsWith('>') ? 18 : 0
-    const lines = wrappedLines(
-      trimmed,
-      0,
-      trimmed.length,
-      Math.max(180, contentWidth - quoteIndent),
-    )
+    const lines = wrappedLines(trimmed, 0, trimmed.length, Math.max(180, proseWidth - quoteIndent))
     height += lines * MARKDOWN_LINE_HEIGHT
     blocks++
   }
