@@ -101,12 +101,7 @@ const lines = computed(() => {
         open ? t('notice.feedback.hide') : t('notice.feedback.show')
       }}</DouLink>
     </component>
-    <DouText
-      v-if="notice.done && notice.summary"
-      variant="tertiary"
-      size="sm"
-      class="feedback-summary"
-    >
+    <DouText v-if="notice.done && notice.summary" variant="tertiary" size="sm">
       {{ notice.summary }}
     </DouText>
     <ul v-if="open" class="feedback-items">
@@ -123,14 +118,11 @@ const lines = computed(() => {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .feedback-toggle {
   margin-left: 8px;
-}
-
-.feedback-summary {
-  overflow-wrap: anywhere;
 }
 
 .feedback-items {
