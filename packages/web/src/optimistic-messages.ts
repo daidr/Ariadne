@@ -27,9 +27,8 @@ export function optimisticAttachmentsOf(
 ): Attachment[] {
   if (options?.attachments?.length) return [...options.attachments]
   return (extras.attachments ?? []).map((file) => ({
-    fileId: file.fileId,
-    name: file.name,
-    mime: 'text/plain' as FileType,
+    ...file,
+    mime: (file.browserNote ? 'image/jpeg' : 'text/plain') as FileType,
     size: 0,
   }))
 }
@@ -83,7 +82,24 @@ export function nextOptimisticTimestamp(
 
 function attachmentsMatch(a: readonly Attachment[], b: readonly Attachment[]): boolean {
   if (a.length !== b.length) return false
-  return a.every((file, index) => file.fileId === b[index]?.fileId)
+  return a.every((file, index) => {
+    const other = b[index]
+    if (!other || file.fileId !== other.fileId) return false
+    const x = file.browserNote
+    const y = other.browserNote
+    if (!x || !y) return x === y
+    return (
+      x.url === y.url &&
+      x.note === y.note &&
+      x.width === y.width &&
+      x.height === y.height &&
+      x.rect.x === y.rect.x &&
+      x.rect.y === y.rect.y &&
+      x.rect.w === y.rect.w &&
+      x.rect.h === y.rect.h &&
+      (x.rect.tag ?? '') === (y.rect.tag ?? '')
+    )
+  })
 }
 
 function commentsMatch(a: readonly LineComment[], b: readonly LineComment[]): boolean {
@@ -110,6 +126,7 @@ function matchesServerMessage(pending: PendingUserMessage, candidate: MessageVie
       const other = candidate.excerpts?.[i]
       return (
         e.messageId === other?.messageId &&
+        e.webUrl === other.webUrl &&
         e.citeId === other.citeId &&
         e.text === other.text &&
         e.note === other.note &&

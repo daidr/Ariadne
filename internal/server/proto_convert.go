@@ -1022,12 +1022,19 @@ func toProtoAttachments(raw any) []*ariadnev1.MessageAttachment {
 		if m == nil {
 			continue
 		}
-		out = append(out, &ariadnev1.MessageAttachment{
+		file := &ariadnev1.MessageAttachment{
 			FileId: protoStr(m["fileId"]),
 			Name:   protoStr(m["name"]),
 			Mime:   protoStr(m["mime"]),
 			Size:   protoInt64(m["size"]),
-		})
+		}
+		if n := core.ReadBrowserNote(m["browserNote"]); n != nil {
+			file.BrowserNote = &ariadnev1.BrowserNote{
+				Url: n.URL, Width: uint32(n.Width), Height: uint32(n.Height), Note: n.Note,
+				Rect: &ariadnev1.BrowserNote_Rect{X: n.X, Y: n.Y, W: n.W, H: n.H, Tag: n.Tag},
+			}
+		}
+		out = append(out, file)
 	}
 	return out
 }
@@ -1165,6 +1172,7 @@ func toProtoExcerpts(raw any) []*ariadnev1.MessageExcerpt {
 	for _, entry := range protoSlice(raw) {
 		m := protoMap(entry)
 		out = append(out, &ariadnev1.MessageExcerpt{
+			WebUrl:    protoStr(m["webUrl"]),
 			MessageId: protoStr(m["messageId"]), ConversationId: protoStr(m["conversationId"]), CiteId: protoStr(m["citeId"]),
 			Author: protoStr(m["author"]), Text: protoStr(m["text"]), Note: protoStr(m["note"]),
 			Offset: protoInt32(m["offset"]), EditedAt: protoInt64(m["editedAt"]),

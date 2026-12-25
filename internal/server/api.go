@@ -16,6 +16,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/daidr/Ariadne/internal/background"
+	"github.com/daidr/Ariadne/internal/browser"
 	"github.com/daidr/Ariadne/internal/collab"
 	"github.com/daidr/Ariadne/internal/core"
 	"github.com/daidr/Ariadne/internal/dashboard"
@@ -43,6 +44,7 @@ import (
 )
 
 type Options struct {
+	Browser          *browser.Pages
 	Repository       *core.Repository
 	Token            string
 	Version          string
@@ -81,6 +83,7 @@ type Options struct {
 	ServiceControl   *service.Controller
 }
 type API struct {
+	media         mediaHub
 	options       Options
 	auth          httpauth.Auth
 	files         files.Store
@@ -178,6 +181,10 @@ func New(options Options) (*API, error) {
 	api.add("GET", "/api/health", func(*http.Request) (any, int, error) { return object{"ok": true}, 200, nil })
 	api.registerWrites()
 	api.registerArtifacts()
+	api.addRaw("GET", "/api/conversations/:conversationId/browser", api.liveBrowser)
+	api.addRaw("GET", "/api/conversations/:conversationId/browser/devtools", api.devToolsAssets)
+	api.addRaw("GET", "/api/conversations/:conversationId/browser/devtools/{asset...}", api.devToolsAssets)
+	api.addRaw("GET", "/api/conversations/:conversationId/browser/debug/:tabId", api.debugBrowser)
 	api.registerData()
 	api.registerProjectRPC()
 	api.registerPlanRPC()
@@ -210,6 +217,7 @@ func New(options Options) (*API, error) {
 func (api *API) ServeHTTP(w http.ResponseWriter, r *http.Request) { api.handler.ServeHTTP(w, r) }
 func (api *API) Close() {
 	api.closeOnce.Do(func() {
+		api.media.close()
 		api.deletionMu.Lock()
 		api.deleteClosed = true
 		api.deleteCancel()

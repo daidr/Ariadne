@@ -12,6 +12,7 @@ import type {
   DraftUpdate,
   ReplyDraft,
   BackgroundUpdate,
+  Attachment,
   BackgroundView,
   MessageView,
   MessageExcerpt,
@@ -1458,7 +1459,8 @@ export const api = {
         mentions: (extras.mentions ?? []).map(toProtoMentionInput),
         comments: (extras.comments ?? []).map(toProtoLineComment),
         excerpts: extras.excerpts?.map(
-          ({ messageId, citeId, text, note, offset, editedAt, linkLabels }) => ({
+          ({ messageId, citeId, text, note, offset, editedAt, linkLabels, webUrl }) => ({
+            webUrl,
             messageId,
             citeId,
             text,
@@ -1961,7 +1963,7 @@ export const api = {
 /** What a message carries besides its text. */
 export interface MessageExtras {
   excerpts?: MessageExcerpt[]
-  attachments?: { fileId: string; name: string }[]
+  attachments?: Pick<Attachment, 'fileId' | 'name' | 'browserNote'>[]
   mentions?: MentionInput[]
   comments?: LineComment[]
 }

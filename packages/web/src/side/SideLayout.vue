@@ -11,6 +11,7 @@ import {
 } from 'dou-ui'
 import {
   FileDiffIcon,
+  GlobeIcon,
   LayoutColumnsIcon,
   LayoutRowsIcon,
   MaximizeIcon,
@@ -42,6 +43,7 @@ import {
   threadsById,
 } from '../store'
 import { sideDock } from './dock'
+import { useTabReveal } from './tab-reveal'
 import * as side from './layout'
 import type { PaneKey } from './layout'
 import { MIN_HEIGHT, MIN_WIDTH } from './sizes'
@@ -70,6 +72,7 @@ const artifactById = computed(() => new Map(state.artifacts.map((a) => [a.id, a]
 function viewLabel(key: PaneKey): { label: string; icon: Component } | null {
   const view = side.viewOf(key)
   if (!view) return null
+  if (view.kind === 'browser') return { label: t('browser.title'), icon: GlobeIcon }
   if (view.kind === 'artifact') {
     const artifact = artifactById.value.get(view.id)
     return { label: artifact?.title ?? '', icon: kindIcon[artifact?.kind ?? 'document'] }
@@ -142,6 +145,16 @@ watch(activeThreadId, (threadId) => {
 const groups = computed(() => side.groupsOf(state.side.root))
 const compactGroup = computed(() => side.compactGroup(state.side))
 const dockRoot = computed(() => (props.compact ? compactGroup.value : state.side.root))
+const layout = useTemplateRef<HTMLElement>('layout')
+useTabReveal(
+  () =>
+    dockRoot.value.type === 'group' && props.active
+      ? layout.value?.querySelector<HTMLElement>('.dou-tabs__list')
+      : null,
+  () => (dockRoot.value.type === 'group' ? dockRoot.value.active : undefined),
+  () => (dockRoot.value.type === 'group' ? dockRoot.value.tabs.length : undefined),
+  '[aria-selected="true"]',
+)
 const railTabs = computed(() => {
   const edge = props.duoRailVisible ? side.rightEdgeGroups(dockRoot.value) : []
   return new Set(edge.flatMap((group) => group.tabs))
@@ -172,7 +185,7 @@ function bring(group: DockGroup, key: side.ListKey) {
 </script>
 
 <template>
-  <div class="side-layout">
+  <div ref="layout" class="side-layout" :class="{ compact }">
     <DouDock
       ref="dock"
       :model-value="dockRoot"
@@ -215,6 +228,7 @@ function bring(group: DockGroup, key: side.ListKey) {
         <OpenedView
           v-else-if="openedViewOf(value as PaneKey)"
           :view="openedViewOf(value as PaneKey)!"
+          :active="props.active && (!compact || value === compactGroup.active)"
           place="side"
         />
       </template>
@@ -312,6 +326,17 @@ function bring(group: DockGroup, key: side.ListKey) {
   --dou-dock-group-padding-bottom: 0px;
   --dou-dock-panel-gap: 0px;
   --dou-tabs-tab-max-width: 20em;
+}
+
+.compact .side-dock :deep(.dou-dock__group > .dou-tabs > .dou-tabs__header .dou-tabs__list) {
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+}
+.compact
+  .side-dock
+  :deep(.dou-dock__group > .dou-tabs > .dou-tabs__header .dou-tabs__list > .dou-tabs__tab) {
+  flex-shrink: 1;
+  min-width: min(8em, 100%);
 }
 
 /* An empty action slot should not reserve a flex gap for the divider alone. */

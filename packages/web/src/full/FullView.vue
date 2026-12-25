@@ -8,6 +8,7 @@ import { t } from '../i18n'
 import { foldLayoutKey } from '../pwa'
 import { closeFull, state, threadsById } from '../store'
 import OpenedView from './OpenedView.vue'
+import { usePhoneLayout } from '../browser/phone'
 
 const props = defineProps<{ compact?: boolean; duoRailVisible?: boolean }>()
 
@@ -31,6 +32,7 @@ const effectiveSplit = computed({
 })
 
 const full = computed(() => state.full)
+const phone = usePhoneLayout()
 const threadId = computed(() =>
   full.value?.threadId && threadsById.value.has(full.value.threadId) ? full.value.threadId : null,
 )
@@ -40,6 +42,7 @@ const thread = computed(() =>
 const label = computed(() => {
   const view = full.value?.view
   if (!view) return ''
+  if (view.kind === 'browser') return t('browser.title')
   if (view.kind === 'artifact') return state.artifacts.find((a) => a.id === view.id)?.title ?? ''
   const owner = threadsById.value.get(view.threadId)
   return owner ? t('view.changesOf', { title: owner.title }) : ''
@@ -58,7 +61,7 @@ const label = computed(() => {
   >
     <div v-if="full" class="full-shell">
       <DouSplitter
-        v-if="threadId && !compact"
+        v-if="threadId && !compact && !(phone && full.view.kind === 'browser')"
         v-model="effectiveSplit"
         :min="40"
         :max="80"

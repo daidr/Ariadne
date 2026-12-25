@@ -98,3 +98,30 @@ func TestBearerHeaderWinsAndEmptyHeaderCannotUseFileSession(t *testing.T) {
 		t.Fatal("cookie exposed token")
 	}
 }
+
+func TestDevToolsCookieOnlyGrantsConversationAssets(t *testing.T) {
+	auth := Auth{Token: "test"}
+	const base = "http://localhost:7428/api/conversations/thread/browser"
+	cookie := auth.DevToolsCookie(httptest.NewRequest("GET", base+"/devtools", nil))
+	for _, tc := range []struct {
+		url string
+		ok  bool
+	}{
+		{base + "/devtools/entrypoints/devtools_app/devtools_app.js", true},
+		{base + "/devtools", false},
+		{base + "/debug/abc", false},
+		{base, false},
+		{"http://localhost:7428/api/conversations/other/browser/devtools/panel.html", false},
+		{"http://localhost:7428/api/files/fil_abc", false},
+	} {
+		req := httptest.NewRequest("GET", tc.url, nil)
+		req.AddCookie(cookie)
+		if auth.Authorized(req) != tc.ok {
+			t.Error(tc.url)
+		}
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		if auth.Authorized(req) {
+			t.Error("cross site", tc.url)
+		}
+	}
+}

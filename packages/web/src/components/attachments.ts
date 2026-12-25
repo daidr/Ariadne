@@ -1,4 +1,10 @@
-import { IMAGE_TYPES, type Attachment, type FileType, type ImageType } from '@ariadne/core'
+import {
+  IMAGE_TYPES,
+  type Attachment,
+  type BrowserNote,
+  type FileType,
+  type ImageType,
+} from '@ariadne/core'
 import type { ChatAttachment } from 'dou-ui'
 import { onBeforeUnmount, ref, type Ref } from 'vue'
 import { api } from '../api'
@@ -7,6 +13,7 @@ import { report } from '../store'
 /** A file in the input, while it uploads and once it is stored. */
 export interface Draft extends ChatAttachment {
   fileId?: string
+  browserNote?: BrowserNote
 }
 
 /** What models take at most, as `MAX_MODEL_IMAGE_BYTES` in core says. */
@@ -96,11 +103,12 @@ export function useAttachments(
     }
   }
 
-  function add(list: Iterable<File>) {
+  function add(list: Iterable<File>, browserNote?: BrowserNote) {
     for (const file of list) {
       const draft: Draft = {
         uid: `a${Date.now().toString(36)}${next++}`,
         name: file.name || 'file',
+        ...(browserNote && { browserNote }),
         size: file.size,
         type: file.type,
         status: 'running',
@@ -118,23 +126,26 @@ export function useAttachments(
   function take() {
     const taken = files.value
     files.value = []
+    const previews = taken.flatMap((file): Attachment[] =>
+      file.fileId
+        ? [
+            {
+              fileId: file.fileId,
+              name: file.name,
+              mime: (file.type || 'text/plain') as FileType,
+              size: file.size ?? 0,
+              ...(file.browserNote && { browserNote: file.browserNote }),
+            },
+          ]
+        : [],
+    )
     return {
-      attachments: taken.flatMap((file) =>
-        file.fileId ? [{ fileId: file.fileId, name: file.name }] : [],
-      ),
-      /** Uploaded attachment metadata for immediate display on an optimistic message. */
-      previews: taken.flatMap((file): Attachment[] =>
-        file.fileId
-          ? [
-              {
-                fileId: file.fileId,
-                name: file.name,
-                mime: (file.type || 'text/plain') as FileType,
-                size: file.size ?? 0,
-              },
-            ]
-          : [],
-      ),
+      attachments: previews.map(({ fileId, name, browserNote }) => ({
+        fileId,
+        name,
+        ...(browserNote && { browserNote }),
+      })),
+      previews,
       /** Sent: let go of their previews. Not sent: back in the list for another try. */
       settle(sent: boolean) {
         if (sent) taken.forEach(release)
@@ -148,12 +159,13 @@ export function useAttachments(
 }
 
 /** A sent message's files, as the attachment list shows them. */
-export function shownAttachments(attachments: Attachment[]): ChatAttachment[] {
+export function shownAttachments(attachments: Attachment[]): Draft[] {
   return attachments.map((file) => ({
     uid: file.fileId,
     name: file.name,
     size: file.size,
     type: file.mime,
+    ...(file.browserNote && { browserNote: file.browserNote }),
     ...(isInlineImage(file.mime) ? { url: `/api/files/${file.fileId}` } : {}),
   }))
 }

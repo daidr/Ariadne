@@ -265,11 +265,13 @@ message MessageAttachment {
   string name = 2;
   string mime = 3;
   int64 size = 4 [jstype = JS_NUMBER];
+  BrowserNote browser_note = 5;
 }
 
 message AttachmentInput {
   string file_id = 1;
   string name = 2;
+  BrowserNote browser_note = 3;
 }
 
 message ThreadMention {
@@ -1049,4 +1051,22 @@ message MessageExcerpt {
   string conversation_id = 8;
   // Input only: original bare URL -> rendered label for shortened PR/issue links.
   map<string, string> link_labels = 9;
+  // User-selected web text has a URL instead of a message source.
+  string web_url = 10;
+}
+
+// Coordinates refer to the captured viewport, independent of the stored image scale.
+message BrowserNote {
+  message Rect {
+    double x = 1;
+    double y = 2;
+    double w = 3;
+    double h = 4;
+    string tag = 5;
+  }
+  string url = 1;
+  uint32 width = 2;
+  uint32 height = 3;
+  Rect rect = 4;
+  string note = 5;
 }

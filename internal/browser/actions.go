@@ -29,6 +29,12 @@ const (
 )
 
 type Action struct {
+	DPR                                               float64
+	Touch, Mobile                                     bool
+	TabID                                             string
+	X, Y, DeltaX, DeltaY                              float64
+	Button, Code                                      string
+	Buttons, ModifierMask, KeyCode, Clicks            int64
 	Name, URL, ColorScheme, Text, Key, Option, Script string
 	Width, Height, Ref, By, Millis                    int
 	Modifiers                                         []string
@@ -41,39 +47,22 @@ type Result struct {
 	Data []byte
 }
 
-func (pages *Pages) Do(ctx context.Context, id string, action Action) (result Result, err error) {
-	if action.Name == "close" {
-		if pages.ClosePage(id) {
-			return Result{Text: "Closed."}, nil
-		}
-		return Result{Text: "No page was open."}, nil
+func (p *Page) decorate(result *Result) {
+	if p.URL != "" {
+		result.Text += "\nPage: " + textutil.HeadUnits(p.URL, 4096)
 	}
-	err = pages.Use(ctx, id, action.Name == "open", func(ctx context.Context, p *Page) error {
-		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		result, err = p.act(ctx, action)
-		if err != nil {
-			return err
-		}
-		address, _ := chromedp.Run(ctx, chromedp.Location())
-		if address != "" {
-			result.Text += "\nPage: " + textutil.HeadUnits(address, 4096)
-		}
-		p.logMu.Lock()
-		if action.Name != "console" && p.console.unread > 0 {
-			result.Text += fmt.Sprintf("\n%d new console messages.", p.console.unread)
-		}
-		if action.Name != "network" && p.network.unread > 0 {
-			result.Text += fmt.Sprintf("\n%d new failed requests.", p.network.unread)
-		}
-		if dialogs := p.dialogs.read(false); dialogs != "" {
-			result.Text += "\nAccepted browser dialogs:\n" + dialogs
-		}
-		p.logMu.Unlock()
-		result.Text = strings.TrimSpace(result.Text)
-		return nil
-	})
-	return result, err
+	p.logMu.Lock()
+	defer p.logMu.Unlock()
+	if p.console.unread > 0 {
+		result.Text += fmt.Sprintf("\n%d new console messages.", p.console.unread)
+	}
+	if p.network.unread > 0 {
+		result.Text += fmt.Sprintf("\n%d new failed requests.", p.network.unread)
+	}
+	if dialogs := p.dialogs.read(false); dialogs != "" {
+		result.Text += "\nBrowser dialogs:\n" + dialogs
+	}
+	result.Text = strings.TrimSpace(result.Text)
 }
 
 func (p *Page) act(ctx context.Context, action Action) (Result, error) {
@@ -82,15 +71,16 @@ func (p *Page) act(ctx context.Context, action Action) (Result, error) {
 		return Result{Text: "Done."}, err
 	}
 	switch action.Name {
-	case "open":
+	case "open", "viewport":
 		if action.Width < 320 || action.Width > 3840 || action.Height < 240 || action.Height > 2160 {
 			return Result{}, errors.New("viewport must be between 320×240 and 3840×2160")
 		}
 		p.refs = nil
-		_, err := chromium(ctx, emulation.SetDeviceMetricsOverride,
-			emulation.SetDeviceMetricsOverrideParams{Width: int64(action.Width), Height: int64(action.Height), DeviceScaleFactor: 1})
-		if err != nil {
+		if err := p.viewport(ctx, action); err != nil {
 			return Result{}, err
+		}
+		if action.Name == "viewport" {
+			return Result{Text: "Viewport updated."}, nil
 		}
 		media := emulation.SetEmulatedMediaParams{}
 		if action.ColorScheme != "" {
@@ -100,6 +90,9 @@ func (p *Page) act(ctx context.Context, action Action) (Result, error) {
 			return Result{}, err
 		}
 		return run(chromedp.Navigate(action.URL))
+	case "forward":
+		p.refs = nil
+		return run(chromedp.NavigateForward())
 	case "back":
 		p.refs = nil
 		return run(chromedp.NavigateBack())

@@ -598,12 +598,26 @@ function fromProtoShowBlock(b: ProtoShowBlock): ShowBlock | null {
 }
 
 function fromProtoAttachments(list: readonly ProtoMessageAttachment[]): Attachment[] {
-  return list.map((a) => ({
-    fileId: a.fileId,
-    name: a.name,
-    mime: a.mime,
-    size: Number(a.size),
-  }))
+  return list.map((a) => {
+    const n = a.browserNote
+    const r = n?.rect
+    return {
+      fileId: a.fileId,
+      name: a.name,
+      mime: a.mime,
+      size: Number(a.size),
+      ...(n &&
+        r && {
+          browserNote: {
+            url: n.url,
+            width: n.width,
+            height: n.height,
+            note: n.note,
+            rect: { x: r.x, y: r.y, w: r.w, h: r.h, ...(r.tag && { tag: r.tag }) },
+          },
+        }),
+    }
+  })
 }
 
 function fromProtoMentions(list: readonly ProtoMessageMention[]): MessageMention[] {
@@ -667,10 +681,11 @@ function fromProtoLineComment(c: ProtoLineComment): LineComment {
 
 function fromProtoExcerpt(e: ProtoMessageExcerpt): MessageExcerpt {
   return {
+    ...(e.webUrl && { webUrl: e.webUrl }),
     messageId: e.messageId,
     conversationId: e.conversationId,
     citeId: e.citeId,
-    author: e.author as Author,
+    author: e.author as MessageExcerpt['author'],
     text: e.text,
     note: e.note,
     offset: e.offset,

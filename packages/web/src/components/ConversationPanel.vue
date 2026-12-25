@@ -38,6 +38,7 @@ import {
   MessagePlusIcon,
   MoreHorizontalIcon,
   PaperclipIcon,
+  GlobeIcon,
   PauseIcon,
   PlayIcon,
   RotateCcwIcon,
@@ -66,8 +67,9 @@ import { openFilePreview } from '../files/preview'
 import { relayIdOf, shownAs } from '../relays'
 import RelayedTo from './RelayedTo.vue'
 import MessageQuote from './MessageQuote.vue'
-import MessageExcerpts from './MessageExcerpts.vue'
 import ExcerptAttachments from './ExcerptAttachments.vue'
+import { useBrowser } from '../browser/live'
+import BrowserAttachments from '../browser/BrowserAttachments.vue'
 import ExcerptEditor from './ExcerptEditor.vue'
 import { excerptTarget, revealExcerpt, sourceChanged } from './message-excerpts'
 import { commonEmojis, shownReactions } from './reactions'
@@ -157,6 +159,27 @@ const composer = props.threadId
 const conversationId = computed(() =>
   props.threadId ? props.threadId : (state.detail?.project.coordinatorId ?? null),
 )
+const browserEnabled = computed(
+  () =>
+    !!props.threadId &&
+    !!state.detail &&
+    !state.detail.project.settings?.tools?.includes('browser'),
+)
+const browser = useBrowser(
+  conversationId,
+  computed(() => active.value && browserEnabled.value),
+)
+function openBrowser(id?: string) {
+  if (!browserEnabled.value || !props.threadId) return
+  if (id) browser.value?.select(id)
+  if (state.full?.view.kind === 'browser' && state.full.view.threadId === props.threadId) return
+  openView({ kind: 'browser', threadId: props.threadId })
+}
+function openWebSource(url: string) {
+  if (!browserEnabled.value || !browser.value) return
+  browser.value.openSource(url)
+  openBrowser()
+}
 const draft = composer?.draft ?? ref('')
 const attachments = useAttachments(() => state.detail?.project.id ?? null, composer?.files)
 const excerpts = composer?.excerpts ?? ref<MessageExcerpt[]>([])
@@ -337,6 +360,7 @@ const capsuleChanges = computed(() => {
 })
 const showCapsules = computed(
   () =>
+    !!browser.value?.tabs.value.length ||
     !!capsuleChanges.value ||
     createdArtifacts.value.length > 0 ||
     background.value.length > 0 ||
@@ -1469,15 +1493,17 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
                   :quote="message.replyTo"
                   :conversation-id="message.conversationId"
                 />
-                <MessageExcerpts
+                <ExcerptAttachments
                   v-else-if="part.type === 'excerpts' && message.excerpts"
-                  :excerpts="message.excerpts"
+                  readonly
+                  :model-value="message.excerpts"
                   :sources="committedMessages"
+                  @open="(excerpt, button) => excerptEditor?.preview(excerpt, button)"
                 />
-                <DouChatAttachments
+                <BrowserAttachments
                   v-else-if="part.type === 'attachments'"
                   :model-value="shownAttachments(message.attachments)"
-                  :removable="false"
+                  readonly
                   @open="(file) => openAttachment(message, file)"
                 />
                 <AskBlock
@@ -1585,8 +1611,11 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
       :images="preview.images"
     />
     <ExcerptEditor
-      v-if="active && composer && state.detail && !resolved"
+      v-if="active && composer && state.detail"
       ref="excerptEditor"
+      :resolved="resolved"
+      :browser-enabled="browserEnabled"
+      @web-source="openWebSource"
       v-model="excerpts"
       :draft="composer.excerptDraft"
       :viewport="list?.viewport ?? null"
@@ -1647,6 +1676,9 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
           :conversation-id="conversationId"
           :changes="capsuleChanges"
           :artifacts="createdArtifacts"
+          :tabs="browser?.tabs.value"
+          :selected-tab="browser?.selected.value"
+          @browser="openBrowser"
           :background="background"
           :thread="thread"
           class="conversation-capsules"
@@ -1694,19 +1726,16 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
         >
           <template v-if="attachments.files.value.length || excerpts.length" #header>
             <div
-              v-if="excerpts.length"
+              v-if="excerpts.length || attachments.files.value.some((file) => file.browserNote)"
               ref="attachmentBar"
               class="attachment-bar"
               aria-live="polite"
             >
-              <DouChatAttachments
-                v-if="attachments.files.value.length"
-                v-model="attachments.files.value"
-                @remove="attachments.release"
-              />
+              <BrowserAttachments v-model="attachments.files.value" @remove="attachments.release" />
               <ExcerptAttachments
                 v-model="excerpts"
-                @edit="(excerpt, button) => excerptEditor?.edit(excerpt, button)"
+                :sources="committedMessages"
+                @open="(excerpt, button) => excerptEditor?.edit(excerpt, button)"
               />
             </div>
             <DouChatAttachments
@@ -1727,6 +1756,15 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
             >
               <PaperclipIcon />
             </DouButton>
+            <DouButton
+              v-if="browserEnabled"
+              size="sm"
+              variant="ghost"
+              :aria-label="t('browser.open')"
+              :title="t('browser.open')"
+              @click="openBrowser()"
+              ><GlobeIcon
+            /></DouButton>
             <!-- On touch, use the model label's space while selecting so the toolbar
                  doesn't grow a row under the native selection handles. -->
             <DouButton

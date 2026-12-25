@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/url"
 	"slices"
 
 	"github.com/daidr/Ariadne/internal/browser"
@@ -13,15 +12,22 @@ import (
 	"github.com/daidr/Ariadne/internal/transcript"
 )
 
+func (turn *turn) hasBrowser() bool {
+	return turn.conversation.Role == "thread" && turn.Browser != nil
+}
+
 func (turn *turn) browserTool() tool {
-	actions := []string{"open", "snapshot", "click", "type", "press", "select", "hover", "scroll", "wait", "screenshot", "console", "network", "evaluate", "back", "reload", "close"}
-	entry := specification("browser", "Use an isolated headless browser, including a local web app you started. Open a URL, then take a snapshot for numbered elements. Screenshots can be attached to a message.",
-		args{"action": args{"type": "string", "enum": actions}, "url": field("string"), "width": field("integer"), "height": field("integer"),
+	actions := []string{"tabs", "new", "switch", "forward", "open", "snapshot", "click", "type", "press", "select", "hover", "scroll", "wait", "screenshot", "console", "network", "evaluate", "back", "reload", "close"}
+	entry := specification("browser", "Use the conversation browser shared with the user. tabs lists tab IDs, viewers and user control. new creates a tab, open navigates the current tab, switch selects tabId. Pass tabId to target any action. The user's visible tab is independent. While userActive is true the user has taken over that tab. Leave it alone until they switch tabs or close the preview. Take a fresh snapshot for element numbers after user interaction. Screenshots can be attached to a message.",
+		args{"tabId": field("string"), "action": args{"type": "string", "enum": actions}, "url": field("string"), "width": field("integer"), "height": field("integer"),
 			"colorScheme": args{"type": "string", "enum": []string{"light", "dark"}}, "ref": field("integer"), "text": field("string"),
 			"append": field("boolean"), "option": field("string"), "key": field("string"), "modifiers": arrayOf(field("string")),
 			"by": field("integer"), "ms": field("integer"), "fullPage": field("boolean"), "all": field("boolean"), "script": field("string")},
 		[]string{"action"}, nil)
 	entry.call = func(ctx context.Context, input args) (string, []any, error) {
+		if !turn.hasBrowser() {
+			return "", nil, errors.New("the browser is available only in threads")
+		}
 		action, err := browserAction(input, actions)
 		if err != nil {
 			return "", nil, err
@@ -66,7 +72,7 @@ func (turn *turn) formatBrowserResult(ctx context.Context, projectID string, res
 
 func browserAction(input args, actions []string) (browser.Action, error) {
 	name := text(input, "action")
-	action := browser.Action{Name: name, URL: text(input, "url"), ColorScheme: text(input, "colorScheme"), Key: text(input, "key"),
+	action := browser.Action{Name: name, TabID: text(input, "tabId"), URL: text(input, "url"), ColorScheme: text(input, "colorScheme"), Key: text(input, "key"),
 		Option: text(input, "option"), Script: text(input, "script"), Width: 1280, Height: 800, By: 600, Millis: 5000}
 	if !slices.Contains(actions, name) {
 		return action, fmt.Errorf("unknown browser action %q", name)
@@ -92,11 +98,14 @@ func browserAction(input args, actions []string) (browser.Action, error) {
 	if action.Millis < 0 || len(action.Text) > 32<<10 || len(action.Script) > 32<<10 {
 		return action, errors.New("browser text or script is too long, or wait is out of range")
 	}
-	if name == "open" && action.URL != "about:blank" {
-		address, err := url.Parse(action.URL)
-		if err != nil || address.Hostname() == "" || address.Scheme != "http" && address.Scheme != "https" || len(action.URL) > 8192 {
-			return action, errors.New("an HTTP or HTTPS URL is required")
-		}
+	if name == "switch" && action.TabID == "" {
+		return action, errors.New("tabId is required")
+	}
+	if name == "new" && action.URL == "" {
+		action.URL = "about:blank"
+	}
+	if (name == "open" || name == "new") && !browser.ValidURL(action.URL) {
+		return action, errors.New("an HTTP or HTTPS URL is required")
 	}
 	if action.ColorScheme != "" && action.ColorScheme != "light" && action.ColorScheme != "dark" {
 		return action, errors.New("colorScheme must be light or dark")

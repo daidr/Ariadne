@@ -112,10 +112,15 @@ func (h *conversationServiceHandler) PostMessage(
 	if len(req.Msg.Attachments) > 0 {
 		attachments = make([]any, 0, len(req.Msg.Attachments))
 		for _, a := range req.Msg.Attachments {
-			attachments = append(attachments, object{
-				"fileId": a.GetFileId(),
-				"name":   a.GetName(),
-			})
+			file := object{"fileId": a.GetFileId(), "name": a.GetName()}
+			if note := a.GetBrowserNote(); note != nil {
+				r := note.GetRect()
+				file["browserNote"] = object{
+					"url": note.Url, "width": int(note.Width), "height": int(note.Height), "note": note.Note,
+					"rect": object{"x": r.GetX(), "y": r.GetY(), "w": r.GetW(), "h": r.GetH(), "tag": r.GetTag()},
+				}
+			}
+			attachments = append(attachments, file)
 		}
 	}
 	var mentions []any
@@ -156,6 +161,7 @@ func (h *conversationServiceHandler) PostMessage(
 	linkCount := 0
 	for _, e := range req.Msg.Excerpts {
 		input := core.ExcerptInput{
+			WebURL:    e.GetWebUrl(),
 			MessageID: e.GetMessageId(), CiteID: e.GetCiteId(), Text: e.GetText(), Note: e.GetNote(),
 			Offset: e.GetOffset(), EditedAt: e.GetEditedAt(), LinkLabels: e.GetLinkLabels(),
 		}

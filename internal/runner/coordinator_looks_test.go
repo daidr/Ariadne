@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/daidr/Ariadne/internal/browser"
 	"github.com/daidr/Ariadne/internal/core"
 	"github.com/daidr/Ariadne/internal/models"
 	"github.com/daidr/Ariadne/internal/settings"
@@ -164,47 +165,19 @@ func TestCoordinatorLooksHintAndRefuse(t *testing.T) {
 	}
 }
 
-func TestCoordinatorLooksIncludesBrowser(t *testing.T) {
-	t.Parallel()
-	repo, store, project := openTestEnv(t)
-	conv := core.ConversationView{ID: project.CoordinatorID, ProjectID: project.ID, Role: "coordinator"}
-
-	browserRuns := 0
-	fakeBrowser := tool{
-		spec: sdk.Tool{Name: "browser"},
-		run: func(_ context.Context, input args) (string, error) {
-			browserRuns++
-			return fmt.Sprintf("browser ok %v", input["url"]), nil
-		},
+func TestBrowserOnlyAvailableToThreads(t *testing.T) {
+	pages := browser.New(t.Context(), t.TempDir(), nil)
+	defer pages.Close(context.Background())
+	active := &turn{Runner: &Runner{Browser: pages}, conversation: core.ConversationView{Role: "coordinator"}}
+	if active.hasBrowser() {
+		t.Fatal("coordinator registered the browser")
 	}
-
-	totalSteps := coordinatorLookLimit + 2
-	step := 0
-	results := runToolTurn(t, repo, store, conv, []tool{fakeBrowser}, func(_ sdk.Request) iter.Seq[sdk.Part] {
-		current := step
-		step++
-		return func(yield func(sdk.Part) bool) {
-			if current < totalSteps {
-				if !yield(makeCall(fmt.Sprintf("b%d", current), "browser", args{"action": "open", "url": fmt.Sprintf("https://example.com/%d", current)})) {
-					return
-				}
-				yield(sdk.Part{Type: "finish", Reason: "tool-calls"})
-				return
-			}
-			yield(sdk.Part{Type: "finish", Reason: "stop"})
-		}
-	})
-
-	if browserRuns != coordinatorLookLimit {
-		t.Fatalf("browser ran %d times, want %d (refused calls must not execute)", browserRuns, coordinatorLookLimit)
+	if _, _, err := active.browserTool().call(t.Context(), args{"action": "tabs"}); err == nil {
+		t.Fatal("coordinator accessed browser")
 	}
-	if !strings.Contains(results[coordinatorLookHint-1].content, coordinatorLookHintText) {
-		t.Fatalf("step %d did not receive soft hint: %q", coordinatorLookHint, results[coordinatorLookHint-1].content)
-	}
-	for i := coordinatorLookLimit; i < totalSteps; i++ {
-		if !results[i].isError || results[i].content != coordinatorLookRefusedText {
-			t.Fatalf("step %d = (%q, err=%v), want refused error", i+1, results[i].content, results[i].isError)
-		}
+	active.conversation.Role = "thread"
+	if !active.hasBrowser() {
+		t.Fatal("missing thread browser")
 	}
 }
 

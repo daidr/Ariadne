@@ -98,6 +98,7 @@ export type WorkspaceLevel = 'projects' | 'coordinator' | 'side'
  * turn changed in its workspace. `path` opens that file first.
  */
 export type OpenedView =
+  | { kind: 'browser'; threadId: string }
   | { kind: 'artifact'; id: string }
   | { kind: 'changes'; threadId: string; turn?: TurnChangesRef; path?: string }
 
@@ -523,6 +524,7 @@ function stillThere(key: PaneKey, threads: Set<string>, artifactIds: Set<string>
   if (threadId) return threads.has(threadId)
   const view = side.viewOf(key)
   if (!view) return true
+  if (view.kind === 'browser') return threads.has(view.threadId)
   if (view.kind === 'artifact') return !artifactIds || artifactIds.has(view.id)
   return threads.has(view.threadId) && (view.kind === 'changes' || !!state.paneParams[key]?.turn)
 }
@@ -1014,7 +1016,13 @@ function dropComposer(threadId: string) {
   composers.delete(threadId)
 }
 
-function pruneThreadComposers(open = new Set(shownThreads())) {
+function pruneThreadComposers(shown = new Set(shownThreads())) {
+  const open = new Set(shown)
+  // A browser in the dock can still be adding annotations to its thread.
+  for (const key of side.groupsOf(state.side.root).flatMap(side.tabsOf)) {
+    const view = side.viewOf(key)
+    if (view?.kind === 'browser') open.add(view.threadId)
+  }
   for (const [threadId, entry] of composers) {
     if (entry.projectId === state.currentId && !open.has(threadId)) dropComposer(threadId)
   }
@@ -1059,6 +1067,10 @@ export async function openThread(threadId: string, options: OpenOptions = {}) {
   const full = state.full
   if (!full) return openPane(side.threadKey(threadId), options)
   if (full.threadId === threadId) return
+  if (full.view.kind === 'browser') {
+    closeFull()
+    return openPane(side.threadKey(threadId), options)
+  }
   const loading = !state.threads[threadId]
   setFull({ ...full, threadId }, fullArtifactHistory.value)
   if (loading) await openedThreads
@@ -1550,6 +1562,7 @@ export async function restoreWorkspace(location: WorkspaceLocation, saved?: Work
       : modal
         ? { view: modal, threadId: location.from, fromSide: false }
         : null
+  if (state.full?.view.kind === 'browser') state.full.threadId = state.full.view.threadId
   const savedHistory = useProject && stored && saved ? saved.artifactHistory : undefined
   fullArtifactHistory.value =
     state.full?.view.kind === 'artifact'
@@ -1591,6 +1604,7 @@ export async function restoreWorkspace(location: WorkspaceLocation, saved?: Work
 
 /** The tab a view opens in on the right side. */
 export function paneKeyOf(view: OpenedView): PaneKey {
+  if (view.kind === 'browser') return `browser:${view.threadId}`
   if (view.kind === 'artifact') return side.artifactKey(view.id)
   return view.turn ? side.turnKey(view.threadId, view.turn.turnId) : side.changesKey(view.threadId)
 }
@@ -1599,7 +1613,7 @@ export function paneKeyOf(view: OpenedView): PaneKey {
 export function openedViewOf(key: PaneKey): OpenedView | null {
   const view = side.viewOf(key)
   if (!view) return null
-  if (view.kind === 'artifact') return view
+  if (view.kind === 'artifact' || view.kind === 'browser') return view
   const params = state.paneParams[key] ?? {}
   if (view.kind === 'changes') return { kind: 'changes', threadId: view.threadId, ...params }
   return params.turn ? { kind: 'changes', threadId: view.threadId, ...params } : null
@@ -1762,7 +1776,10 @@ function openInPane(view: OpenedView) {
 export function fullScreenPane(key: PaneKey) {
   const view = openedViewOf(key)
   if (!view) return
-  const threadId = view.kind === 'changes' ? view.threadId : null
+  const threadId =
+    view.kind !== 'artifact' && view.threadId !== state.detail?.project.coordinatorId
+      ? view.threadId
+      : null
   const carried = view.kind === 'artifact' ? sideArtifactHistories[view.id] : undefined
   setFull({ view, threadId, fromSide: true }, carried)
   closePane(key)

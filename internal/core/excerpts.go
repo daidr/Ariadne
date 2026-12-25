@@ -19,6 +19,7 @@ import (
 
 // Offset is a hint in the browser's rendered text, never an index into Markdown.
 type ExcerptInput struct {
+	WebURL      string                    `json:"webUrl,omitempty"`
 	MessageID   string                    `json:"messageId"`
 	CiteID      string                    `json:"citeId"`
 	Text        string                    `json:"text"`
@@ -60,7 +61,7 @@ func excerptPRLabels(w *projectionWriter, projectID string) map[string]string {
 	return tracked
 }
 
-func messageExcerpts(w *projectionWriter, projectID, conversationID string, inputs []ExcerptInput) ([]object, error) {
+func messageExcerpts(w *projectionWriter, projectID, conversationID string, thread bool, inputs []ExcerptInput) ([]object, error) {
 	if len(inputs) > 10 {
 		return nil, domainerr.New("error.tooManyExcerpts", map[string]any{"max": 10})
 	}
@@ -70,6 +71,20 @@ func messageExcerpts(w *projectionWriter, projectID, conversationID string, inpu
 		text, note := textutil.Trim(input.Text), textutil.Trim(input.Note)
 		if text == "" || input.Offset < 0 || input.EditedAt < 0 || utf16Length(text) > 16000 || utf16Length(note) > 4000 {
 			return nil, badInput("excerpts")
+		}
+		if input.WebURL != "" {
+			// A web selection is user-supplied context. It cannot claim a message's
+			// identity, author or revision, or bypass the source checks below.
+			u, err := url.Parse(input.WebURL)
+			if !thread || input.MessageID != "" || input.CiteID != "" || input.Offset != 0 ||
+				input.EditedAt != 0 || len(input.LinkLabels) != 0 || len(input.WebURL) > 8192 ||
+				err != nil || u.Hostname() == "" || u.User != nil ||
+				(u.Scheme != "https" && u.Scheme != "http" && u.Scheme != "chrome") {
+				return nil, badInput("excerpts")
+			}
+			result = append(result, object{"conversationId": conversationID, "author": "web",
+				"webUrl": input.WebURL, "text": text, "note": note})
+			continue
 		}
 		row := w.one(`SELECT author, kind, cites, content, original_content, edited_at FROM messages
 		 WHERE id = ? AND conversation_id = ? AND project_id = ?`, input.MessageID, conversationID, projectID)

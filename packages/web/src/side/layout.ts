@@ -24,6 +24,7 @@ export type PaneKey =
   | `list:${ListKey}:${number}`
   | `thread:${string}`
   | `artifact:${string}`
+  | `browser:${string}`
   | `changes:${string}`
   | `turn:${string}`
 
@@ -60,11 +61,13 @@ export const turnKey = (threadId: string, turnId: string): PaneKey => `turn:${th
 
 /** What a tab other than a list or a thread shows. */
 export type PaneView =
+  | { kind: 'browser'; threadId: string }
   | { kind: 'artifact'; id: string }
   | { kind: 'changes'; threadId: string }
   | { kind: 'turn'; threadId: string; turnId: string }
 
 export function viewOf(key: PaneKey): PaneView | null {
+  if (key.startsWith('browser:')) return { kind: 'browser', threadId: key.slice('browser:'.length) }
   if (key.startsWith('artifact:')) return { kind: 'artifact', id: key.slice('artifact:'.length) }
   if (key.startsWith('changes:')) return { kind: 'changes', threadId: key.slice('changes:'.length) }
   if (key.startsWith('turn:')) {
@@ -359,7 +362,8 @@ export function prune(layout: SideLayout, keep: (key: PaneKey) => boolean): Side
 
 export const isPaneKey = (value: unknown): value is PaneKey =>
   typeof value === 'string' &&
-  (listOf(value) !== null || /^(?:(?:thread|artifact|changes):[^:]+|turn:[^:]+:[^:]+)$/.test(value))
+  (listOf(value) !== null ||
+    /^(?:(?:thread|artifact|browser|changes):[^:]+|turn:[^:]+:[^:]+)$/.test(value))
 
 function parseNode(
   value: unknown,

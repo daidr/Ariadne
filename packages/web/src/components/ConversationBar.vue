@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ArtifactSummary, BackgroundView, ChangeTotals, ThreadView } from '@ariadne/core'
-import { FileDiffIcon, PackageIcon } from '@dou-ui/icons'
+import { FileDiffIcon, PackageIcon, GlobeIcon, CheckIcon } from '@dou-ui/icons'
+import { tabTitle, type BrowserTab } from '../browser/live'
 import { DouButton, DouPopover } from 'dou-ui'
 import { onBeforeUnmount, onMounted, onUpdated, shallowRef, useTemplateRef } from 'vue'
 import { t } from '../i18n'
@@ -11,11 +12,19 @@ import PullRequestTag from './PullRequestTag.vue'
 
 defineProps<{
   conversationId: string
+  tabs?: BrowserTab[]
+  selectedTab?: string
   changes: { threadId: string; totals: ChangeTotals | null } | null
   artifacts: ArtifactSummary[]
   background: BackgroundView[]
   thread?: Pick<ThreadView, 'id' | 'pullRequest'> | null
 }>()
+const emit = defineEmits<{ browser: [id?: string] }>()
+const browserOpen = shallowRef(false)
+function chooseTab(id?: string) {
+  browserOpen.value = false
+  emit('browser', id)
+}
 const openView = useOpenView()
 const artifactsOpen = shallowRef(false)
 const barRef = useTemplateRef<HTMLElement>('bar')
@@ -165,6 +174,47 @@ onBeforeUnmount(() => {
         </div>
       </template>
     </DouPopover>
+    <DouPopover
+      v-if="tabs?.length"
+      v-model:open="browserOpen"
+      trigger="hover"
+      placement="top-start"
+      :width="300"
+      :show-delay="180"
+    >
+      <DouButton
+        variant="outline"
+        size="sm"
+        class="conversation-pill"
+        :aria-expanded="browserOpen"
+        :aria-label="t('browser.instance')"
+        @click="chooseTab()"
+        @keydown.down.prevent="browserOpen = true"
+      >
+        <template #leading><GlobeIcon /></template>
+        {{ t('browser.instance') }} <span class="tab-count">{{ tabs.length }}</span>
+      </DouButton>
+      <template #content>
+        <div class="capsule-artifacts">
+          <DouButton
+            v-for="tab in tabs"
+            :key="tab.id"
+            variant="ghost"
+            class="web-tab"
+            :aria-pressed="tab.id === selectedTab"
+            :title="tab.url"
+            @click="chooseTab(tab.id)"
+          >
+            <template #leading><GlobeIcon aria-hidden="true" /></template>
+            <span class="tab-label"
+              ><span>{{ tabTitle(tab, t('browser.new')) }}</span
+              ><small>{{ tab.url }}</small></span
+            >
+            <template v-if="tab.id === selectedTab" #trailing><CheckIcon /></template>
+          </DouButton>
+        </div>
+      </template>
+    </DouPopover>
     <BackgroundTasks
       v-if="background.length"
       :key="conversationId"
@@ -216,6 +266,34 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
   box-shadow: none;
   border-color: var(--dou-color-border);
+}
+.tab-count {
+  color: var(--dou-color-text-secondary);
+  margin-left: 3px;
+}
+.web-tab {
+  justify-content: flex-start;
+  height: 48px;
+  gap: 9px;
+  text-align: start;
+}
+.web-tab[aria-pressed='true'] {
+  background: var(--dou-color-bg-muted);
+}
+.tab-label {
+  display: grid;
+  width: 207px;
+  line-height: 19px;
+  font-size: 13px;
+}
+.tab-label small {
+  color: var(--dou-color-text-secondary);
+  font-size: 12px;
+}
+.tab-label > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .pill-added {
   color: var(--dou-color-success);
