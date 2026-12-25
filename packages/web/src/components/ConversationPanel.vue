@@ -2021,16 +2021,34 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
   line-height: 1.75;
 }
 
-/* Limit prose, not the message: tables, code and images can use the full column. */
+/* Cap each paragraph independently so a later wide block cannot reflow earlier text. */
+.conversation-list :deep(.dou-markdown > p:not(:has(.message-image))) {
+  max-inline-size: 40em;
+}
+
+.conversation-list :deep(.dou-markdown blockquote > p:not(:has(.message-image))) {
+  max-inline-size: calc(40em - 1em - 2px);
+}
+
+/* Tight Markdown lists put text directly in li; loose lists wrap it in p. Keep the
+   same measure through that transition, allowing for DouUI's 1.5em list indent. */
+.conversation-list :deep(.dou-markdown :where(ul, ol)) {
+  container-type: inline-size;
+}
+
+.conversation-list :deep(.dou-markdown li:not(:has(> .message-image))) {
+  max-inline-size: calc(40em - 1.5em);
+}
+
+/* Wide blocks use the list's content width, independent of the text in their item. */
 .conversation-list
   :deep(
     .dou-markdown
-      > :where(p, ul, ol, blockquote):not(
-        :has(.dou-markdown__table, .dou-markdown__code, .message-image)
-      )
+      li
+      > :where(ul, ol, blockquote, .dou-markdown__table, .dou-markdown__code, p:has(.message-image))
   ) {
   box-sizing: border-box;
-  max-inline-size: 40em;
+  min-inline-size: 100cqi;
 }
 
 .conversation-list :deep(.dou-markdown :where(h1, h2, h3, h4, h5, h6)) {
