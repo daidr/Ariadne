@@ -18,11 +18,13 @@ defineProps<{ phone?: boolean }>()
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 4px 4px 4px 14px;
+  --status-padding: 4px;
+  padding: var(--status-padding);
+  padding-left: 14px;
   font-size: 13px;
   background: var(--dou-color-bg-surface);
   border: 1px solid var(--dou-color-border);
-  border-radius: 14px;
+  border-radius: calc(var(--dou-radius-control) + var(--status-padding) + 1px);
   box-shadow: 0 2px 12px #0002;
   pointer-events: auto;
 }
@@ -33,6 +35,7 @@ defineProps<{ phone?: boolean }>()
   min-width: 0;
   gap: 4px;
   border: 0;
+  border-radius: 14px;
   box-shadow: none;
 }
 .phone [role='status'] {
