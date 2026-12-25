@@ -1,8 +1,8 @@
 <script setup lang="ts" generic="T extends { id: string }">
 import { DouChatList, DouSpinner, type ChatListExpose } from 'dou-ui'
-import { ref, useTemplateRef, watch } from 'vue'
+import { ref, useTemplateRef } from 'vue'
 
-const props = withDefaults(
+withDefaults(
   defineProps<{
     items: T[]
     itemKey?: string | ((item: T, index: number) => string | number)
@@ -28,12 +28,22 @@ function bottomChanged(atBottom: boolean) {
   if (atBottom) autoScroll.value = true
   emit('bottomChange', atBottom)
 }
-watch(
-  () => props.items,
-  () => {
-    if (list.value?.atBottom) autoScroll.value = true
-  },
-)
+let lastToggle = 0
+const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+async function holdPosition() {
+  autoScroll.value = false
+  const toggle = ++lastToggle
+  // Let the disclosure start, then wait for its height transition and the list's
+  // resize observer. Short rows never emit a bottom change, even as a draft streams.
+  await nextFrame()
+  const animations = list.value?.viewport?.getAnimations?.({ subtree: true }) ?? []
+  const heights = animations.filter(
+    (a) => 'transitionProperty' in a && a.transitionProperty === 'height',
+  )
+  await Promise.allSettled(heights.map((a) => a.finished))
+  await nextFrame()
+  if (toggle === lastToggle && list.value?.atBottom) autoScroll.value = true
+}
 defineExpose({
   get viewport() {
     return list.value?.viewport ?? null
@@ -42,9 +52,7 @@ defineExpose({
     autoScroll.value = true
     list.value?.scrollToBottom(behavior)
   },
-  holdPosition() {
-    autoScroll.value = false
-  },
+  holdPosition,
   scrollToMessage(id: string) {
     list.value?.scrollToMessage(id)
   },

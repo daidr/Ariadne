@@ -1112,6 +1112,22 @@ const focused = ref<string | null>(null)
 const TOP_PRELOAD_THRESHOLD = 600
 const openRelays = ref<string[]>([])
 const openCollapseIds = computed(() => new Set(openRelays.value))
+// Feedback may finish after its replies are already open. Move their expansion
+// to the new leading notice, including when two open groups join.
+watch(entries, (rows) => {
+  if (!openRelays.value.length) return
+  const open = new Set(openRelays.value)
+  let changed = false
+  for (const row of rows) {
+    if (!('artifactNotices' in row)) continue
+    for (const notice of row.artifactNotices) {
+      if (notice.id === row.id || !open.delete(notice.id)) continue
+      open.add(row.id)
+      changed = true
+    }
+  }
+  if (changed) openRelays.value = [...open]
+})
 const markedIds = computed(() => {
   const boundary = newMessagesAt.value
   if (!boundary || times.value.has(boundary)) return times.value
@@ -1232,7 +1248,7 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
           v-else-if="'artifactNotices' in item"
           v-model="openRelays"
           class="artifact-group"
-          @change="(_, open) => open && list?.holdPosition()"
+          @change="list?.holdPosition()"
         >
           <DouCollapseItem :value="item.id">
             <template #title>
