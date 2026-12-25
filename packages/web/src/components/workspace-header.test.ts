@@ -182,10 +182,21 @@ describe('WorkspaceHeader', () => {
       ...usePwaEnvironment(),
       duoRail: computed(() => ({ active: active.value, compactHeight: false })),
     }))
-    const wrapper = mount(App, { global: { stubs: { DouSplitter: true, FullView: true } } })
+    state.projects[0]!.name = 'Mobile'
+    const wrapper = mount(App, {
+      global: { stubs: { ConversationPanel: true, SideLayout: true, FullView: true } },
+    })
     wrappers.push(wrapper)
     const headerBack = () => wrapper.find('.header-brand .header-navigation')
     expect(headerBack().attributes('aria-label')).toBe('返回项目列表')
+    expect(wrapper.find('.header-logo').exists()).toBe(false)
+    expect(wrapper.get('.header-title').text()).toBe('Mobile')
+    expect(wrapper.find('.header-actions [aria-label="打开项目面板"]').exists()).toBe(true)
+    expect(wrapper.find('button[aria-label="设置"]').exists()).toBe(false)
+    await wrapper.get('[data-logo-menu-trigger]').trigger('click')
+    await flushPromises()
+    expect(visibleDropdowns()[0]?.textContent).toContain('项目设置')
+    expect(visibleDropdowns()[0]?.textContent).toContain('用量分析')
     expect(wrapper.find('.workspace-header-rail').exists()).toBe(false)
 
     active.value = true
@@ -195,8 +206,11 @@ describe('WorkspaceHeader', () => {
     expect(wrapper.find('[data-duo-rail-back]').exists()).toBe(true)
     expect(wrapper.find('.dou-layout-header.workspace-header-rail').exists()).toBe(true)
     expect(headerBack().exists()).toBe(false)
-    expect(wrapper.find('.header-actions [aria-label="打开项目面板"]').exists()).toBe(true)
+    expect(wrapper.find('.header-actions [aria-label="打开项目面板"]').exists()).toBe(false)
+    expect(wrapper.find('[data-logo-menu-trigger]').exists()).toBe(false)
+    expect(wrapper.get('.coordinator-pane .is-floating .header-title').text()).toBe('Mobile')
     await wrapper.get('[data-duo-rail-side]').trigger('click')
+    expect(wrapper.find('.is-floating').exists()).toBe(false)
     expect(headerBack().exists()).toBe(false)
     expect(wrapper.get('[data-duo-rail-back]').attributes('aria-label')).toBe('返回协调器')
 
@@ -207,6 +221,10 @@ describe('WorkspaceHeader', () => {
     expect(headerBack().attributes('aria-label')).toBe('返回协调器')
     await headerBack().trigger('click')
     expect(state.workspaceLevel).toBe('coordinator')
+    await headerBack().trigger('click')
+    expect(state.workspaceLevel).toBe('projects')
+    expect(wrapper.find('.header-logo').exists()).toBe(true)
+    expect(wrapper.find('.is-floating').exists()).toBe(false)
   })
 
   test('opens project list in a popover, switches project, auto-closes and suppresses hover activity', async () => {

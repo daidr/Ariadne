@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   ActivityIcon,
+  BarChartIncreasingIcon,
   CheckIcon,
   ChevronLeftIcon,
   FolderCogIcon,
@@ -14,7 +15,7 @@ import {
   SettingsIcon,
 } from '@dou-ui/icons'
 import { DouBadge, DouButton, DouDivider } from 'dou-ui'
-import { computed, ref, useTemplateRef, watch } from 'vue'
+import { computed, useTemplateRef, watch } from 'vue'
 import { t } from '../i18n'
 import { resolveDuoBackAction } from '../pwa'
 import {
@@ -22,11 +23,13 @@ import {
   openGallery,
   openProjectSettings,
   openPulse,
+  openUsage,
   showWorkspace,
   startNewProject,
   state,
 } from '../store'
 import type { WorkspaceLayoutMode } from '../workspace-layout'
+import { hasUpdateIndicator, updateIndicatorTone } from '../update-restart'
 import DuoRailMenu from './DuoRailMenu.vue'
 import { provideRailGlass } from './duo-rail-glass'
 import { useRailMotion } from './duo-rail-motion'
@@ -37,6 +40,7 @@ const props = defineProps<{
   sideCollapsed: boolean
   compactHeight?: boolean
   unfoldedLandscape?: boolean
+  headerVisible?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -46,7 +50,8 @@ const emit = defineEmits<{
   openSettings: []
 }>()
 
-const menuOpen = ref(false)
+const menuOpen = defineModel<boolean>('menuOpen', { default: false })
+const showUpdate = computed(() => hasUpdateIndicator(state.updateStatus))
 
 const isNarrow = computed(() => props.layoutMode === 'narrow')
 const isMedium = computed(() => props.layoutMode === 'medium')
@@ -163,6 +168,11 @@ function handlePulse() {
   void openPulse()
 }
 
+function handleUsage() {
+  menuOpen.value = false
+  openUsage()
+}
+
 function handleProjectSettings() {
   menuOpen.value = false
   openProjectSettings()
@@ -210,10 +220,16 @@ watch(
             <MenuIcon aria-hidden="true" />
           </DouButton>
           <DouBadge
-            v-if="totalNeedsMe > 0"
+            v-if="totalNeedsMe > 0 && !headerVisible"
             class="duo-rail-badge"
             :value="totalNeedsMe"
             tone="warning"
+          />
+          <DouBadge
+            v-else-if="showUpdate"
+            class="duo-rail-badge"
+            dot
+            :tone="updateIndicatorTone(state.updateStatus)"
           />
         </div>
         <template #content>
@@ -307,6 +323,17 @@ watch(
                 <CheckIcon class="duo-rail-menu-check" aria-hidden="true" />
               </template>
             </DouButton>
+            <DouButton
+              variant="ghost"
+              size="sm"
+              class="duo-rail-menu-item"
+              role="menuitem"
+              tabindex="-1"
+              @click="handleUsage"
+            >
+              <template #leading><BarChartIncreasingIcon aria-hidden="true" /></template>
+              <span class="duo-rail-menu-label">{{ t('insights.title') }}</span>
+            </DouButton>
             <DouDivider />
             <DouButton
               v-if="state.detail && state.main.kind !== 'gallery'"
@@ -334,6 +361,9 @@ watch(
                 <SettingsIcon aria-hidden="true" />
               </template>
               <span class="duo-rail-menu-label">{{ t('settings.open') }}</span>
+              <template v-if="showUpdate" #trailing
+                ><DouBadge dot :tone="updateIndicatorTone(state.updateStatus)"
+              /></template>
             </DouButton>
           </div>
         </template>

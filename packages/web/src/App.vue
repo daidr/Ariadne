@@ -57,7 +57,7 @@ onLiveEvent(notifyAbout)
 useWorkspaceRouting()
 useShortcuts()
 useStreamStatusToast()
-const { duoRail, fold, insets } = usePwaEnvironment()
+const { duoRail, fold, insets, standalone } = usePwaEnvironment()
 const mountedDuoRail = useTemplateRef<InstanceType<typeof DuoSafeAreaRail>>('mountedDuoRail')
 const duoRailVisible = computed(() => !!mountedDuoRail.value)
 provide(foldLayoutKey, fold)
@@ -112,6 +112,39 @@ function toggleProjectSidebar(collapsed: boolean) {
 function toggleMediumSide() {
   if (isMedium.value) mediumSideCollapsed.value = !mediumSideCollapsed.value
 }
+
+const coordinator = useTemplateRef<InstanceType<typeof ConversationPanel>>('coordinator')
+const railMenuOpen = ref(false)
+watch(duoRailVisible, (visible) => {
+  if (!visible) railMenuOpen.value = false
+})
+const headerHidden = ref(false)
+// Mount inside the left pane only for mobile conversations. Its containing
+// block then follows splitter drags and hinge offsets without measuring either.
+const floatingHeader = computed(
+  () =>
+    !unauthorized.value &&
+    !!state.currentId &&
+    !state.starting &&
+    state.main.kind === 'conversation' &&
+    panes.value.coordinatorVisible &&
+    (isNarrow.value || (isMedium.value && (standalone.value || duoRailVisible.value))),
+)
+watch([layoutMode, floatingHeader], () => {
+  projectsPopoverOpen.value = false
+  headerHidden.value = false
+})
+const headerProps = computed(() => ({
+  layoutMode: layoutMode.value,
+  compactActions: compactActions.value,
+  projectsCollapsed: projectsCollapsed.value,
+  sideCollapsed: mediumSideCollapsed.value,
+  unauthorized: unauthorized.value,
+  duoRailVisible: duoRailVisible.value,
+  onToggleProjects: () => toggleProjectSidebar(!projectsCollapsed.value),
+  onToggleSide: toggleMediumSide,
+  onOpenSettings: openSettings,
+}))
 
 watch(
   () => state.sideRevealNonce,
@@ -252,16 +285,9 @@ onScopeDispose(
   <DouConfigProvider :locale="douLocale" :defaults="douDefaults">
     <DouLayout class="app">
       <WorkspaceHeader
+        v-if="!floatingHeader"
+        v-bind="headerProps"
         v-model:projects-popover-open="projectsPopoverOpen"
-        :layout-mode="layoutMode"
-        :compact-actions="compactActions"
-        :projects-collapsed="projectsCollapsed"
-        :side-collapsed="mediumSideCollapsed"
-        :unauthorized="unauthorized"
-        :duo-rail-visible="duoRailVisible"
-        @toggle-projects="toggleProjectSidebar(!projectsCollapsed)"
-        @toggle-side="toggleMediumSide()"
-        @open-settings="openSettings"
       />
       <DouLayoutMain v-if="unauthorized" class="body main">
         <UnauthorizedScreen />
@@ -324,11 +350,24 @@ onScopeDispose(
                 class="split workspace-split"
               >
                 <template #start>
-                  <div class="pane">
+                  <div class="pane coordinator-pane">
+                    <WorkspaceHeader
+                      v-if="floatingHeader"
+                      v-bind="headerProps"
+                      v-model:projects-popover-open="projectsPopoverOpen"
+                      v-model:hidden="headerHidden"
+                      floating
+                      :viewport="coordinator?.viewport"
+                      :pinned="
+                        railMenuOpen || settingsOpen || !!state.full || state.projectSettingsOpen
+                      "
+                    />
                     <PlanMain v-if="state.main.kind === 'plan'" />
                     <ArtifactsOverview v-else-if="state.main.kind === 'artifacts'" />
                     <ConversationPanel
                       v-else
+                      ref="coordinator"
+                      :floating-header="floatingHeader"
                       :key="state.currentId ?? undefined"
                       :active="panes.coordinatorVisible && !state.full"
                       :flush-right="duoRailVisible && !panes.sideVisible"
@@ -353,6 +392,8 @@ onScopeDispose(
     <DuoSafeAreaRail
       v-if="duoRail.active && !unauthorized"
       ref="mountedDuoRail"
+      v-model:menu-open="railMenuOpen"
+      :header-visible="floatingHeader && !headerHidden"
       :layout-mode="layoutMode"
       :projects-collapsed="projectsCollapsed"
       :side-collapsed="mediumSideCollapsed"
@@ -439,6 +480,10 @@ body,
   flex-direction: column;
   height: 100%;
   min-width: 0;
+}
+
+.coordinator-pane {
+  position: relative;
 }
 
 .workspace-split.is-single-pane .start-panel {

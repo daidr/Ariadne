@@ -137,7 +137,12 @@ import { reconcilePendingMessages } from '../optimistic-messages'
 
 /** `threadId` shows that thread's conversation; otherwise the coordinator's. */
 const props = withDefaults(
-  defineProps<{ threadId?: string; active?: boolean; flushRight?: boolean }>(),
+  defineProps<{
+    threadId?: string
+    active?: boolean
+    flushRight?: boolean
+    floatingHeader?: boolean
+  }>(),
   {
     active: true,
   },
@@ -1037,6 +1042,11 @@ const list = useTemplateRef<{
   scrollToBottom(behavior?: ScrollBehavior): void
   scrollToMessage(id: string): void
 }>('list')
+defineExpose({
+  get viewport() {
+    return list.value?.viewport ?? null
+  },
+})
 const unread = props.threadId
   ? undefined
   : useCoordinatorUnread(
@@ -1173,7 +1183,7 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
 <template>
   <div
     class="conversation"
-    :class="{ 'is-flush-right': flushRight }"
+    :class="{ 'is-flush-right': flushRight, 'has-floating-header': floatingHeader }"
     :style="{ '--conversation-footer-height': footerHeight ? `${footerHeight}px` : undefined }"
     :data-panel="kind"
     @focusin="lastPanel = kind"
@@ -1933,6 +1943,19 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
 
 .conversation-list :deep(.dou-chat-list) {
   --dou-chat-list-gap: 30px;
+}
+
+/* Keep this inset constant through the transition so virtual rows never shift. */
+.has-floating-header .conversation-list :deep(.dou-chat-list) {
+  --dou-chat-list-padding-top: 72px;
+}
+
+.has-floating-header .conversation-list :deep(.dou-chat-list__viewport) {
+  scroll-padding-block-start: 72px;
+}
+
+.has-floating-header .conversation-list :deep(.earlier) {
+  inset-block-start: 52px;
 }
 
 /*

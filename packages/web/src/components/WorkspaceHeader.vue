@@ -7,6 +7,7 @@ import {
   ChevronLeftIcon,
   FolderCogIcon,
   LayoutGridIcon,
+  MenuIcon,
   PanelLeftIcon,
   PanelRightIcon,
   SettingsIcon,
@@ -38,6 +39,7 @@ import type { WorkspaceLayoutMode } from '../workspace-layout'
 import AriadneLogo from './AriadneLogo.vue'
 import AttentionBar from './AttentionBar.vue'
 import AutopilotSwitch from './AutopilotSwitch.vue'
+import { useHeaderScroll } from './header-scroll'
 import type { SettingsTab } from './ModelSettings.vue'
 import ProjectList from './ProjectList.vue'
 import ProjectSearch from './ProjectSearch.vue'
@@ -50,6 +52,9 @@ const props = defineProps<{
   sideCollapsed?: boolean
   unauthorized?: boolean
   duoRailVisible?: boolean
+  floating?: boolean
+  viewport?: HTMLElement | null
+  pinned?: boolean
 }>()
 const emit = defineEmits<{
   toggleProjects: []
@@ -58,12 +63,26 @@ const emit = defineEmits<{
 }>()
 const projectsPopoverOpen = defineModel<boolean>('projectsPopoverOpen', { default: false })
 const logoMenuOpen = ref(false)
+const hidden = defineModel<boolean>('hidden', { default: false })
+const keyboardFocus = ref(false)
+useHeaderScroll(
+  () => (props.floating ? props.viewport : null),
+  () =>
+    !!props.pinned ||
+    keyboardFocus.value ||
+    logoMenuOpen.value ||
+    projectsPopoverOpen.value ||
+    state.attentionOpen ||
+    state.searchOpen,
+  hidden,
+)
 
 const { summary } = useSourceStatus()
 const isNarrow = computed(() => props.layoutMode === 'narrow')
 const isMedium = computed(() => props.layoutMode === 'medium')
 const isWide = computed(() => props.layoutMode === 'wide')
-const actionsCompact = computed(() => props.compactActions ?? isNarrow.value)
+const actionsCompact = computed(() => props.floating || (props.compactActions ?? isNarrow.value))
+const railActions = computed(() => props.floating && props.duoRailVisible)
 
 const desktopSidebarLabel = computed(() =>
   t(props.projectsCollapsed ? 'nav.expandProjects' : 'nav.collapseProjects'),
@@ -85,7 +104,9 @@ const isPulseActive = computed(
 const canOpenPulse = computed(() => Boolean(state.currentId || state.projects.length))
 const backLabel = computed(() => t(atSide.value ? 'nav.backToCoordinator' : 'nav.backToProjects'))
 const currentProjectName = computed(
-  () => state.projects.find((project) => project.id === state.currentId)?.name ?? null,
+  () =>
+    state.projects.find((project) => project.id === state.currentId)?.name ??
+    (state.detail?.project.id === state.currentId ? state.detail?.project.name : null),
 )
 const title = computed(() => {
   if (props.unauthorized || !isNarrow.value || atProjects.value) return t('app.name')
@@ -124,7 +145,9 @@ const hasSidePane = computed(
     state.main.kind !== 'pulse' &&
     !(state.main.kind === 'plan' && state.planWide),
 )
-const mergeUpdateIntoSettings = computed(() => isNarrow.value && !atProjects.value)
+const mergeUpdateIntoSettings = computed(
+  () => props.floating || (isNarrow.value && !atProjects.value),
+)
 const showSettingsUpdateBadge = computed(
   () => mergeUpdateIntoSettings.value && hasUpdateIndicator(state.updateStatus),
 )
@@ -154,6 +177,7 @@ watch(
   () => [
     props.layoutMode,
     props.unauthorized,
+    railActions.value,
     state.currentId,
     state.workspaceLevel,
     state.main.kind,
@@ -177,7 +201,17 @@ function handleOpenPulse() {
 <template>
   <DouLayoutHeader
     :height="48"
-    :class="{ 'workspace-header-compact': isNarrow, 'workspace-header-rail': duoRailVisible }"
+    :bordered="!floating"
+    :class="{
+      'workspace-header-compact': isNarrow || floating,
+      'workspace-header-rail': duoRailVisible,
+      'is-floating': floating,
+      'is-folded': hidden,
+    }"
+    :inert="hidden"
+    :aria-hidden="hidden || undefined"
+    @focusin="keyboardFocus = ($event.target as Element).matches(':focus-visible')"
+    @focusout="keyboardFocus = false"
   >
     <div class="workspace-header">
       <div class="header-brand">
@@ -204,9 +238,9 @@ function handleOpenPulse() {
           <PanelLeftIcon aria-hidden="true" />
         </DouButton>
         <DouDropdown
-          v-if="!unauthorized"
+          v-if="!unauthorized && !railActions"
           v-model:open="logoMenuOpen"
-          placement="bottom-start"
+          :placement="floating ? 'bottom-end' : 'bottom-start'"
           :aria-label="t('nav.appMenu')"
         >
           <DouButton
@@ -218,14 +252,26 @@ function handleOpenPulse() {
               'is-open': logoMenuOpen,
             }"
             data-logo-menu-trigger
-            :aria-label="t('nav.appMenu')"
+            :aria-label="
+              floating && showSettingsUpdateBadge
+                ? `${t('nav.menu')} · ${settingsButtonLabel}`
+                : t('nav.appMenu')
+            "
             :title="t('nav.appMenu')"
           >
             <template v-if="showLogoBrandLabel" #leading>
               <AriadneLogo class="header-logo" />
             </template>
             <span v-if="showLogoBrandLabel" class="header-logo-name">{{ t('app.name') }}</span>
-            <AriadneLogo v-else class="header-logo" />
+            <AriadneLogo v-else-if="!isNarrow && !floating" class="header-logo" />
+            <DouBadge
+              v-else
+              dot
+              :tone="settingsUpdateTone"
+              :hidden="!floating || !showSettingsUpdateBadge"
+            >
+              <MenuIcon aria-hidden="true" />
+            </DouBadge>
             <template v-if="showLogoBrandLabel" #trailing>
               <ChevronDownIcon class="header-logo-chevron" aria-hidden="true" />
             </template>
@@ -275,9 +321,26 @@ function handleOpenPulse() {
                 ><CheckIcon class="logo-menu-check" aria-hidden="true"
               /></template>
             </DouDropdownItem>
+            <AutopilotSwitch v-if="floating" menu-item />
+            <DouDropdownItem
+              v-if="floating && state.detail"
+              value="project-settings"
+              :title="summary ?? undefined"
+              @click="openProjectSettings()"
+            >
+              <template #prefix><FolderCogIcon aria-hidden="true" /></template>
+              {{ t('projectSettings.open') }}
+            </DouDropdownItem>
+            <DouDropdownItem v-if="floating" value="settings" @click="emit('openSettings')">
+              <template #prefix><SettingsIcon aria-hidden="true" /></template>
+              {{ t('settings.open') }}
+              <template v-if="showSettingsUpdateBadge" #suffix
+                ><DouBadge dot :tone="settingsUpdateTone"
+              /></template>
+            </DouDropdownItem>
           </template>
         </DouDropdown>
-        <div v-else class="header-brand-static">
+        <div v-else-if="unauthorized" class="header-brand-static">
           <AriadneLogo class="header-logo" />
           <DouText weight="medium" truncate>{{ t('app.name') }}</DouText>
         </div>
@@ -297,7 +360,7 @@ function handleOpenPulse() {
             :title="projectTriggerLabel"
             :aria-expanded="projectsPopoverOpen"
           >
-            <template #leading>
+            <template v-if="!floating" #leading>
               <PanelLeftIcon aria-hidden="true" />
             </template>
             <span class="header-project-content">
@@ -321,16 +384,22 @@ function handleOpenPulse() {
             />
           </template>
         </DouPopover>
-        <DouText v-else-if="!unauthorized && !showLogoBrandLabel" weight="medium" truncate>{{
-          title
-        }}</DouText>
+        <DouText
+          v-else-if="!unauthorized && !showLogoBrandLabel"
+          class="header-title"
+          :title="title"
+          weight="medium"
+          truncate
+          >{{ title }}</DouText
+        >
       </div>
       <div v-if="!unauthorized" class="header-actions">
         <ProjectSearch />
-        <AttentionBar :compact="actionsCompact" />
+        <AttentionBar :compact="actionsCompact" :overlay-count="floating" />
         <template v-if="state.detail && !isGallery && !isUsage && (!isNarrow || !atProjects)">
-          <AutopilotSwitch :compact="actionsCompact" />
+          <AutopilotSwitch v-if="!floating || railActions" :compact="actionsCompact" />
           <DouButton
+            v-if="!floating"
             variant="ghost"
             size="sm"
             :aria-label="t('projectSettings.open')"
@@ -341,7 +410,7 @@ function handleOpenPulse() {
           >
             <FolderCogIcon aria-hidden="true" />
           </DouButton>
-          <DouDivider v-if="!isNarrow" direction="vertical" />
+          <DouDivider v-if="!isNarrow && !floating" direction="vertical" />
         </template>
         <UpdateStatusIndicator
           v-if="!mergeUpdateIntoSettings"
@@ -349,6 +418,7 @@ function handleOpenPulse() {
           @open-settings="emit('openSettings', 'updates')"
         />
         <DouButton
+          v-if="!floating"
           variant="ghost"
           size="sm"
           :aria-label="settingsButtonLabel"
@@ -362,6 +432,7 @@ function handleOpenPulse() {
         <DouButton
           v-if="
             isNarrow &&
+            !railActions &&
             !atProjects &&
             !atSide &&
             state.currentId &&
@@ -381,9 +452,10 @@ function handleOpenPulse() {
           <PanelRightIcon aria-hidden="true" />
         </DouButton>
         <DouButton
-          v-else-if="isMedium && hasSidePane"
+          v-else-if="isMedium && hasSidePane && !railActions"
           variant="ghost"
           size="sm"
+          :class="{ 'header-navigation': floating }"
           :aria-label="mediumSideLabel"
           :title="mediumSideLabel"
           :aria-expanded="!sideCollapsed"
@@ -491,6 +563,8 @@ function handleOpenPulse() {
 
 .header-project-name {
   min-width: 0;
+  /* Ellipsize only this full line, not the button's cap-height label. */
+  line-height: 1.5;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -509,7 +583,7 @@ function handleOpenPulse() {
   position: relative;
 }
 
-.workspace-header-rail::after {
+.workspace-header-rail:not(.is-floating)::after {
   content: '';
   position: absolute;
   top: 100%;
@@ -536,5 +610,103 @@ function handleOpenPulse() {
   flex: none;
   min-width: 40px;
   min-height: 40px;
+}
+
+.is-floating {
+  --dou-layout-padding-x: 4px;
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 5;
+  isolation: isolate;
+  background: transparent;
+  pointer-events: none;
+  transition:
+    transform 185ms cubic-bezier(0.2, 0.74, 0.21, 1),
+    opacity 145ms;
+}
+
+.is-floating::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 66px;
+  z-index: -1;
+  background: linear-gradient(
+    var(--dou-color-bg-canvas) 34px,
+    color-mix(in srgb, var(--dou-color-bg-canvas) 93%, transparent) 40px,
+    color-mix(in srgb, var(--dou-color-bg-canvas) 7%, transparent) 60px,
+    transparent
+  );
+}
+
+.is-floating.is-folded {
+  opacity: 0;
+  transform: translateY(-70px);
+}
+
+.is-floating .header-brand,
+.is-floating .header-actions {
+  display: contents;
+}
+
+.is-floating .workspace-header {
+  justify-content: flex-start;
+  gap: 0;
+}
+
+.is-floating .header-title,
+.is-floating .header-project-trigger {
+  margin-right: auto;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.is-floating .header-title {
+  padding-inline: 8px;
+}
+
+.is-floating.workspace-header-rail .header-title {
+  padding-inline-start: 12px;
+}
+
+.is-floating :deep(.attention-trigger) {
+  order: 1;
+}
+
+.is-floating :deep(button) {
+  pointer-events: auto;
+  min-height: 44px;
+}
+
+.is-floating :deep(button:not(.header-project-trigger)) {
+  flex: none;
+  min-width: 44px;
+}
+
+.is-floating :deep(button:not(.header-project-trigger) svg) {
+  width: 19px;
+  height: 19px;
+}
+
+.is-floating .header-logo-trigger {
+  order: 2;
+}
+
+.is-floating .header-actions .header-navigation {
+  order: 3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-floating {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .is-floating::before {
+    height: 48px;
+    background: var(--dou-color-bg-canvas);
+  }
 }
 </style>
