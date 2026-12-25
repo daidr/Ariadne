@@ -286,7 +286,7 @@ func TestTabMediaAndEmulation(t *testing.T) {
 	// edits on a surface whose chroma stride is not word aligned. Partial
 	// keys must not start a QUIC group. A return to motion requires a key.
 	if r := evaluate(`(async()=>{
- let controller, now=0
+ let controller, now=0, regionWarmed=false
  const performance={now:()=>now}, sent=[], width=518, height=334
  const fetch=async url=>{
    if(url!=='difference.wasm')throw Error(url)
@@ -306,6 +306,7 @@ func TestTabMediaAndEmulation(t *testing.T) {
      if(frame.displayWidth!==this.cfg.width || frame.displayHeight!==this.cfg.height)
        throw Error('wrong crop size')
      this.callbacks.output({type:keyFrame?'key':'delta',byteLength:1,copyTo(){}})
+     if(this.cfg.width!==width)regionWarmed=true
    }
    close(){}
  }
@@ -328,7 +329,10 @@ func TestTabMediaAndEmulation(t *testing.T) {
    for(let i=0;i<100&&sent.length===n;i++)await new Promise(r=>setTimeout(r,5))
  }
  await feed(0)
- for(let i=0;i<200&&sent.length<2;i++)await new Promise(r=>setTimeout(r,10))
+ // The still and the regional encoder probe run in parallel. A frame
+ // arriving before both finish legitimately stays on the full video stream.
+ for(let i=0;i<200&&(sent.length<2||!regionWarmed);i++)await new Promise(r=>setTimeout(r,10))
+ if(sent.length<2||!regionWarmed)return 'still or regional encoder not ready: '+configs.join()+' '+sent.join()
  raw[raw.length-1]=64
  await feed(1400)
  raw[raw.length-1]=72
