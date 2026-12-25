@@ -92,6 +92,7 @@ async function streamFrames(
   let referenceWidth = width,
     referenceHeight = height
   let warmup = performance.now() + 250
+  let warmupTimer
   let resizeTimer,
     resizing = false
   function resize() {
@@ -139,6 +140,7 @@ async function streamFrames(
   const active = () => !closed
   const writable = () =>
     active() &&
+    !warmupTimer &&
     inflight.size < Math.min(8, Math.max(3, Math.ceil((rate * rtt) / 1000) + 2)) &&
     bytesPending < 4194304
   channel.addEventListener('close', stop)
@@ -599,6 +601,8 @@ async function streamFrames(
       const { value: frame, done: ended } = await reader.read()
       if (ended) {
         if (!resizing || closed) break
+        clearTimeout(warmupTimer)
+        warmupTimer = undefined
         pending?.close()
         pending = undefined
         width = targetSize.width
@@ -626,7 +630,6 @@ async function streamFrames(
         y = frame.displayHeight
       if (
         closed ||
-        (performance.now() < warmup && x < captureSize.width.max - 2) ||
         x < width - 1 ||
         y < height - 1 ||
         x % 2 ||
@@ -643,6 +646,20 @@ async function streamFrames(
       invalidSurface = undefined
       pending?.close()
       pending = frame
+      // Prefer the requested density during startup, but keep the latest
+      // valid frame. A static tab may never produce another one at min: 0.
+      const remaining = warmup - performance.now()
+      if (remaining > 0 && x < captureSize.width.max - 2) {
+        warmupTimer ??= setTimeout(() => {
+          warmupTimer = undefined
+          pump()
+        }, remaining)
+        continue
+      }
+      if (warmupTimer) {
+        clearTimeout(warmupTimer)
+        warmupTimer = undefined
+      }
       pump()
     }
     stop()
@@ -654,6 +671,7 @@ async function streamFrames(
     closed = true
     channel.removeEventListener('resize', resize)
     clearTimeout(resizeTimer)
+    clearTimeout(warmupTimer)
     clearTimeout(settle)
     clearTimeout(watchdog)
     clearTimeout(invalidSurface)
