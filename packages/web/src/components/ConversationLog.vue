@@ -1,8 +1,8 @@
 <script setup lang="ts" generic="T extends { id: string }">
 import { DouChatList, DouSpinner, type ChatListExpose } from 'dou-ui'
-import { useTemplateRef } from 'vue'
+import { ref, useTemplateRef, watch } from 'vue'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     items: T[]
     itemKey?: string | ((item: T, index: number) => string | number)
@@ -21,12 +21,29 @@ const emit = defineEmits<{
 defineSlots<{ default: (props: { item: T }) => unknown }>()
 
 const list = useTemplateRef<ChatListExpose>('list')
+// Expanding a long row is a reading action, not incoming activity. Keep its header in
+// place until the reader returns to the bottom. A short expansion may still fit entirely.
+const autoScroll = ref(true)
+function bottomChanged(atBottom: boolean) {
+  if (atBottom) autoScroll.value = true
+  emit('bottomChange', atBottom)
+}
+watch(
+  () => props.items,
+  () => {
+    if (list.value?.atBottom) autoScroll.value = true
+  },
+)
 defineExpose({
   get viewport() {
     return list.value?.viewport ?? null
   },
   scrollToBottom(behavior?: ScrollBehavior) {
+    autoScroll.value = true
     list.value?.scrollToBottom(behavior)
+  },
+  holdPosition() {
+    autoScroll.value = false
   },
   scrollToMessage(id: string) {
     list.value?.scrollToMessage(id)
@@ -43,12 +60,13 @@ defineExpose({
       ref="list"
       class="messages"
       :items="items"
+      :auto-scroll="autoScroll"
       :item-key="itemKey"
       :estimate-size="estimateSize"
       :top-threshold="topThreshold"
       :bottom-inset="bottomInset"
       :bottom-fade="bottomFade"
-      @at-bottom-change="emit('bottomChange', $event)"
+      @at-bottom-change="bottomChanged"
       @top-reached="emit('earlier')"
     >
       <template #item="{ item }"><slot :item="item" /></template>

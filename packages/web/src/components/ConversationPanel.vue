@@ -122,6 +122,7 @@ import { elapsedText } from './command-text'
 import { useServerSecond } from '../server-clock'
 import ArtifactFeedbackNotice from './ArtifactFeedbackNotice.vue'
 import ArtifactNotice from './ArtifactNotice.vue'
+import { groupArtifactNotices } from './artifact-notices'
 import RecapNotice from './RecapNotice.vue'
 import AskBlock from '../blocks/AskBlock.vue'
 import DraftBlock from '../blocks/DraftBlock.vue'
@@ -695,10 +696,12 @@ const shown = computed(() => {
   return { items, changes: base.changes }
 })
 const entries = computed(() => [
-  ...placeTodo(
-    shown.value.items,
-    view.value.todo,
-    view.value.more ? view.value.messages[0] : undefined,
+  ...groupArtifactNotices(
+    placeTodo(
+      shown.value.items,
+      view.value.todo,
+      view.value.more ? view.value.messages[0] : undefined,
+    ),
   ),
   { id: 'conversation-activity', activity: true as const },
 ])
@@ -1041,6 +1044,7 @@ const list = useTemplateRef<{
   viewport: HTMLElement | null
   scrollToBottom(behavior?: ScrollBehavior): void
   scrollToMessage(id: string): void
+  holdPosition(): void
 }>('list')
 defineExpose({
   get viewport() {
@@ -1224,6 +1228,40 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
           :show-header="false"
           :live="working"
         />
+        <DouCollapse
+          v-else-if="'artifactNotices' in item"
+          v-model="openRelays"
+          class="artifact-group"
+          @change="(_, open) => open && list?.holdPosition()"
+        >
+          <DouCollapseItem :value="item.id">
+            <template #title>
+              <span class="artifact-heading">
+                <DouText size="sm" variant="secondary">{{ item.title }}</DouText>
+                <DouText size="sm" variant="tertiary">{{ item.summary }}</DouText>
+              </span>
+            </template>
+            <template #extra>
+              <DouLink
+                underline="hover"
+                @click="openView({ kind: 'artifact', id: item.artifactId })"
+                >{{ t('notice.openArtifact') }}</DouLink
+              >
+            </template>
+            <div class="artifact-updates">
+              <template v-for="notice in item.artifactNotices" :key="notice.id">
+                <ArtifactFeedbackNotice
+                  v-if="notice.kind === 'artifact-feedback'"
+                  :notice="notice"
+                  grouped
+                />
+                <DouText v-else size="sm" variant="tertiary">{{
+                  t('notice.commentReply', { body: notice.body })
+                }}</DouText>
+              </template>
+            </div>
+          </DouCollapseItem>
+        </DouCollapse>
         <div v-else-if="item.notice" class="notice">
           <AskBlock
             v-if="item.notice.kind === 'approval'"
@@ -2218,15 +2256,38 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
   border-radius: var(--dou-radius-container);
 }
 
-/* Faded and small: the user can read it, but it does not compete with the conversation. */
+.artifact-group,
 .relay {
   --dou-collapse-border: transparent;
   --dou-collapse-header-padding-y: 6px;
   font-size: var(--dou-font-size-sm);
+}
+
+/* Faded and small: the user can read it, but it does not compete with the conversation. */
+.relay {
   opacity: 0.7;
 }
 
 .relay-content {
   font-size: var(--dou-font-size-sm);
+}
+
+.artifact-group {
+  overflow-wrap: anywhere;
+}
+
+.artifact-heading {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  line-height: 1.6;
+}
+
+.artifact-updates {
+  display: grid;
+  gap: 12px;
+  white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
 }
 </style>
