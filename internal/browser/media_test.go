@@ -252,16 +252,18 @@ func TestTabMediaAndEmulation(t *testing.T) {
    send(data){
      if(typeof data!=='string')return
      const msg=JSON.parse(data)
-     if(msg.kind==='png' && msg.rects.join()!=='0,0,64,64,0,0')throw Error('partial PNG')
+     if(msg.kind==='png' && msg.rects.join()!=='0,0,96,96,0,0')throw Error('partial PNG')
      sent.push(msg.kind+(msg.independent?'!':''))
      // Delay the first WebSocket ACK past the QUIC retry deadline.
      if(msg.seq!==1) queueMicrotask(()=>channel.dispatchEvent(new MessageEvent('message',{data:String(msg.seq)})))
    },close(){}
  })
  const video={async applyConstraints(){}}
- const done=(` + hybrid + `)({channel,video,width:64,height:64,captureSize:{width:{max:64}}},true)
+ // A static tab may deliver just one valid 1.5x frame during warmup,
+ // even though the local capture requested up to 2x.
+ const done=(` + hybrid + `)({channel,video,width:64,height:64,captureSize:{width:{max:128}}},true)
  await Promise.resolve()
- const c=new OffscreenCanvas(64,64)
+ const c=new OffscreenCanvas(96,96)
  async function feed(t){
    now=t
    const n=sent.length
@@ -270,6 +272,7 @@ func TestTabMediaAndEmulation(t *testing.T) {
    for(let i=0;i<100&&sent.length===n;i++)await new Promise(r=>setTimeout(r,5))
  }
  await feed(0)
+ if(sent.length!==1)return 'no tab video during warmup'
  await new Promise(r=>setTimeout(r,810))
  channel.dispatchEvent(new MessageEvent('message',{data:'1'}))
  await feed(810)
@@ -286,7 +289,7 @@ func TestTabMediaAndEmulation(t *testing.T) {
 	// edits on a surface whose chroma stride is not word aligned. Partial
 	// keys must not start a QUIC group. A return to motion requires a key.
 	if r := evaluate(`(async()=>{
- let controller, now=0
+ let controller, now=0, regionWarmed=false
  const performance={now:()=>now}, sent=[], width=518, height=334
  const fetch=async url=>{
    if(url!=='difference.wasm')throw Error(url)
@@ -306,6 +309,7 @@ func TestTabMediaAndEmulation(t *testing.T) {
      if(frame.displayWidth!==this.cfg.width || frame.displayHeight!==this.cfg.height)
        throw Error('wrong crop size')
      this.callbacks.output({type:keyFrame?'key':'delta',byteLength:1,copyTo(){}})
+     if(this.cfg.width!==width)regionWarmed=true
    }
    close(){}
  }
@@ -328,7 +332,10 @@ func TestTabMediaAndEmulation(t *testing.T) {
    for(let i=0;i<100&&sent.length===n;i++)await new Promise(r=>setTimeout(r,5))
  }
  await feed(0)
- for(let i=0;i<200&&sent.length<2;i++)await new Promise(r=>setTimeout(r,10))
+ // The still and the regional encoder probe run in parallel. A frame
+ // arriving before both finish legitimately stays on the full video stream.
+ for(let i=0;i<200&&(sent.length<2||!regionWarmed);i++)await new Promise(r=>setTimeout(r,10))
+ if(sent.length<2||!regionWarmed)return 'still or regional encoder not ready: '+configs.join()+' '+sent.join()
  raw[raw.length-1]=64
  await feed(1400)
  raw[raw.length-1]=72

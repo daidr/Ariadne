@@ -72,12 +72,15 @@ func TestEmbeddedDevTools(t *testing.T) {
 	}
 	// Chrome sends zero dimensions when the scaled preview fits in its
 	// placeholder. The stream must still use the unscaled screen dimensions.
-	query(`{"id":4,"method":"Emulation.setDeviceMetricsOverride","params":{"width":0,"height":0,"screenWidth":460,"screenHeight":720,"scale":0.7,"deviceScaleFactor":2.5,"dontSetVisibleSize":true,"mobile":true}}`, `"result"`)
+	// Use integral compositor bounds at both 1.5x and 2x (456 * 2.5 = 1140)
+	// so rounding cannot expose a background column at the sampled corner.
+	query(`{"id":4,"method":"Emulation.setDeviceMetricsOverride","params":{"width":0,"height":0,"screenWidth":456,"screenHeight":720,"scale":0.7,"deviceScaleFactor":2.5,"dontSetVisibleSize":true,"mobile":true}}`, `"result"`)
 	query(`{"id":5,"method":"Emulation.setTouchEmulationEnabled","params":{"enabled":true,"maxTouchPoints":1}}`, `"result"`)
-	query(`{"id":6,"method":"Runtime.evaluate","params":{"expression":"[screen.width,screen.height,devicePixelRatio,navigator.maxTouchPoints].join(':')"}}`, `"value":"460:720:2.5:1"`)
+	// Chromium can expose 1.5 * float32(2.5 / 1.5) at compositor scale 1.5.
+	query(`{"id":6,"method":"Runtime.evaluate","params":{"expression":"[screen.width,screen.height,Math.fround(devicePixelRatio),navigator.maxTouchPoints].join(':')"}}`, `"value":"456:720:2.5:1"`)
 	query(`{"id":7,"method":"Emulation.setDeviceMetricsOverride","params":{"width":99999,"height":720,"deviceScaleFactor":3}}`, `"code":-32602`)
 	device, err := pages.State(ctx, id)
-	if err != nil || len(device.Tabs) != 1 || device.Tabs[0].Width != 460 || device.Tabs[0].Height != 720 || device.Tabs[0].DPR != 2.5 || !device.Tabs[0].Mobile || !device.Tabs[0].Touch {
+	if err != nil || len(device.Tabs) != 1 || device.Tabs[0].Width != 456 || device.Tabs[0].Height != 720 || device.Tabs[0].DPR != 2.5 || !device.Tabs[0].Mobile || !device.Tabs[0].Touch {
 		t.Fatal("unexpected device state", device, err)
 	}
 	// Without a viewport meta tag the CSS layout is wider than the emulated
@@ -86,7 +89,7 @@ func TestEmbeddedDevTools(t *testing.T) {
 	press := func(names ...string) {
 		t.Helper()
 		for _, name := range names {
-			if _, err := pages.User(ctx, id, UserAction{Name: name, TabID: tab.Text, X: 230, Y: 360, Button: "left", Clicks: 1}); err != nil {
+			if _, err := pages.User(ctx, id, UserAction{Name: name, TabID: tab.Text, X: 228, Y: 360, Button: "left", Clicks: 1}); err != nil {
 				t.Fatal(name, err)
 			}
 		}
@@ -99,14 +102,14 @@ func TestEmbeddedDevTools(t *testing.T) {
 	for _, point := range []struct {
 		x, y float64
 		want string
-	}{{12.5, 20, "#3286cc"}, {454, 714, "#d26049"}, {460, 720, "#d26049"}} {
-		got, err := pages.User(ctx, id, UserAction{Name: "sampleColor", TabID: tab.Text, X: point.x, Y: point.y, Width: 460, Height: 720})
+	}{{12.5, 20, "#3286cc"}, {450, 714, "#d26049"}, {456, 720, "#d26049"}} {
+		got, err := pages.User(ctx, id, UserAction{Name: "sampleColor", TabID: tab.Text, X: point.x, Y: point.y, Width: 456, Height: 720})
 		if err != nil || got.Text != point.want || len(got.Data) != 0 {
 			t.Fatalf("sample %+v: %q, %v", point, got.Text, err)
 		}
 	}
 	query(`{"id":8,"method":"Emulation.clearDeviceMetricsOverride"}`, `"result"`)
-	query(`{"id":9,"method":"Runtime.evaluate","params":{"expression":"[screen.width,screen.height,devicePixelRatio,navigator.maxTouchPoints].join(':')"}}`, `"value":"1280:800:1:0"`)
+	query(`{"id":9,"method":"Runtime.evaluate","params":{"expression":"[screen.width,screen.height,Math.fround(devicePixelRatio),navigator.maxTouchPoints].join(':')"}}`, `"value":"1280:800:1:0"`)
 	query(`{"id":10,"method":"Emulation.setDeviceMetricsOverride","params":{"width":393,"height":852,"deviceScaleFactor":3,"mobile":true}}`, `"result"`)
 	conn.Close()
 	restored, err := pages.State(ctx, id)
