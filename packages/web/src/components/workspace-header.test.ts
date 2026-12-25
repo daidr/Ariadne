@@ -168,9 +168,59 @@ describe('WorkspaceHeader', () => {
 
   afterEach(() => {
     while (wrappers.length) wrappers.pop()?.unmount()
+    state.searchOpen = false
     document.body.innerHTML = ''
     vi.restoreAllMocks()
     vi.useRealTimers()
+  })
+
+  test('keeps the search query and results when folding a split workspace onto the side pane', async () => {
+    vi.spyOn(workspaceRouting, 'useWorkspaceRouting').mockImplementation(() => {})
+    const mode = ref<WorkspaceLayoutMode>('medium')
+    vi.spyOn(workspaceLayout, 'resolveWorkspaceLayout').mockImplementation(() => mode.value)
+    const usePwaEnvironment = pwa.usePwaEnvironment
+    vi.spyOn(pwa, 'usePwaEnvironment').mockImplementation(() => ({
+      ...usePwaEnvironment(),
+      standalone: computed(() => true),
+    }))
+    const search = vi.spyOn(api, 'search').mockResolvedValue({
+      terms: ['部署'],
+      threads: [],
+      artifacts: [],
+      messages: [
+        {
+          kind: 'message',
+          id: 'm1',
+          conversationId: 'crd_prj_1',
+          where: null,
+          snippet: '部署时间',
+          at: 1000,
+          projectId: 'prj_1',
+          projectName: 'Ariadne',
+        },
+      ],
+    })
+    state.workspaceLevel = 'side'
+    const wrapper = mount(App, {
+      global: { stubs: { ConversationPanel: true, SideLayout: true, FullView: true } },
+    })
+    wrappers.push(wrapper)
+    await wrapper.get('.is-floating button[aria-label="搜索"]').trigger('click')
+    const input = document.querySelector<HTMLInputElement>('.dou-command-dialog input')!
+    input.value = '部署'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(250)
+    expect(document.body.textContent).toContain('部署时间')
+
+    mode.value = 'narrow'
+    await nextTick()
+    expect(wrapper.find('.is-floating').exists()).toBe(false)
+    expect(state.searchOpen).toBe(true)
+    expect(document.querySelector('.dou-command-dialog input')).toBe(input)
+    expect(input.value).toBe('部署')
+    expect(document.body.textContent).toContain('部署时间')
+    expect(search).toHaveBeenCalledTimes(1)
   })
 
   test('hands narrow Back navigation to the mounted Duo rail and restores it when the rail closes', async () => {

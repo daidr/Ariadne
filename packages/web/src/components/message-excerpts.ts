@@ -161,8 +161,11 @@ export function revealExcerpt(
     if (release) onMatch()
     const bounds = viewport.getBoundingClientRect()
     const rect = range.getBoundingClientRect()
-    if (rect.top < bounds.top || rect.bottom > bounds.bottom - bottomInset) {
-      viewport.scrollTop += rect.top - bounds.top - (bounds.height - bottomInset) / 3
+    // Manual scrolling must respect the same inset as native scrollIntoView.
+    const top = bounds.top + (parseFloat(getComputedStyle(viewport).scrollPaddingBlockStart) || 0)
+    const bottom = bounds.bottom - bottomInset
+    if (rect.top < top || rect.bottom > bottom) {
+      viewport.scrollTop += rect.top - top - Math.max(0, bottom - top) / 3
     }
   }
   frame = requestAnimationFrame(reveal)

@@ -24,6 +24,7 @@ import { defineAsyncView } from './components/async-view'
 import ConversationPanel from './components/ConversationPanel.vue'
 import type { SettingsTab } from './components/ModelSettings.vue'
 import ProjectList from './components/ProjectList.vue'
+import ProjectSearch from './components/ProjectSearch.vue'
 import StartScreen from './components/StartScreen.vue'
 import UnauthorizedScreen from './components/UnauthorizedScreen.vue'
 import WorkspaceHeader from './components/WorkspaceHeader.vue'
@@ -405,6 +406,7 @@ onScopeDispose(
       @open-settings="openSettings()"
     />
     <template v-if="!unauthorized">
+      <ProjectSearch />
       <ModelSettings
         v-if="settingsMounted"
         v-model:open="settingsOpen"

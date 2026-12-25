@@ -10,6 +10,7 @@ import {
   MenuIcon,
   PanelLeftIcon,
   PanelRightIcon,
+  SearchIcon,
   SettingsIcon,
 } from '@dou-ui/icons'
 import {
@@ -21,6 +22,7 @@ import {
   DouLayoutHeader,
   DouPopover,
   DouText,
+  DouTooltip,
 } from 'dou-ui'
 import { computed, ref, watch } from 'vue'
 import { t } from '../i18n'
@@ -42,7 +44,6 @@ import AutopilotSwitch from './AutopilotSwitch.vue'
 import { useHeaderScroll } from './header-scroll'
 import type { SettingsTab } from './ModelSettings.vue'
 import ProjectList from './ProjectList.vue'
-import ProjectSearch from './ProjectSearch.vue'
 import UpdateStatusIndicator from './UpdateStatusIndicator.vue'
 
 const props = defineProps<{
@@ -394,7 +395,16 @@ function handleOpenPulse() {
         >
       </div>
       <div v-if="!unauthorized" class="header-actions">
-        <ProjectSearch />
+        <DouTooltip :content="t('search.open')" placement="bottom">
+          <DouButton
+            variant="ghost"
+            size="sm"
+            :aria-label="t('search.open')"
+            @click="state.searchOpen = true"
+          >
+            <SearchIcon />
+          </DouButton>
+        </DouTooltip>
         <AttentionBar :compact="actionsCompact" :overlay-count="floating" />
         <template v-if="state.detail && !isGallery && !isUsage && (!isNarrow || !atProjects)">
           <AutopilotSwitch v-if="!floating || railActions" :compact="actionsCompact" />
@@ -613,6 +623,7 @@ function handleOpenPulse() {
 }
 
 .is-floating {
+  --header-solid-height: 34px;
   --dou-layout-padding-x: 4px;
   position: absolute;
   inset: 0 0 auto;
@@ -632,11 +643,21 @@ function handleOpenPulse() {
   height: 66px;
   z-index: -1;
   background: linear-gradient(
-    var(--dou-color-bg-canvas) 34px,
+    var(--dou-color-bg-canvas) var(--header-solid-height),
     color-mix(in srgb, var(--dou-color-bg-canvas) 93%, transparent) 40px,
     color-mix(in srgb, var(--dou-color-bg-canvas) 7%, transparent) 60px,
     transparent
   );
+}
+
+/* Block taps on obscured messages, but let the fading tail pass them through. */
+.is-floating:not(.is-folded)::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--header-solid-height);
+  z-index: -1;
+  pointer-events: auto;
 }
 
 .is-floating.is-folded {
@@ -704,8 +725,12 @@ function handleOpenPulse() {
 }
 
 @media (prefers-reduced-transparency: reduce) {
+  .is-floating {
+    --header-solid-height: 48px;
+  }
+
   .is-floating::before {
-    height: 48px;
+    height: var(--header-solid-height);
     background: var(--dou-color-bg-canvas);
   }
 }
