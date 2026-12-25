@@ -6,8 +6,8 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"syscall"
 
+	"github.com/daidr/Ariadne/internal/process"
 	"golang.org/x/sys/windows"
 )
 
@@ -59,10 +59,8 @@ func SpawnDetached(executable string, args []string, env []string) (int, error) 
 		cmd.Stdout = devNull
 		cmd.Stderr = devNull
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow:    true,
-		CreationFlags: windows.CREATE_NO_WINDOW | windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP,
-	}
+	process.HideConsole(cmd)
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NEW_PROCESS_GROUP
 	if err := cmd.Start(); err != nil {
 		return 0, err
 	}

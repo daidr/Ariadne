@@ -9,19 +9,21 @@ import (
 	"unsafe"
 
 	"github.com/chromedp/chromedp"
+	"github.com/daidr/Ariadne/internal/process"
 	"golang.org/x/sys/windows"
 )
 
 const browserTreeWaitTimeout = 2 * time.Second
 
 func platformExecOptions() []chromedp.ExecAllocatorOption {
-	return []chromedp.ExecAllocatorOption{
-		chromedp.ModifyCmdFunc(func(cmd *exec.Cmd) {
-			cmd.WaitDelay = 500 * time.Millisecond
-			cmd.Cancel = func() error {
-				return terminateBrowserTree(cmd.Process)
-			}
-		}),
+	return []chromedp.ExecAllocatorOption{chromedp.ModifyCmdFunc(configureBrowserCommand)}
+}
+
+func configureBrowserCommand(cmd *exec.Cmd) {
+	process.HideConsole(cmd)
+	cmd.WaitDelay = 500 * time.Millisecond
+	cmd.Cancel = func() error {
+		return terminateBrowserTree(cmd.Process)
 	}
 }
 

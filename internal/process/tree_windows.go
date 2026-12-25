@@ -25,6 +25,19 @@ type jobAccounting struct {
 	TotalPageFaultCount, TotalProcesses, ActiveProcesses, TotalTerminatedProcesses     uint32
 }
 
+// HideConsole gives a background command an invisible console that ordinary
+// console children can inherit. DETACHED_PROCESS and CREATE_NEW_CONSOLE would
+// make Windows ignore CREATE_NO_WINDOW. Preserve other flags and pipe handles.
+func HideConsole(command *exec.Cmd) {
+	if command.SysProcAttr == nil {
+		command.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	attr := command.SysProcAttr
+	attr.HideWindow = true
+	attr.CreationFlags &^= windows.DETACHED_PROCESS | windows.CREATE_NEW_CONSOLE
+	attr.CreationFlags |= windows.CREATE_NO_WINDOW
+}
+
 func prepareTree(command *exec.Cmd) (*processTree, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
@@ -36,11 +49,8 @@ func prepareTree(command *exec.Cmd) (*processTree, error) {
 		windows.CloseHandle(job)
 		return nil, err
 	}
-	if command.SysProcAttr == nil {
-		command.SysProcAttr = &syscall.SysProcAttr{}
-	}
-	command.SysProcAttr.HideWindow = true
-	command.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED | windows.CREATE_NO_WINDOW
+	HideConsole(command)
+	command.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
 	return &processTree{job: job}, nil
 }
 
