@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -34,7 +35,7 @@ func TestConnectProviderEnvAndProjectModels(t *testing.T) {
 	}
 
 	var seenListEnv map[string]any
-	var seenCheckEnv map[string]any
+	var claudeChecks atomic.Int32
 	var seenCodexCheckEnv map[string]any
 	modelReg := models.New()
 	if _, err := modelReg.Register(sdk.ModelProvider{
@@ -58,7 +59,11 @@ func TestConnectProviderEnvAndProjectModels(t *testing.T) {
 			return []sdk.ListedModel{{ID: "default"}, {ID: "sonnet"}}, nil
 		},
 		Check: func(_ context.Context, cfg map[string]any) (sdk.LocalizedText, error) {
-			seenCheckEnv, _ = cfg["env"].(map[string]any)
+			env, _ := cfg["env"].(map[string]any)
+			if env["ANTHROPIC_AUTH_TOKEN"] != "secret-12345" {
+				t.Error("claude-code Check received missing or incorrect ANTHROPIC_AUTH_TOKEN")
+			}
+			claudeChecks.Add(1)
 			return nil, nil
 		},
 	}); err != nil {
@@ -158,8 +163,8 @@ func TestConnectProviderEnvAndProjectModels(t *testing.T) {
 	if saveResp.Msg.GetSettings().GetKinds()[1].GetSupportsEnv() {
 		t.Fatalf("codex kind should advertise supports_env=false")
 	}
-	if seenCheckEnv["ANTHROPIC_AUTH_TOKEN"] != "secret-12345" {
-		t.Fatalf("provider Check env = %#v", seenCheckEnv)
+	if got := claudeChecks.Load(); got != 2 {
+		t.Fatalf("claude-code Check calls = %d, want 2", got)
 	}
 	if len(seenCodexCheckEnv) != 0 {
 		t.Fatalf("codex Check should not receive env, got %#v", seenCodexCheckEnv)
