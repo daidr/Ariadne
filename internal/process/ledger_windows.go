@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
-	"syscall"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -77,7 +76,7 @@ func killRecorded(ctx context.Context, entry TrackedProcess) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, "taskkill", "/T", "/F", "/PID", strconv.Itoa(entry.PID))
-	command.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+	HideConsole(command)
 	err = command.Run()
 	if err != nil {
 		if status, _ := windows.WaitForSingleObject(handle, 0); status == uint32(windows.WAIT_TIMEOUT) {

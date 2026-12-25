@@ -32,6 +32,35 @@ type MessageInput struct {
 	MessageID      *string        `json:"messageId"`
 }
 
+// BrowserNote describes the viewport at capture time, not the file's pixel dimensions.
+type BrowserNote struct {
+	URL, Tag, Note string
+	Width, Height  int
+	X, Y, W, H     float64
+}
+
+func ReadBrowserNote(raw any) *BrowserNote {
+	if raw == nil {
+		return nil
+	}
+	n := asObject(raw)
+	r := n.obj("rect")
+	width, wok := number(n["width"])
+	height, hok := number(n["height"])
+	x, xok := number(r["x"])
+	y, yok := number(r["y"])
+	w, rwok := number(r["w"])
+	h, rhok := number(r["h"])
+	if !wok || !hok || !xok || !yok || !rwok || !rhok ||
+		width != math.Trunc(width) || height != math.Trunc(height) || width > math.MaxUint32 || height > math.MaxUint32 ||
+		x < 0 || y < 0 || w <= 0 || h <= 0 || x+w > width+1e-6 || y+h > height+1e-6 ||
+		n.str("url") == "" || utf16Length(n.str("note")) > 4000 {
+		return nil
+	}
+	return &BrowserNote{URL: n.str("url"), Tag: r.str("tag"), Note: n.str("note"),
+		Width: int(width), Height: int(height), X: x, Y: y, W: w, H: h}
+}
+
 func messageAttachments(w *projectionWriter, projectID string, given []any) ([]object, error) {
 	if len(given) > 10 {
 		return nil, domainerr.New("error.tooManyAttachments", map[string]any{"max": 10})
@@ -59,7 +88,14 @@ func messageAttachments(w *projectionWriter, projectID string, given []any) ([]o
 		if name == "" {
 			name = fileID
 		}
-		attachments = append(attachments, object{"fileId": fileID, "name": name, "mime": info["mime"], "size": info["size"]})
+		file := object{"fileId": fileID, "name": name, "mime": info["mime"], "size": info["size"]}
+		if note := item["browserNote"]; note != nil {
+			if info.text("mime") != "image/jpeg" || ReadBrowserNote(note) == nil {
+				return nil, badInput("attachments.browserNote")
+			}
+			file["browserNote"] = note
+		}
+		attachments = append(attachments, file)
 	}
 	return attachments, nil
 }
@@ -334,7 +370,7 @@ func postMessage(ctx context.Context, tx *eventstore.Transaction, projectID stri
 	if len(input.Excerpts) > 0 && (input.Author != "user" || kind != "chat") {
 		return MessageView{}, badInput("excerpts")
 	}
-	excerpts, err := messageExcerpts(w, projectID, input.ConversationID, input.Excerpts)
+	excerpts, err := messageExcerpts(w, projectID, input.ConversationID, input.ConversationID != coordinatorID, input.Excerpts)
 	if err != nil {
 		return MessageView{}, err
 	}

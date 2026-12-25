@@ -1,4 +1,4 @@
-// Package httpauth preserves bearer and file-only cookie authentication.
+// Package httpauth handles bearer and scoped read-only cookie authentication.
 package httpauth
 
 import (
@@ -19,6 +19,8 @@ const FileSessionDuration = 24 * time.Hour
 
 var filePath = regexp.MustCompile(`^/api/files/(fil_[\w-]+)$`)
 var livePath = regexp.MustCompile(`^/api/artifacts/(art_[\w-]+)/live$`)
+var browserPath = regexp.MustCompile(`^/api/conversations/[\w-]+/browser(/debug/[\w-]+)?$`)
+var toolsPath = regexp.MustCompile(`^/api/conversations/[\w-]+/browser/devtools/`)
 var cookieValue = regexp.MustCompile(`^([0-9]{1,16})\.([A-Za-z0-9_-]{43})$`)
 
 type Auth struct {
@@ -56,6 +58,16 @@ func (auth Auth) Bearer(request *http.Request) bool {
 	if len(request.Header.Values("Authorization")) > 0 {
 		return false
 	}
+	// Browser WebSockets cannot set Authorization. Keep the credential out of URLs
+	// and never negotiate the credential itself as the selected subprotocol.
+	if request.Method == "GET" && browserPath.MatchString(request.URL.Path) && strings.EqualFold(request.Header.Get("Upgrade"), "websocket") {
+		for _, item := range strings.Split(request.Header.Get("Sec-WebSocket-Protocol"), ",") {
+			if value, ok := strings.CutPrefix(strings.TrimSpace(item), "ariadne.auth."); ok {
+				decoded, err := base64.RawURLEncoding.DecodeString(value)
+				return err == nil && auth.Token != "" && equal(string(decoded), auth.Token)
+			}
+		}
+	}
 	if livePath.MatchString(request.URL.Path) {
 		given := request.URL.Query().Get("token")
 		return given != "" && auth.Token != "" && equal(given, auth.Token)
@@ -72,6 +84,9 @@ func (auth Auth) Authorized(request *http.Request) bool {
 	}
 	if request.Method != http.MethodGet && request.Method != http.MethodHead {
 		return false
+	}
+	if prefix := toolsPath.FindString(request.URL.EscapedPath()); prefix != "" && request.Header.Get("Upgrade") == "" {
+		return auth.validReadCookie(request, Origin(request)+prefix)
 	}
 	return filePath.MatchString(request.URL.Path) && auth.ValidFileSession(request)
 }
@@ -123,24 +138,37 @@ func signature(token, origin string, until int64) string {
 }
 
 func (auth Auth) FileSessionCookie(request *http.Request) *http.Cookie {
+	return auth.readCookie(Origin(request), "/api/files/")
+}
+
+// Module imports, workers and stylesheets cannot attach a bearer header.
+// This cookie grants read access to only the conversation's bundled assets.
+func (auth Auth) DevToolsCookie(request *http.Request) *http.Cookie {
+	prefix := request.URL.Path + "/"
+	return auth.readCookie(Origin(request)+prefix, prefix)
+}
+
+func (auth Auth) readCookie(origin, path string) *http.Cookie {
 	now := auth.now()
 	until := now.Truncate(time.Hour).Add(FileSessionDuration).UnixMilli()
-	origin := Origin(request)
 	return &http.Cookie{
 		Name: cookieName(origin), Value: fmt.Sprintf("%d.%s", until, signature(auth.Token, origin, until)),
-		Path: "/api/files/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		Path: path, HttpOnly: true, SameSite: http.SameSiteStrictMode,
 		MaxAge: int((until - now.UnixMilli()) / 1000), Secure: strings.HasPrefix(origin, "https://"),
 	}
 }
 
 func (auth Auth) ValidFileSession(request *http.Request) bool {
+	return auth.validReadCookie(request, Origin(request))
+}
+
+func (auth Auth) validReadCookie(request *http.Request, origin string) bool {
 	if auth.Token == "" {
 		return false
 	}
 	if site := request.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
 		return false
 	}
-	origin := Origin(request)
 	name := cookieName(origin)
 	var values []string
 	for _, part := range strings.Split(request.Header.Get("Cookie"), ";") {

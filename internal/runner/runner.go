@@ -131,7 +131,7 @@ type lookDecision struct {
 
 func coordinatorLook(name string) bool {
 	switch name {
-	case "list_dir", "read_file", "search", "find_files", "fetch_url", "web_search", "browser":
+	case "list_dir", "read_file", "search", "find_files", "fetch_url", "web_search":
 		return true
 	default:
 		return false
@@ -482,7 +482,7 @@ func (turn *turn) run(ctx context.Context, model *settings.ResolvedModel) error 
 		if !slices.Contains(project.Settings.Tools, "fetch") {
 			tools = append(tools, turn.fetchTool())
 		}
-		hasBrowser := turn.Browser != nil && !slices.Contains(project.Settings.Tools, "browser")
+		hasBrowser := turn.hasBrowser() && !slices.Contains(project.Settings.Tools, "browser")
 		if hasBrowser {
 			tools = append(tools, turn.browserTool())
 		}

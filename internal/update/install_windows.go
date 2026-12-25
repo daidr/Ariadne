@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"syscall"
 
+	"github.com/daidr/Ariadne/internal/process"
 	"golang.org/x/sys/windows"
 )
 
@@ -34,7 +34,7 @@ func replaceExecutable(staged, executable string) error {
 }
 
 func prepareCommand(command *exec.Cmd) {
-	command.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+	process.HideConsole(command)
 }
 
 func cleanPrevious(executable string) {

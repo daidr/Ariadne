@@ -390,6 +390,74 @@ describe('ConversationPanel optimistic user messages', () => {
     wrapper.unmount()
   })
 
+  test.each(['', '这里需要调整'])(
+    'keeps browser notes as cards when sending %j',
+    async (content) => {
+      const request = Promise.withResolvers<{ message: MessageView }>()
+      const post = vi.spyOn(api, 'postMessage').mockReturnValueOnce(request.promise)
+      const browserNote = {
+        url: 'https://local.test/orders',
+        width: 1280,
+        height: 800,
+        rect: { x: 419, y: 212, w: 451, h: 373 },
+        note: '检查下拉框\n第二行',
+      }
+      const input = { fileId: 'file_capture', name: '网页批注 1.jpg', browserNote }
+      coordinatorComposerFor('prj_1').files.value = [
+        {
+          ...input,
+          uid: 'draft',
+          size: 1024,
+          type: 'image/jpeg',
+          url: 'blob:capture',
+          status: 'done',
+        },
+      ]
+      const wrapper = mount(ConversationPanel, { attachTo: document.body })
+      try {
+        const draft = wrapper.get('.web-pick .lines').text()
+        expect(draft).toContain(browserNote.note)
+        expect(wrapper.findAll('.web-pick button')).toHaveLength(2)
+        const textarea = wrapper.get('textarea')
+        await textarea.setValue(content)
+        await textarea.trigger('keydown', { key: 'Enter' })
+        await nextTick()
+        expect(post).toHaveBeenCalledWith(
+          'prj_1',
+          'crd_1',
+          content,
+          expect.objectContaining({ attachments: [input] }),
+        )
+        const checkCard = () => {
+          const bubble = wrapper.get('[data-message-id]')
+          expect(bubble.get('.web-pick .lines').text()).toBe(draft)
+          expect(bubble.findAll('.web-pick button')).toHaveLength(1)
+          expect(bubble.get('.web-pick img').attributes('src')).toBe('/api/files/file_capture')
+          expect(bubble.text()).not.toContain(input.name)
+          expect(bubble.text()).not.toContain('x=419')
+          if (content) expect(bubble.text()).toContain(content)
+        }
+        checkCard()
+        request.resolve({
+          message: makeMessage('msg_capture', content, {
+            attachments: [{ ...input, mime: 'image/jpeg', size: 1024 }],
+          }),
+        })
+        await flushPromises()
+        expect(wrapper.get('[data-message-id]').attributes('data-message-id')).toBe('msg_capture')
+        checkCard()
+        await wrapper.get('.web-pick button').trigger('click')
+        await flushPromises()
+        expect(document.querySelector('.zoom img')?.getAttribute('src')).toBe(
+          '/api/files/file_capture',
+        )
+        expect(document.querySelector('p.note')?.textContent).toBe(browserNote.note)
+      } finally {
+        wrapper.unmount()
+      }
+    },
+  )
+
   test('shows uploaded attachment previews immediately on an optimistic message and restores them on failure', async () => {
     let rejectPost!: (error: Error) => void
     vi.spyOn(api, 'postMessage').mockImplementation(

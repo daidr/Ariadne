@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
+	"github.com/daidr/Ariadne/internal/process"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
@@ -140,10 +141,7 @@ func defaultConhostPath() string {
 
 func runSchtasks(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "schtasks.exe", args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow:    true,
-		CreationFlags: windows.CREATE_NO_WINDOW,
-	}
+	process.HideConsole(cmd)
 	return cmd.CombinedOutput()
 }
 

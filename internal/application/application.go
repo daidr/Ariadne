@@ -295,7 +295,7 @@ func Open(ctx context.Context, options Options) (_ *Application, err error) {
 		},
 		OnThreadFinished: func(thread string, keep bool) {
 			manager.Background.CancelThread(thread, keep)
-			browsers.DropThread(thread)
+			// Shared tabs remain available for user review until closed or idle.
 		},
 	})
 	if err != nil {
@@ -362,6 +362,7 @@ func Open(ctx context.Context, options Options) (_ *Application, err error) {
 		Links: resolver, MCP: mcpHub, Workspaces: manager, SkillsDirs: skillsDirs, Dashboards: dashboards,
 		Searches: searchRegistry, Notifiers: notifierRegistry, Notifications: notifierService, StatusBars: statusBarRegistry, StatusBar: statusBarService, Plugins: host, HTTPClient: options.Client, OnError: onError,
 		Rooms:       rooms,
+		Browser:     browsers,
 		FindContext: &sdk.FindContext{Env: env, Home: userHome, Which: func(name string) bool { _, err := exec.LookPath(name); return err == nil }},
 		ModelOf: func(r *http.Request, conversation core.ConversationView) (any, error) {
 			model := ""

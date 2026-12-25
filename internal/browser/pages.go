@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"iter"
+	"os"
 	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
@@ -19,6 +21,8 @@ import (
 	"github.com/daidr/Ariadne/internal/textutil"
 )
 
+var errNoPage = errors.New("open a page before using the browser")
+
 const maxPages = 8
 const idle = 10 * time.Minute
 
@@ -28,19 +32,35 @@ type Pages struct {
 	bin    *locator
 	track  func(pid int, group bool, label string) (func(), error)
 	mu     sync.Mutex
-	pages  map[string]*Page
+	pages  map[string]*session
 	closed bool
 }
 
+type session struct {
+	dialogs    dialogHub
+	control    controlHub
+	guard      chan struct{}
+	life       context.Context
+	ctx        context.Context
+	stop       context.CancelFunc
+	cleanup    func()
+	idle       *time.Timer
+	expires    time.Time
+	tabs       []*Page
+	agent      string
+	lastSync   time.Time
+	toolsReady bool
+}
+
 type Page struct {
-	guard   chan struct{}
-	life    context.Context
-	ctx     context.Context
-	stop    context.CancelFunc
-	cleanup func()
-	idle    *time.Timer
-	expires time.Time
-	refs    map[int]cdp.BackendNodeID
+	ctx  context.Context
+	stop context.CancelFunc
+	Tab
+	device      *Inspector // owns the temporary DevTools viewport under the session guard
+	stream      screencast
+	documentID  atomic.Int64
+	interactive atomic.Bool
+	refs        map[int]cdp.BackendNodeID
 
 	logMu   sync.Mutex
 	console messages
@@ -74,10 +94,10 @@ func (m *messages) read(all bool) string {
 
 func New(ctx context.Context, home string, track func(int, bool, string) (func(), error)) *Pages {
 	life, stop := context.WithCancel(ctx)
-	return &Pages{ctx: life, stop: stop, track: track, bin: &locator{home: home}, pages: map[string]*Page{}}
+	return &Pages{ctx: life, stop: stop, track: track, bin: &locator{home: home}, pages: map[string]*session{}}
 }
 
-func (pages *Pages) Use(ctx context.Context, id string, open bool, work func(context.Context, *Page) error) error {
+func (pages *Pages) use(ctx context.Context, id string, open, touch bool, work func(context.Context, *session) error) error {
 	pages.mu.Lock()
 	if pages.closed || pages.ctx.Err() != nil {
 		pages.mu.Unlock()
@@ -86,7 +106,7 @@ func (pages *Pages) Use(ctx context.Context, id string, open bool, work func(con
 	p := pages.pages[id]
 	if p == nil && !open {
 		pages.mu.Unlock()
-		return errors.New("open a page before using the browser")
+		return errNoPage
 	}
 	if p == nil {
 		if len(pages.pages) >= maxPages {
@@ -94,7 +114,7 @@ func (pages *Pages) Use(ctx context.Context, id string, open bool, work func(con
 			return errors.New("there are too many open browsers")
 		}
 		life, stop := context.WithCancel(pages.ctx)
-		p = &Page{life: life, stop: stop, guard: make(chan struct{}, 1)}
+		p = &session{life: life, stop: stop, guard: make(chan struct{}, 1)}
 		pages.pages[id] = p
 	}
 	pages.mu.Unlock()
@@ -107,13 +127,13 @@ func (pages *Pages) Use(ctx context.Context, id string, open bool, work func(con
 		return ctx.Err()
 	}
 	pages.mu.Lock()
-	if p.idle != nil {
+	if touch && p.idle != nil {
 		p.idle.Stop()
 		p.idle = nil
 	}
 	active := pages.pages[id] == p
 	pages.mu.Unlock()
-	if !active {
+	if !active || p.life.Err() != nil {
 		return errors.New("the page closed")
 	}
 	if p.cleanup == nil {
@@ -136,7 +156,12 @@ func (pages *Pages) Use(ctx context.Context, id string, open bool, work func(con
 	// cancellation for all future operations.
 	err := work(call, p)
 	pages.mu.Lock()
-	if pages.pages[id] == p {
+	if len(p.tabs) == 0 || p.ctx.Err() != nil {
+		pages.mu.Unlock()
+		pages.remove(id, p)
+		return err
+	}
+	if pages.pages[id] == p && (touch || p.idle == nil) {
 		p.expires = time.Now().Add(idle)
 		p.idle = time.AfterFunc(idle, func() { pages.expire(id, p) })
 	}
@@ -144,7 +169,7 @@ func (pages *Pages) Use(ctx context.Context, id string, open bool, work func(con
 	return err
 }
 
-func (p *Page) start(ctx context.Context, pages *Pages) error {
+func (p *session) start(ctx context.Context, pages *Pages) error {
 	boot, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	drop := context.AfterFunc(p.life, cancel)
@@ -183,7 +208,7 @@ func (p *Page) start(ctx context.Context, pages *Pages) error {
 			forget()
 		}
 	}
-	p.monitor(tab)
+
 	return nil
 }
 
@@ -196,7 +221,13 @@ func receive[T any](events iter.Seq2[T, error], handle func(T)) {
 	}
 }
 
-func (p *Page) monitor(ctx context.Context) {
+func (p *Page) monitor(ctx context.Context, hub *dialogHub) {
+	go receive(chromedp.Events(ctx, page.FrameNavigated), func(e page.EventFrameNavigated) {
+		if e.Frame != nil && e.Frame.ParentID == "" {
+			p.documentID.Add(1)
+			hub.cancelPicker(p.ID)
+		}
+	})
 	console := chromedp.Events(ctx, runtime.ConsoleAPICalled)
 	go receive(console, func(e runtime.EventConsoleAPICalled) {
 		words := make([]string, 0, min(len(e.Args), 16))
@@ -238,16 +269,11 @@ func (p *Page) monitor(ctx context.Context) {
 	})
 	dialogs := chromedp.Events(ctx, page.JavascriptDialogOpening)
 	go receive(dialogs, func(e page.EventJavascriptDialogOpening) {
-		p.logMu.Lock()
-		p.dialogs.add(string(e.Type) + ": " + e.Message)
-		p.logMu.Unlock()
-		req, cancel := context.WithTimeout(ctx, 3*time.Second)
-		defer cancel()
-		_, _ = chromium(req, page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{Accept: true})
+		p.handleDialog(ctx, hub, e)
 	})
 }
 
-func (pages *Pages) remove(id string, p *Page) {
+func (pages *Pages) remove(id string, p *session) {
 	p.stop()
 	if p.cleanup != nil {
 		p.cleanup()
@@ -264,17 +290,26 @@ func (pages *Pages) remove(id string, p *Page) {
 	pages.mu.Unlock()
 }
 
-func (pages *Pages) expire(id string, p *Page) {
+func (pages *Pages) expire(id string, p *session) {
 	select {
 	case p.guard <- struct{}{}:
 		defer func() { <-p.guard }()
-	default:
+	case <-p.life.Done():
 		return
 	}
 	pages.mu.Lock()
 	armed := pages.pages[id] == p && p.idle != nil && !time.Now().Before(p.expires)
 	pages.mu.Unlock()
 	if armed {
+		for _, tab := range p.tabs {
+			if tab.stream.viewers() > 0 {
+				pages.mu.Lock()
+				p.expires = time.Now().Add(idle)
+				p.idle = time.AfterFunc(idle, func() { pages.expire(id, p) })
+				pages.mu.Unlock()
+				return
+			}
+		}
 		pages.remove(id, p)
 	}
 }
@@ -341,19 +376,47 @@ type browserFlag struct {
 	value any
 }
 
-func browserFlags(goos string) []browserFlag {
+func browserFlags(goos string, ci bool) []browserFlag {
+	// Windows CI has no hardware GPU and can stall in ANGLE on screenshots.
+	// Desktop Chromium needs its normal GPU path for compositing and encoding.
+	software := goos == "windows" && ci
+	density := "1.5"
+	if goos == "windows" && !software {
+		density = "2"
+	}
 	flags := []browserFlag{
-		{name: "disable-extensions", value: true},
+		{name: "disable-extensions", value: false},
+		// Supersample the compositor, keeping the emulated CSS viewport,
+		// input coordinates and CDP screenshots at their requested size.
+		{name: "force-device-scale-factor", value: density},
+		// Capture only the requesting tab in this disposable browser. Never
+		// auto-select a desktop, window, microphone or camera. A silent sink
+		// keeps the tab mix available to the encoder without playing on the host.
+		{name: "enable-unsafe-extension-debugging", value: true},
+		{name: "mute-audio", value: false},
+		{name: "disable-audio-output", value: true},
 		// Keep chromedp's default features while enabling CDPScreenshotNewSurface so
 		// Page.captureScreenshot repaints onto a fresh surface instead of waiting on
 		// WidgetBase::ForceRedraw presentation callbacks, which can stall in headless
 		// Chromium (crbug.com/377715191).
 		{name: "enable-features", value: "NetworkService,NetworkServiceInProcess,CDPScreenshotNewSurface"},
 	}
-	if goos == "windows" {
-		// Headless Windows runners without hardware GPUs can stall or incur heavy
-		// D3D11/ANGLE fallback overhead during Page.captureScreenshot.
+	if software {
 		flags = append(flags, browserFlag{name: "disable-gpu", value: true})
+	} else {
+		// Chromium's AnimatedContentSampler ignores changes outside a locked
+		// animation rect for up to 250 ms. tabCapture doesn't expose Viz's
+		// SetAnimationFpsLockIn. With this empty compositor HUD, cc reports
+		// the full root rect on actual draws (LayerTreeHostImpl::CalculateRenderPasses).
+		// DebugRectHistory no longer emits animation bounds. No page script,
+		// forced repaint or change to our own dirty-tile detection is needed.
+		flags = append(flags, browserFlag{name: "show-layer-animation-bounds", value: true})
+		if goos == "windows" {
+			// A fresh profile has a cold pipeline cache. Graphite/Dawn can
+			// block the GPU service on first focus. Keep GPU compositing and
+			// video acceleration, using Skia's Ganesh backend on Windows.
+			flags = append(flags, browserFlag{name: "disable-skia-graphite", value: true})
+		}
 	}
 	return flags
 }
@@ -362,7 +425,7 @@ func execOptions(executable, goos string) []chromedp.ExecAllocatorOption {
 	opts := slices.Clone(chromedp.DefaultExecAllocatorOptions[:])
 	opts = append(opts, chromedp.ExecPath(executable))
 	opts = append(opts, platformExecOptions()...)
-	for _, flag := range browserFlags(goos) {
+	for _, flag := range browserFlags(goos, os.Getenv("CI") == "true") {
 		opts = append(opts, chromedp.Flag(flag.name, flag.value))
 	}
 	return opts

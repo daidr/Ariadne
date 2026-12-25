@@ -33,10 +33,12 @@ export interface CitedMessage {
 /** A passage selected by the user, frozen before the source message can change. */
 export interface MessageExcerpt {
   conversationId: string
+  /** A webpage selection has a URL and no message ID. */
+  webUrl?: string
   messageId: string
   /** The relayed user bubble, or an empty string for ordinary messages. */
   citeId: string
-  author: Author
+  author: Author | 'web'
   text: string
   note: string
   /** UTF-16 position in rendered text, not Markdown. */
@@ -121,6 +123,15 @@ export interface Attachment {
   name: string
   mime: FileType
   size: number
+  browserNote?: BrowserNote
+}
+
+export interface BrowserNote {
+  url: string
+  width: number
+  height: number
+  rect: { x: number; y: number; w: number; h: number; tag?: string }
+  note: string
 }
 
 /**

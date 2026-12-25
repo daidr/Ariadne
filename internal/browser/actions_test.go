@@ -82,7 +82,7 @@ func TestBrowserInteractsWithLocalPageAndCloses(t *testing.T) {
 	}
 }
 
-func TestBrowserFlagsEnableScreenshotSurfaceAndDisableGPUOnWindows(t *testing.T) {
+func TestBrowserFlagsKeepDesktopGPUAndScreenshotSurface(t *testing.T) {
 	findFlag := func(flags []browserFlag, name string) (any, bool) {
 		for _, flag := range flags {
 			if flag.name == name {
@@ -93,7 +93,7 @@ func TestBrowserFlagsEnableScreenshotSurfaceAndDisableGPUOnWindows(t *testing.T)
 	}
 
 	for _, goos := range []string{"windows", "linux", "darwin"} {
-		flags := browserFlags(goos)
+		flags := browserFlags(goos, false)
 		features, ok := findFlag(flags, "enable-features")
 		if !ok {
 			t.Fatalf("%s: missing enable-features flag", goos)
@@ -104,14 +104,12 @@ func TestBrowserFlagsEnableScreenshotSurfaceAndDisableGPUOnWindows(t *testing.T)
 				t.Fatalf("%s: enable-features=%q missing %q", goos, featureList, want)
 			}
 		}
-		disableGPU, hasDisableGPU := findFlag(flags, "disable-gpu")
-		if goos == "windows" {
-			if !hasDisableGPU || disableGPU != true {
-				t.Fatalf("windows: expected disable-gpu=true, got present=%v value=%v", hasDisableGPU, disableGPU)
-			}
-		} else if hasDisableGPU {
+		if disableGPU, hasDisableGPU := findFlag(flags, "disable-gpu"); hasDisableGPU {
 			t.Fatalf("%s: unexpected disable-gpu flag (%v)", goos, disableGPU)
 		}
+	}
+	if disabled, _ := findFlag(browserFlags("windows", true), "disable-gpu"); disabled != true {
+		t.Fatal("missing Windows CI software rendering fallback")
 	}
 }
 

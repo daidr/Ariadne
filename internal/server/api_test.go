@@ -155,6 +155,10 @@ func TestEveryRegisteredAPIRouteAuthenticatesBeforeLookup(t *testing.T) {
 	parameter := regexp.MustCompile(`:[a-zA-Z]+`)
 	wantNativeRoutes := []string{
 		"GET /api/artifacts/:artifactId/live",
+		"GET /api/conversations/:conversationId/browser",
+		"GET /api/conversations/:conversationId/browser/debug/:tabId",
+		"GET /api/conversations/:conversationId/browser/devtools",
+		"GET /api/conversations/:conversationId/browser/devtools/{asset...}",
 		"GET /api/conversations/:conversationId/trace/export",
 		"GET /api/files/:fileId",
 		"GET /api/health",

@@ -1,19 +1,163 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
+	"image"
+	"image/jpeg"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/daidr/Ariadne/internal/core"
 	"github.com/daidr/Ariadne/internal/eventstore"
+	"github.com/daidr/Ariadne/internal/files"
 	ariadnev1 "github.com/daidr/Ariadne/internal/gen/proto/ariadne/v1"
 	"github.com/daidr/Ariadne/internal/gen/proto/ariadne/v1/ariadnev1connect"
 	"github.com/daidr/Ariadne/internal/hosting/github"
+	"github.com/daidr/Ariadne/internal/transcript"
 )
+
+func TestBrowserNoteAttachment(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo, err := core.Open(ctx, core.Options{Path: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	project, err := repo.CreateProject(ctx, new("Annotations"), core.ProjectStart{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, err := repo.CreateThread(ctx, project.ID, core.NewThread{Title: "Review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := New(Options{Repository: repo, Token: "test-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.Close()
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, 10, 10)), nil); err != nil {
+		t.Fatal(err)
+	}
+	store := files.Store{Events: repo.Store}
+	file, err := store.Save(ctx, project.ID, "image/jpeg", buf.Bytes(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := conversationServiceHandler{api: api}
+	note := &ariadnev1.BrowserNote{Url: "https://local.test/orders", Width: 100, Height: 100,
+		Rect: &ariadnev1.BrowserNote_Rect{X: 20.25, Y: 0, W: 79.75, H: 25, Tag: "button"}, Note: "Review order\n第二行"}
+	req := connect.NewRequest(&ariadnev1.PostMessageRequest{
+		ProjectId: project.ID, ConversationId: thread.ID,
+		Attachments: []*ariadnev1.AttachmentInput{{FileId: file.ID, Name: "pick.jpg", BrowserNote: note}},
+	})
+	resp, err := h.PostMessage(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := repo.GetMessage(ctx, resp.Msg.Message.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []*ariadnev1.MessageView{resp.Msg.Message, toProtoMessageView(saved)} {
+		if m.Content != "" || len(m.Attachments) != 1 || !proto.Equal(m.Attachments[0].BrowserNote, note) {
+			t.Fatalf("annotation was flattened or lost: %v", m)
+		}
+	}
+	rows, err := repo.ListTranscript(ctx, thread.ID, core.TranscriptOptions{ModelContext: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []transcript.Entry
+	for _, row := range rows {
+		entries = append(entries, row)
+	}
+	for _, images := range []bool{true, false} {
+		messages := transcript.ToMessages(entries, func(string) string { return "" }, transcript.ChatOptions{Images: images})
+		m := messages[len(messages)-1]
+		if !strings.Contains(m.Content, "pick.jpg · https://local.test/orders\n<button> x=20 y=0 80×25 / 100×100\nReview order\n第二行") || (len(m.Images) == 1) != images {
+			t.Fatalf("incorrect model context: %+v", m)
+		}
+	}
+	note.Rect.W = 100
+	if _, err := h.PostMessage(ctx, req); err == nil {
+		t.Fatal("accepted out-of-viewport selection")
+	}
+}
+
+func TestWebAndMessageExcerpts(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo, err := core.Open(ctx, core.Options{Path: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	project, err := repo.CreateProject(ctx, new("Quotes"), core.ProjectStart{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, err := repo.CreateThread(ctx, project.ID, core.NewThread{Title: "Review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := New(Options{Repository: repo, Token: "test-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.Close()
+	h := conversationServiceHandler{api: api}
+	source, err := repo.PostMessage(ctx, project.ID, core.MessageInput{ConversationID: thread.ID, Author: "thread", Content: "订单详情"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(id string, items ...*ariadnev1.MessageExcerpt) (*connect.Response[ariadnev1.PostMessageResponse], error) {
+		return h.PostMessage(ctx, connect.NewRequest(&ariadnev1.PostMessageRequest{ProjectId: project.ID, ConversationId: id, Excerpts: items}))
+	}
+	const address = "https://local.test/orders?page=1#details"
+	web := &ariadnev1.MessageExcerpt{WebUrl: address, Text: "  网页选区\n第二行  ", Note: " 看这里 ", Author: "coordinator"}
+	resp, err := post(thread.ID, &ariadnev1.MessageExcerpt{MessageId: source.ID, Text: "订单"}, web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := repo.GetMessage(ctx, resp.Msg.Message.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []*ariadnev1.MessageView{resp.Msg.Message, toProtoMessageView(saved)} {
+		if m.Content != "" || len(m.Excerpts) != 2 || m.Excerpts[0].MessageId != source.ID || m.Excerpts[1].Author != "web" || m.Excerpts[1].WebUrl != address || m.Excerpts[1].Text != "网页选区\n第二行" || m.Excerpts[1].Note != "看这里" {
+			t.Fatalf("incorrect quotes: %v", m)
+		}
+	}
+	context := transcript.ExcerptsText(saved.Excerpts)
+	for _, part := range []string{source.ID, address, "网页选区\n第二行", "User annotation: 看这里"} {
+		if !strings.Contains(context, part) {
+			t.Errorf("missing %q in %s", part, context)
+		}
+	}
+	if _, err := post(project.CoordinatorID, web); err == nil {
+		t.Fatal("accepted web selection in coordinator")
+	}
+	for _, bad := range []*ariadnev1.MessageExcerpt{
+		{WebUrl: address, Text: "unverified", MessageId: source.ID},
+		{WebUrl: "javascript:alert(1)", Text: "unsafe"},
+		{WebUrl: address, Text: "   "},
+		{WebUrl: address, Text: "q", Offset: 1},
+		{WebUrl: address, Text: "q", Note: strings.Repeat("a", 4001)},
+	} {
+		if _, err := post(thread.ID, bad); err == nil {
+			t.Fatal("accepted invalid web selection")
+		}
+	}
+}
 
 func TestPostMessageWithRenderedExcerpts(t *testing.T) {
 	t.Parallel()

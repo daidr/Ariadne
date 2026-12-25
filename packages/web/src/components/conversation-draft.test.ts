@@ -374,6 +374,55 @@ describe('conversation draft preservation', () => {
     wrapper.unmount()
   })
 
+  test('web and edited message quotes keep their source, note and card in read-only details', async () => {
+    const wrapper = await mountApp()
+    const composer = composerFor('thr_1')
+    try {
+      await openThread('thr_1')
+      await flushPromises()
+      const web = {
+        conversationId: 'thr_1',
+        messageId: '',
+        citeId: '',
+        author: 'web' as const,
+        webUrl: 'https://example.org/orders',
+        text: '网页选区',
+        note: '一行\n二行',
+        offset: 0,
+        editedAt: 0,
+      }
+      const message = {
+        ...web,
+        messageId: 'msg_origin',
+        author: 'thread' as const,
+        webUrl: undefined,
+        text: '之前的内容',
+      }
+      composer.excerpts.value = [web, message]
+      state.threads.thr_1!.messages = [
+        { ...makeMessage('msg_origin', 'thr_1', '更新了', 'thread'), editedAt: 100 },
+        { ...makeMessage('msg_quotes', 'thr_1', '', 'user'), excerpts: [web, message] },
+      ]
+      await flushPromises()
+      const panel = wrapper.get('[data-panel="thr_1"]')
+      const draft = panel.findAll('.attachment-bar .excerpt-card')
+      const sent = panel.findAll('.sent-excerpts .excerpt-card')
+      expect(sent).toHaveLength(2)
+      expect(sent.map((card) => card.text())).toEqual(draft.map((card) => card.text()))
+      expect(sent[1]!.find('.changed').exists()).toBe(true)
+      await sent[0]!.trigger('click')
+      await flushPromises()
+      expect(document.querySelector('.excerpt-form .web-url')?.textContent).toBe(web.webUrl)
+      expect(document.querySelector('.excerpt-form .annotation')?.textContent).toBe(web.note)
+      expect(document.querySelector('.excerpt-form .jump')).not.toBeNull()
+      expect(document.querySelector('.excerpt-form textarea')).toBeNull()
+      expect(composer.excerptDraft.selection.value).toBeUndefined()
+    } finally {
+      composer.excerpts.value = []
+      wrapper.unmount()
+    }
+  })
+
   test('only the FullView thread handles sent and draft jumps; a relayed excerpt returns to the coordinator', async () => {
     const reveal = vi.spyOn(passages, 'revealExcerpt').mockReturnValue(() => {})
     const wrapper = await mountApp()
@@ -422,17 +471,24 @@ describe('conversation draft preservation', () => {
       const front = document.querySelector('.full-conversation')!
       const viewport = front.querySelector('[role=log]')
       // The timeline sorts by creation time, so locate each excerpt by its message.
-      const source = (id: string) =>
-        front.querySelector<HTMLElement>(`[data-message-id="${id}"] .sent-excerpts .source`)!
-      source('msg_b').click()
+      const source = async (id: string) => {
+        const sent = front.querySelector<HTMLElement>(`[data-message-id="${id}"] .sent-excerpts`)!
+        expect(sent.querySelector('.remove')).toBeNull()
+        sent.querySelector<HTMLElement>('.excerpt-card')!.click()
+        await flushPromises()
+        expect(document.querySelector('.excerpt-form textarea')).toBeNull()
+        expect(document.querySelector('.excerpt-form .actions')).toBeNull()
+        document.querySelector<HTMLElement>('.excerpt-form .jump')!.click()
+      }
+      await source('msg_b')
       await flushPromises()
       expect(reveal.mock.calls[0]?.[0]).toBe(viewport)
-      front.querySelector<HTMLElement>('.excerpt-card')!.click()
+      front.querySelector<HTMLElement>('.attachment-bar .excerpt-card')!.click()
       await flushPromises()
       document.querySelector<HTMLElement>('.excerpt-form .jump')!.click()
       await flushPromises()
       expect(reveal.mock.calls[1]?.[0]).toBe(viewport)
-      source('msg_relay').click()
+      await source('msg_relay')
       await flushPromises()
       expect(state.full).toBeNull()
       expect(state.workspaceLevel).toBe('coordinator')
@@ -501,7 +557,7 @@ describe('conversation draft preservation', () => {
         { messageId: 'msg_a', text: '周五下午', note: '改到上午' },
       ])
 
-      await click('.full-conversation .excerpt-card')
+      await click('.full-conversation .attachment-bar .excerpt-card')
       type('或下周一')
       await rebuild()
       await vi.waitFor(() => expect(field()?.value).toBe('或下周一'))
@@ -509,12 +565,12 @@ describe('conversation draft preservation', () => {
       await click('.excerpt-form .jump')
       await rebuild()
       expect(field()).toBeNull()
-      await click('.full-conversation .excerpt-card')
+      await click('.full-conversation .attachment-bar .excerpt-card')
       expect(field()?.value).toBe('或下周一')
       await click('.excerpt-form .actions button:first-child')
       await rebuild()
       expect(field()).toBeNull()
-      await click('.full-conversation .excerpt-card')
+      await click('.full-conversation .attachment-bar .excerpt-card')
       expect(field()?.value).toBe('改到上午')
       await click('.excerpt-form .actions button:first-child')
       expect(api.postMessage).not.toHaveBeenCalled()

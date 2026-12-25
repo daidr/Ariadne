@@ -9,13 +9,34 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/windows"
 )
+
+func TestBrowserCommandHidesConsoleAndPreservesDevToolsPipes(t *testing.T) {
+	withPipes := &syscall.SysProcAttr{
+		CreationFlags:              windows.CREATE_NEW_PROCESS_GROUP,
+		AdditionalInheritedHandles: []syscall.Handle{11, 12},
+	}
+	for _, attr := range []*syscall.SysProcAttr{nil, withPipes} {
+		cmd := &exec.Cmd{SysProcAttr: attr}
+		configureBrowserCommand(cmd)
+		got := cmd.SysProcAttr
+		if got == nil || !got.HideWindow || got.CreationFlags&windows.CREATE_NO_WINDOW == 0 {
+			t.Fatalf("browser can open a console: %+v", got)
+		}
+		if attr != nil && (got.CreationFlags&windows.CREATE_NEW_PROCESS_GROUP == 0 ||
+			!slices.Equal(got.AdditionalInheritedHandles, []syscall.Handle{11, 12})) {
+			t.Fatalf("lost existing creation flags or DevTools pipes: %+v", got)
+		}
+	}
+}
 
 func TestTerminateBrowserTreeKillsDescendants(t *testing.T) {
 	role := os.Getenv("ARIADNE_BROWSER_TREE_HELPER")
