@@ -9,6 +9,7 @@ import { douLocale, locale } from '../i18n'
 import { state } from '../store'
 import ArtifactList from './ArtifactList.vue'
 import ArtifactsOverview from './ArtifactsOverview.vue'
+import overviewSource from './ArtifactsOverview.vue?raw'
 import ArtifactThumb from './ArtifactThumb.vue'
 import { clearBoardThumbnails } from './board-thumbnail'
 import { ARTIFACT_VIRTUALIZE_THRESHOLD, chunkArtifactRows, gridColumnCount } from './card-grid'
@@ -138,8 +139,18 @@ describe('ArtifactList & ArtifactsOverview virtualization', () => {
     wrapper.unmount()
   })
 
-  test('ArtifactsOverview virtualizes long lists and switches back when filtered', async () => {
-    state.artifacts = Array.from({ length: 55 }, (_, i) => makeDocArtifact(i))
+  test('the plain overview grid scrolls instead of shrinking rows below the card content', () => {
+    // happy-dom does not lay out CSS grids, so guard the row sizing and scroll rules directly.
+    const grid = overviewSource.match(/\.overview-grid\s*\{([^}]*)\}/)?.[1]
+    expect(grid).toMatch(/grid-auto-rows:\s*max-content/)
+    expect(grid).toMatch(/overflow-y:\s*auto/)
+  })
+
+  test('ArtifactsOverview switches both ways at the virtualization threshold when filtered', async () => {
+    state.artifacts = [
+      ...Array.from({ length: ARTIFACT_VIRTUALIZE_THRESHOLD }, (_, i) => makeDocArtifact(i)),
+      makeBoardArtifact('extra'),
+    ]
 
     const Host = defineComponent({
       setup() {
@@ -148,14 +159,20 @@ describe('ArtifactList & ArtifactsOverview virtualization', () => {
     })
     const wrapper = mount(Host, { attachTo: document.body })
     expect(wrapper.find('.dou-virtual-list').exists()).toBe(true)
-    expect(wrapper.findAll('button.artifact-card').length).toBeLessThan(55)
+    expect(wrapper.findAll('button.artifact-card').length).toBeLessThan(state.artifacts.length)
 
-    // Filter down via search query to 1 item -> switches to plain grid.
     const input = wrapper.find('.overview-search input')
-    await input.setValue('Spec 42')
-    await nextTick()
-    expect(wrapper.find('.overview-grid').exists()).toBe(true)
-    expect(wrapper.findAll('button.artifact-card')).toHaveLength(1)
+    await input.setValue('Spec')
+    const grid = wrapper.get('.overview-grid')
+    expect(grid.findAll('button.artifact-card')).toHaveLength(ARTIFACT_VIRTUALIZE_THRESHOLD)
+    expect(wrapper.find('.dou-virtual-list').exists()).toBe(false)
+
+    await input.setValue('')
+    expect(wrapper.find('.dou-virtual-list').exists()).toBe(true)
+    expect(wrapper.find('.overview-grid').exists()).toBe(false)
+
+    await input.setValue('Board')
+    expect(wrapper.findAll('.overview-grid button.artifact-card')).toHaveLength(1)
 
     // Filter to 0 matches -> shows empty state.
     await input.setValue('does-not-exist')

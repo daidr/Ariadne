@@ -191,6 +191,7 @@ const rows = computed(() =>
 .overview-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-auto-rows: max-content;
   gap: 16px;
   padding: 12px 16px max(16px, var(--ariadne-safe-bottom));
   overflow-y: auto;
