@@ -146,6 +146,51 @@ describe('ChangesView single-repo and multi-repo layout', () => {
     wrapper.unmount()
   })
 
+  test.each([
+    { width: 320, base: 'main' },
+    { width: 390, base: 'release/2026-12-mobile-typography' },
+  ])(
+    'keeps navigation with the title and the merge target in the diff at $width px',
+    async ({ width, base }) => {
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        return this.classList.contains('changes') ? width : 0
+      })
+      vi.spyOn(api, 'getChanges').mockResolvedValue({
+        changes: {
+          branch: 'ariadne/demo',
+          base,
+          from: SHA_A,
+          head: SHA_B,
+          commits: [{ sha: SHA_B, subject: 'update app' }],
+          files: [{ path: 'app.ts', previousPath: null, status: 'added', added: 1, removed: 0 }],
+          uncommitted: [],
+        },
+        repos: [],
+        mergeable: true,
+      })
+      const wrapper = mount(ChangesView, {
+        props: { threadId: 'thr_changes', place: 'full' },
+        attachTo: document.body,
+      })
+      await flushPromises()
+
+      const title = wrapper.get('.changes-title-row')
+      expect(title.text()).toContain('Multi-repo changes test')
+      expect(title.find('button[aria-label="放回侧栏"]').exists()).toBe(true)
+      expect(title.find('button[aria-label="关闭"]').exists()).toBe(true)
+      expect(wrapper.get('.changes-meta').text()).toContain(`ariadne/demo → ${base}`)
+      const merge = wrapper.get(`button[aria-label="合并到 ${base}"]`)
+      expect(merge.text()).toBe('合并')
+      await merge.trigger('click')
+      await flushPromises()
+      expect(document.body.textContent).toContain(`合并到 ${base}`)
+      expect(document.querySelector('.merge-form')).not.toBeNull()
+      wrapper.unmount()
+    },
+  )
+
   test('single embedded repository keeps flat layout, annotates relative path and branch, and hides local merge', async () => {
     const embedded: RepoChanges = {
       sourceId: 'src_main',

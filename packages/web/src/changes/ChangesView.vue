@@ -145,6 +145,7 @@ const fileMax = computed(() =>
 )
 // In a narrow pane, the existing file picker takes the place of the sidebar.
 const narrow = computed(() => containerWidth.value > 0 && containerWidth.value < NARROW_PX)
+const compactHeader = computed(() => props.place === 'full' && narrow.value)
 const filesHidden = computed({
   get: () => narrow.value || filesCollapsed.value,
   set: (value) => {
@@ -629,6 +630,7 @@ const base = computed(
   () =>
     primaryMergeableRepo.value?.base ?? changes.value?.base ?? thread.value?.workspace?.base ?? '',
 )
+const mergeLabel = computed(() => t('changes.merge', { base: base.value }))
 const canMerge = computed(
   () =>
     !props.turn &&
@@ -790,8 +792,9 @@ const methodOptions = computed(() => [
           >
             {{ t('changes.embeddedRepo') }}
           </DouTag>
+          <ViewActions v-if="compactHeader" class="changes-nav" :view="view" :place="place" />
         </div>
-        <DouText v-if="turn" variant="tertiary" size="sm" class="changes-meta">
+        <DouText v-if="turn" variant="tertiary" size="sm" class="changes-meta" truncate>
           <template v-if="isMultiRepo">
             {{ t('changes.repos', { count: repoGroups.length }) }} ·
           </template>
@@ -803,20 +806,28 @@ const methodOptions = computed(() => [
           <span class="changes-added">+{{ turn.total.added }}</span>
           <span class="changes-removed">−{{ turn.total.removed }}</span>
         </DouText>
-        <DouText v-else-if="isMultiRepo" variant="tertiary" size="sm" class="changes-meta">
+        <DouText v-else-if="isMultiRepo" variant="tertiary" size="sm" class="changes-meta" truncate>
           {{ t('changes.repos', { count: repoGroups.length }) }} ·
           {{ t('changes.commits', { count: totalCommitsCount }) }} ·
           {{ t('changes.files', { count: totalFilesCount }) }}
           <span class="changes-added">+{{ totals.added }}</span>
           <span class="changes-removed">−{{ totals.removed }}</span>
         </DouText>
-        <DouText v-else-if="singleRepo" variant="tertiary" size="sm" class="changes-meta">
+        <DouText
+          v-else-if="singleRepo"
+          variant="tertiary"
+          size="sm"
+          class="changes-meta"
+          :truncate="compactHeader ? 4 : true"
+        >
           <template v-if="singleRepoContext">{{ singleRepoContext }} · </template>
           <template v-if="singleRepo.base && singleRepo.base !== singleRepo.branch">
             {{ singleRepo.branch }} → {{ singleRepo.base }}
           </template>
           <template v-else>{{ singleRepo.branch }}</template>
-          · {{ t('changes.commits', { count: singleRepo.commits.length }) }} ·
+          <br v-if="compactHeader" />
+          <template v-else> · </template>
+          {{ t('changes.commits', { count: singleRepo.commits.length }) }} ·
           {{ t('changes.files', { count: singleRepo.files.length }) }}
           <span class="changes-added">+{{ totals.added }}</span>
           <span class="changes-removed">−{{ totals.removed }}</span>
@@ -831,7 +842,7 @@ const methodOptions = computed(() => [
         @update:model-value="switchScope"
       />
       <ReviewMark v-if="thread && !turn" :thread="thread" />
-      <div v-if="!turn" class="changes-update-slot">
+      <div v-if="!turn && (!compactHeader || hasUpdate)" class="changes-update-slot">
         <DouPopover v-if="hasUpdate" :aria-label="t('changes.newChanges')" placement="bottom-end">
           <DouButton
             size="sm"
@@ -862,13 +873,15 @@ const methodOptions = computed(() => [
         v-model:open="mergeOpen"
         trigger="click"
         placement="bottom-end"
-        :title="t('changes.merge', { base })"
         :width="340"
       >
-        <DouButton size="sm" tone="primary" :disabled="hasUpdate">
+        <DouButton size="sm" tone="primary" :disabled="hasUpdate" :aria-label="mergeLabel">
           <template #leading><GitMergeIcon /></template>
-          {{ t('changes.merge', { base }) }}
+          {{ compactHeader ? t('changes.mergeConfirm') : mergeLabel }}
         </DouButton>
+        <template #title>
+          <span class="merge-target">{{ mergeLabel }}</span>
+        </template>
         <template #content>
           <form class="merge-form" @submit.prevent="merge">
             <DouAlert v-if="busy" tone="warning" size="sm">{{ t('changes.mergeBusy') }}</DouAlert>
@@ -895,7 +908,7 @@ const methodOptions = computed(() => [
           {{ t('changes.skipMerge') }}
         </DouDropdownItem>
       </ThreadTools>
-      <ViewActions :view="view" :place="place" />
+      <ViewActions v-if="!compactHeader" :view="view" :place="place" />
     </div>
 
     <DouAlert v-if="problem" tone="danger" class="changes-alert">
@@ -1138,8 +1151,8 @@ const methodOptions = computed(() => [
   border-bottom: 1px solid var(--dou-color-border);
 }
 
-/* A tab on the side is narrow: what does not fit goes to a second line. */
-.is-side .changes-header {
+.is-side .changes-header,
+.is-narrow .changes-header {
   flex-wrap: wrap;
   row-gap: 4px;
 }
@@ -1163,11 +1176,32 @@ const methodOptions = computed(() => [
 }
 
 .changes-meta {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   user-select: text;
   -webkit-user-select: text;
+}
+
+/* Reserve the first row for the title and navigation. Let the metadata share
+   the next row with whichever review controls fit. */
+.is-full.is-narrow .changes-header {
+  justify-content: flex-end;
+}
+
+.is-full.is-narrow .changes-title {
+  display: contents;
+}
+
+.is-full.is-narrow .changes-title-row {
+  flex: 0 0 100%;
+}
+
+.changes-nav {
+  margin-inline-start: auto;
+}
+
+.is-full.is-narrow .changes-meta {
+  flex: 1 0 min(100%, 12em);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .changes-added {
@@ -1320,6 +1354,10 @@ const methodOptions = computed(() => [
 /* Let the last file jump to the top, even when its diff is short. */
 .diff-last {
   min-block-size: 100cqh;
+}
+
+.merge-target {
+  overflow-wrap: anywhere;
 }
 
 .merge-form {
