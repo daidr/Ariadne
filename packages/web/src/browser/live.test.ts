@@ -335,6 +335,27 @@ test('resize and DPR changes keep the active media session and invalidate coordi
   leave()
 })
 
+test('only the current capture can fail a selection', () => {
+  vi.stubGlobal('WebSocket', Socket)
+  const s = browserSession()
+  const leave = s.attach('thr_capture', true)
+  const ws = Socket.latest
+  ws.reply({ tabs: [{ id: 'one' }] })
+  s.send('capture')
+  const stale = { ...ws.sent.at(-1), error: 'late' }
+  s.resetSelection()
+  s.send('capture')
+  const current = { ...ws.sent.at(-1), error: 'capture failed' }
+  ws.reply(stale)
+  ws.reply({ ...current, tabId: 'other' })
+  expect(s.error.value).toBe('')
+  expect(s.capture.value).toBeUndefined()
+  ws.reply(current)
+  expect(s.capture.value).toBeNull()
+  expect(s.error.value).toBe('capture failed')
+  leave()
+})
+
 test('only the visible pane streams and agent focus does not override a selected bubble', () => {
   vi.stubGlobal('WebSocket', Socket)
   const s = browserSession()

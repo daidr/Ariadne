@@ -99,6 +99,12 @@ func TestConversationBrowserSocket(t *testing.T) {
 	if tabs, ok := read()["tabs"].([]any); !ok || len(tabs) != 0 {
 		t.Fatal(tabs)
 	}
+	if err := c.Write(ctx, websocket.MessageText, []byte(`{"name":"capture","tabId":"missing","request":42}`)); err != nil {
+		t.Fatal(err)
+	}
+	if m := read(); m["error"] == nil || m["name"] != "capture" || m["tabId"] != "missing" || m["request"] != float64(42) {
+		t.Fatal(m)
+	}
 	for _, cmd := range []string{`{"name":"evaluate","script":"alert(1)"}`, `{"name":"new","url":"file:///etc"}`, `{"name":"watch","tabId":"other"}`} {
 		if err := c.Write(ctx, websocket.MessageText, []byte(cmd)); err != nil {
 			t.Fatal(err)

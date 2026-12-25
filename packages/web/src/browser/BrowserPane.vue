@@ -12,7 +12,6 @@ import {
   MousePointerClickIcon,
   PlusIcon,
   RotateCwIcon,
-  SquareDashedIcon,
   ZoomInIcon,
   VolumeIcon,
   VolumeXIcon,
@@ -107,7 +106,7 @@ function scrollTabs(event: WheelEvent) {
   const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? el.clientWidth : 1
   el.scrollLeft += event.deltaY * unit
 }
-const mode = shallowRef<'element' | 'area' | null>(null)
+const marking = shallowRef(false)
 const actualSize = shallowRef(false)
 // Only reattach emulation to the tab where it was explicitly requested.
 // In particular, opening a link from DevTools must not resize another tab.
@@ -144,11 +143,11 @@ watch(debugging, (open) => {
 watch(devices, (enabled) => {
   if (enabled) {
     actualSize.value = false
-    mode.value = null
+    marking.value = false
   }
 })
 function pick(enabled: boolean) {
-  if (enabled) mode.value = null
+  if (enabled) marking.value = false
   picker.value = enabled
 }
 const menuOpen = shallowRef(false)
@@ -182,7 +181,7 @@ const audioLabel = computed(() =>
   ),
 )
 function toggleDevices() {
-  mode.value = null
+  marking.value = false
   debugging.value = true
   devices.value = !devices.value
 }
@@ -193,7 +192,7 @@ function resize(options: {
   mobile: boolean
   dpr?: number
 }) {
-  mode.value = null
+  marking.value = false
   actualSize.value = false
   surface.value?.resetZoom()
   session.value?.command('viewport', options)
@@ -212,7 +211,7 @@ watch(split, (el, _, cleanup) => {
       !session.value?.phoneTabs.has(current.id) ||
       !active.value ||
       debugging.value ||
-      mode.value ||
+      marking.value ||
       agentOperating.value ||
       document.hidden
     )
@@ -238,7 +237,7 @@ watch(
   () => {
     fallbackDevices.value = false
     picker.value = false
-    mode.value = null
+    marking.value = false
     actualSize.value = false
     editing.value = false
     updateAddress()
@@ -265,20 +264,20 @@ function navigate() {
     return
   }
   editing.value = false
-  mode.value = null
+  marking.value = false
   field.value?.blur()
   session.value.command(tab.value ? 'open' : 'new', { url })
 }
-function toggle(next: 'element' | 'area') {
+function toggleMarking() {
   field.value?.blur()
-  mode.value = mode.value === next ? null : next
+  marking.value = !marking.value
 }
 function historyAction(name: string) {
-  mode.value = null
+  marking.value = false
   session.value?.command(name)
 }
 function focusAddress() {
-  mode.value = null
+  marking.value = false
   editing.value = true
   void nextTick(() => field.value?.select())
 }
@@ -367,13 +366,6 @@ const transportStatus = computed(() => {
   if (!name) return stream.fallback.value ? 'JPEG' : t('browser.connecting')
   return t('browser.streaming') + ' ' + transportNames[name]
 })
-const marks = computed(
-  () =>
-    [
-      { key: 'element', label: t('browser.element'), icon: MousePointerClickIcon },
-      { key: 'area', label: t('browser.area'), icon: SquareDashedIcon },
-    ] as const,
-)
 const actions = computed<ContextMenuItem[]>(() => [
   {
     key: 'url',
@@ -382,13 +374,6 @@ const actions = computed<ContextMenuItem[]>(() => [
     disabled: blank.value,
     run: () => copy(tab.value!.url),
   },
-  ...marks.value.map((tool) => ({
-    ...tool,
-    disabled: blank.value,
-    divided: tool.key === 'element',
-    checked: mode.value === tool.key,
-    run: () => toggle(tool.key),
-  })),
   {
     key: 'size',
     label: t(actualSize.value || surface.value?.zoomed ? 'browser.fit' : 'browser.actual'),
@@ -441,7 +426,7 @@ const actions = computed<ContextMenuItem[]>(() => [
   })),
 ])
 const moreActions = computed<ContextMenuItem[]>(() => {
-  const items = actions.value.filter((item) => item.key !== 'area' && item.key !== 'element')
+  const items = [...actions.value]
   if (phone.value) {
     items.splice(
       1,
@@ -450,7 +435,7 @@ const moreActions = computed<ContextMenuItem[]>(() => {
         key: 'keyboard',
         label: t('browser.keyboard'),
         icon: KeyboardIcon,
-        disabled: blank.value || !!mode.value || agentOperating.value,
+        disabled: blank.value || marking.value || agentOperating.value,
         run: () => surface.value?.focusKeyboard(),
       },
       {
@@ -577,27 +562,24 @@ const moreActions = computed<ContextMenuItem[]>(() => {
           @pointerdown.prevent
           ><ArrowUpIcon
         /></DouButton>
-        <div v-if="!blank && !editing" class="mark-tools">
-          <DouButton
-            v-for="tool in marks"
-            :key="tool.key"
-            size="xs"
-            variant="ghost"
-            :aria-pressed="mode === tool.key"
-            :title="tool.label"
-            :aria-label="tool.label"
-            @click="toggle(tool.key)"
-          >
-            <component :is="tool.icon" />
-          </DouButton>
-        </div>
+        <DouButton
+          v-if="!blank && !editing"
+          class="mark-tool"
+          size="xs"
+          variant="ghost"
+          :aria-pressed="marking"
+          :title="t(marking ? 'browser.cancel' : 'browser.pick')"
+          :aria-label="t('browser.note')"
+          @click="toggleMarking"
+          ><MousePointerClickIcon
+        /></DouButton>
       </div>
       <div class="tools">
         <DouButton
           v-if="!phone && touchViewer && !blank"
           size="sm"
           variant="ghost"
-          :disabled="!!mode"
+          :disabled="marking"
           :title="t('browser.keyboard')"
           :aria-label="t('browser.keyboard')"
           @mousedown.prevent
@@ -643,7 +625,7 @@ const moreActions = computed<ContextMenuItem[]>(() => {
           ref="surface"
           :inert="agentOperating"
           :key="tab.id"
-          v-model:mode="mode"
+          v-model:marking="marking"
           :tab="tab"
           :actual-size="actualSize"
           :phone="phone"
@@ -670,7 +652,7 @@ const moreActions = computed<ContextMenuItem[]>(() => {
         </div>
         <BrowserStats
           v-if="statistics && active && tab && media && !blank"
-          v-show="!mode"
+          v-show="!marking"
           :key="tab.id"
           :media="media"
           :compact="phone"
@@ -826,7 +808,7 @@ header :deep(.view-actions) {
 @media (pointer: coarse) {
   /* Keep the enlarged touch target inside its own tab horizontally. */
   .tab > button:not(:first-child)::after,
-  .mark-tools button::after {
+  .mark-tool::after {
     inset-inline: -1px;
   }
 }
@@ -841,21 +823,17 @@ header :deep(.view-actions) {
   font-size: 16px;
 }
 .tab.selected > button:first-child svg,
-.mark-tools button[aria-pressed='true'] {
+.mark-tool[aria-pressed='true'] {
   color: var(--dou-color-primary);
 }
 .tools {
   gap: 4px;
 }
-.mark-tools {
-  display: flex;
-  gap: 3px;
+.mark-tool {
   flex: none;
-}
-.mark-tools button {
   border-radius: 50%;
 }
-.mark-tools button[aria-pressed='true'] {
+.mark-tool[aria-pressed='true'] {
   background: var(--dou-color-bg-surface);
   box-shadow: 0 1px 4px #0002;
 }
@@ -982,9 +960,6 @@ header :deep(.view-actions) {
 .phone .address button {
   width: 40px;
   height: 40px;
-}
-.phone .mark-tools {
-  gap: 0;
 }
 .phone .nav button :deep(svg) {
   font-size: 18px;
