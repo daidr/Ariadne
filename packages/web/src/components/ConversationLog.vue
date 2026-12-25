@@ -1,6 +1,6 @@
 <script setup lang="ts" generic="T extends { id: string }">
 import { DouChatList, DouSpinner, type ChatListExpose } from 'dou-ui'
-import { useTemplateRef } from 'vue'
+import { ref, useTemplateRef } from 'vue'
 
 withDefaults(
   defineProps<{
@@ -21,13 +21,38 @@ const emit = defineEmits<{
 defineSlots<{ default: (props: { item: T }) => unknown }>()
 
 const list = useTemplateRef<ChatListExpose>('list')
+// Expanding a long row is a reading action, not incoming activity. Keep its header in
+// place until the reader returns to the bottom. A short expansion may still fit entirely.
+const autoScroll = ref(true)
+function bottomChanged(atBottom: boolean) {
+  if (atBottom) autoScroll.value = true
+  emit('bottomChange', atBottom)
+}
+let lastToggle = 0
+const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+async function holdPosition() {
+  autoScroll.value = false
+  const toggle = ++lastToggle
+  // Let the disclosure start, then wait for its height transition and the list's
+  // resize observer. Short rows never emit a bottom change, even as a draft streams.
+  await nextFrame()
+  const animations = list.value?.viewport?.getAnimations?.({ subtree: true }) ?? []
+  const heights = animations.filter(
+    (a) => 'transitionProperty' in a && a.transitionProperty === 'height',
+  )
+  await Promise.allSettled(heights.map((a) => a.finished))
+  await nextFrame()
+  if (toggle === lastToggle && list.value?.atBottom) autoScroll.value = true
+}
 defineExpose({
   get viewport() {
     return list.value?.viewport ?? null
   },
   scrollToBottom(behavior?: ScrollBehavior) {
+    autoScroll.value = true
     list.value?.scrollToBottom(behavior)
   },
+  holdPosition,
   scrollToMessage(id: string) {
     list.value?.scrollToMessage(id)
   },
@@ -43,12 +68,13 @@ defineExpose({
       ref="list"
       class="messages"
       :items="items"
+      :auto-scroll="autoScroll"
       :item-key="itemKey"
       :estimate-size="estimateSize"
       :top-threshold="topThreshold"
       :bottom-inset="bottomInset"
       :bottom-fade="bottomFade"
-      @at-bottom-change="emit('bottomChange', $event)"
+      @at-bottom-change="bottomChanged"
       @top-reached="emit('earlier')"
     >
       <template #item="{ item }"><slot :item="item" /></template>

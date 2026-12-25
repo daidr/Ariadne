@@ -1,8 +1,10 @@
 import type { AskBlock, BlockAnswer, MessageView, NoticeView, ShowBlock } from '@ariadne/core'
+import type { ArtifactNoticeGroup } from './artifact-notices'
 
 export type ConversationEntryLike =
   | { id: string; activity: true }
   | { id: string; todo: true }
+  | ArtifactNoticeGroup
   | {
       id: string
       at: number
@@ -26,7 +28,7 @@ export interface ConversationEstimateContext {
   markedIds: KeyLookup
   /** Message IDs that show an attached `TurnChanges` button under the reply. */
   changeMessageIds: KeyLookup
-  /** Relay message / routine notice IDs currently expanded in `DouCollapse`. */
+  /** IDs currently expanded in `DouCollapse`. */
   openCollapseIds: KeyLookup
 }
 
@@ -384,6 +386,24 @@ export function estimateConversationEntrySize(
   const padding = context.flushRight ? LIST_PADDING : 2 * LIST_PADDING
   const contentWidth = Math.max(MIN_CONTENT_WIDTH, viewportWidth - padding)
 
+  if ('artifactNotices' in entry) {
+    const width = contentWidth - 24
+    let height =
+      ITEM_GAP +
+      12 +
+      estimatePlainTextHeight(
+        `${entry.title} ${entry.summary}`,
+        width - 64,
+        SINGLE_LINE_NOTICE_HEIGHT,
+      )
+    if (context.openCollapseIds.has(entry.id)) {
+      for (const notice of entry.artifactNotices) {
+        const text = notice.kind === 'artifact-comment' ? notice.body : `\n${notice.summary ?? ''}`
+        height += PART_GAP + estimatePlainTextHeight(text, width, SINGLE_LINE_NOTICE_HEIGHT)
+      }
+    }
+    return Math.round(height)
+  }
   if (entry.notice) {
     return Math.round(
       ITEM_GAP + estimateNoticeHeight(entry.notice, contentWidth, context.openCollapseIds),

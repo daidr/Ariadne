@@ -2,6 +2,7 @@
 import type {
   ConversationView,
   MessageView,
+  NoticeView,
   ProjectView,
   ThreadView,
   UsageTotals,
@@ -13,7 +14,7 @@ import { nextTick } from 'vue'
 import { api } from '../api'
 import { locale } from '../i18n'
 import { synchronizeServerClock } from '../server-clock'
-import { emptyConversation, merge, state } from '../store'
+import { emptyConversation, loadEarlier, merge, state } from '../store'
 import * as timelineModule from './conversation-timeline'
 import ConversationLog from './ConversationLog.vue'
 import ConversationPanel from './ConversationPanel.vue'
@@ -116,6 +117,31 @@ function logItemsOf(wrapper: VueWrapper): unknown[] {
 
 const wrappers: VueWrapper[] = []
 
+function mountArtifactReplies() {
+  const reply: NoticeView = {
+    conversationId: 'thr_1',
+    artifactId: 'art_1',
+    title: '交互稿',
+    by: 'thr_1',
+    kind: 'artifact-comment',
+    action: 'reply',
+    id: 'r1',
+    createdAt: 2,
+    body: '第一条',
+  }
+  state.threads.thr_1 = {
+    ...emptyConversation(),
+    conversation: makeConversation('thr_1'),
+    notices: [reply, { ...reply, id: 'r2', createdAt: 3, body: '第二条' }],
+  }
+  const wrapper = mount(ConversationPanel, {
+    props: { threadId: 'thr_1' },
+    attachTo: document.body,
+  })
+  wrappers.push(wrapper)
+  return wrapper
+}
+
 describe('ConversationPanel streaming pipeline and idle clock', () => {
   beforeEach(() => {
     locale.value = 'zh-CN'
@@ -164,6 +190,145 @@ describe('ConversationPanel streaming pipeline and idle clock', () => {
     state.currentId = null
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  test('keeps expanded artifact results in order across appends and earlier pages', async () => {
+    const artifact = { conversationId: 'thr_1', artifactId: 'art_1', title: '交互稿' }
+    const feedback: NoticeView = {
+      ...artifact,
+      id: 'first',
+      createdAt: 20,
+      kind: 'artifact-feedback',
+      done: true,
+      round: 1,
+      items: [{ kind: 'board', changes: ['移动', '重命名'] }],
+      summary: '修改了画板',
+    }
+    const reply: NoticeView = {
+      ...artifact,
+      id: 'reply',
+      createdAt: 30,
+      kind: 'artifact-comment',
+      by: 'thr_1',
+      action: 'reply',
+      body: '回复全文。'.repeat(60),
+    }
+    const page = {
+      conversation: makeConversation('thr_1'),
+      messages: [makeMessage('msg_1', 'thr_1', '继续', 10, 'user')],
+      notices: [feedback],
+      more: true,
+      lastSeq: 1,
+      todo: emptyTodo('thr_1'),
+      model: null,
+    }
+    state.threads.thr_1 = { ...emptyConversation(), ...page, from: 'msg_1' }
+    const wrapper = mount(ConversationPanel, {
+      props: { threadId: 'thr_1' },
+      attachTo: document.body,
+    })
+    wrappers.push(wrapper)
+    expect(wrapper.get('.notice').text()).toContain('交互稿里的 2 处改动已处理')
+    expect(wrapper.find('.artifact-group').exists()).toBe(false)
+
+    state.threads.thr_1.notices.push(reply)
+    await nextTick()
+    const header = wrapper.get('.artifact-group button[aria-expanded]')
+    expect(header.attributes('aria-expanded')).toBe('false')
+    expect(header.text()).toContain('已处理 2 处改动 · 已回复 1 条评论')
+    expect(wrapper.text()).not.toContain(reply.body)
+    await header.trigger('click')
+    const list = wrapper.getComponent({ name: 'DouChatList' })
+    expect(list.props('autoScroll')).toBe(false)
+    await wrapper.get('.feedback-toggle').trigger('click')
+    expect(wrapper.get('.feedback-items').text()).toBe('改了画板 ×2')
+
+    state.threads.thr_1.notices.push({
+      ...feedback,
+      id: 'next',
+      round: 2,
+      createdAt: 40,
+      summary: '第二轮',
+    })
+    await nextTick()
+    expect(header.text()).toContain('已处理 4 处改动 · 已回复 1 条评论')
+    const content = wrapper.get('.artifact-updates').text()
+    expect(content).toContain(reply.body)
+    expect(content.indexOf('修改了画板')).toBeLessThan(content.indexOf(reply.body))
+    expect(content.indexOf(reply.body)).toBeLessThan(content.indexOf('第二轮'))
+    expect(wrapper.findAll('.feedback-toggle')).toHaveLength(2)
+    expect(wrapper.findAll('.feedback-items')).toHaveLength(1)
+
+    vi.spyOn(api, 'getConversation').mockResolvedValueOnce({
+      ...page,
+      messages: [makeMessage('msg_0', 'thr_1', '之前的消息', 1)],
+      more: false,
+      notices: [{ ...reply, id: 'old', createdAt: 5, body: '之前的回复' }],
+    })
+    await loadEarlier('thr_1')
+    await nextTick()
+    expect(wrapper.get('.artifact-notice').text()).toContain('之前的回复')
+    expect(wrapper.get('.artifact-group button[aria-expanded]').element).toBe(header.element)
+    expect(header.attributes('aria-expanded')).toBe('true')
+    await header.trigger('click')
+    expect(header.attributes('aria-expanded')).toBe('false')
+    list.vm.$emit('at-bottom-change', true)
+    await nextTick()
+    expect(list.props('autoScroll')).toBe(true)
+    await wrapper.get('.artifact-group .dou-link').trigger('click')
+    expect(state.full).toMatchObject({ view: { kind: 'artifact', id: 'art_1' }, threadId: 'thr_1' })
+    state.full = null
+  })
+
+  test('keeps replies open when their earlier pending feedback finishes', async () => {
+    const wrapper = mountArtifactReplies()
+    const feedback: NoticeView = {
+      conversationId: 'thr_1',
+      artifactId: 'art_1',
+      title: '交互稿',
+      kind: 'artifact-feedback',
+      id: 'f',
+      createdAt: 1,
+      done: false,
+      round: 1,
+      items: [{ kind: 'edit', diff: '' }],
+      summary: null,
+    }
+    const notices = state.threads.thr_1!.notices
+    notices.unshift(feedback)
+    await nextTick()
+    const header = () => wrapper.get('.artifact-group button[aria-expanded]')
+    await header().trigger('click')
+    expect(header().text()).toContain('已回复 2 条评论')
+    notices[0] = { ...feedback, done: true, summary: '已更新' }
+    await nextTick()
+    expect(header().attributes('aria-expanded')).toBe('true')
+    expect(header().text()).toContain('已处理 1 处改动 · 已回复 2 条评论')
+    expect(wrapper.get('.artifact-updates').text()).toMatch(/已更新.*第一条.*第二条/)
+    await header().trigger('click')
+    expect(header().attributes('aria-expanded')).toBe('false')
+  })
+
+  test('resumes following the same streaming draft after toggling a group that fits', async () => {
+    const draft = { messageId: 'msg_draft', text: '正在回复', startedAt: 4 }
+    state.writing.thr_1 = draft
+    const wrapper = mountArtifactReplies()
+    const items = logItemsOf(wrapper)
+    const list = wrapper.getComponent({ name: 'DouChatList' })
+    const header = wrapper.get('.artifact-group button[aria-expanded]')
+    await header.trigger('click')
+    await header.trigger('click')
+    // Everything still fits: no bottom-change event and no new list items.
+    await vi.waitFor(() => expect(list.props('autoScroll')).toBe(true))
+    for (let i = 1; i <= 3; i++) {
+      state.writing.thr_1 = { ...draft, text: '继续输出'.repeat(100 * i) }
+      await nextTick()
+      expect(logItemsOf(wrapper)).toBe(items)
+      expect(wrapper.getComponent(DouChatMessage).props('parts')).toContainEqual(
+        expect.objectContaining({ type: 'text', text: state.writing.thr_1.text, streaming: true }),
+      )
+      expect(list.props('autoScroll')).toBe(true)
+    }
   })
 
   test('streams draft text and blocks without rebuilding or sorting the timeline', async () => {

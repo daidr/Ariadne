@@ -4,6 +4,7 @@ import { DouLink, DouShimmer, DouText } from 'dou-ui'
 import { computed, ref } from 'vue'
 import { list, t } from '../i18n'
 import { useOpenView } from '../opened-from'
+import { feedbackCount } from './artifact-notices'
 
 const openView = useOpenView()
 
@@ -13,23 +14,18 @@ const openView = useOpenView()
  */
 const props = defineProps<{
   notice: Extract<NoticeView, { kind: 'artifact-feedback' }>
+  grouped?: boolean
 }>()
 
 const MARK = '\u0000'
 const open = ref(false)
 
-const count = computed(() =>
-  props.notice.items.reduce((n, item) => {
-    if (item.kind === 'board') return n + item.changes.length
-    if (item.kind === 'answer') return n + Math.max(1, item.answers.length)
-    if (item.kind === 'tweak') return n + Math.max(1, item.tweaks.length)
-    return n + 1
-  }, 0),
-)
-
 const parts = computed(() => {
   const key = props.notice.done ? 'notice.feedbackDone' : 'notice.feedbackSent'
-  const [before = '', after = ''] = t(key, { title: MARK, count: count.value }).split(MARK)
+  const [before = '', after = ''] = t(key, {
+    title: MARK,
+    count: feedbackCount(props.notice.items),
+  }).split(MARK)
   return { before, after }
 })
 
@@ -90,12 +86,18 @@ const lines = computed(() => {
       size="sm"
       class="feedback-text"
     >
-      {{ parts.before
-      }}<DouLink underline="hover" @click="openView({ kind: 'artifact', id: notice.artifactId })">{{
-        notice.title
-      }}</DouLink
-      >{{ parts.after
-      }}<DouLink underline="hover" class="feedback-toggle" @click="open = !open">{{
+      <template v-if="grouped">{{
+        t('notice.changesHandled', { count: feedbackCount(notice.items) })
+      }}</template>
+      <template v-else
+        >{{ parts.before
+        }}<DouLink
+          underline="hover"
+          @click="openView({ kind: 'artifact', id: notice.artifactId })"
+          >{{ notice.title }}</DouLink
+        >{{ parts.after }}</template
+      >
+      <DouLink underline="hover" class="feedback-toggle" @click="open = !open">{{
         open ? t('notice.feedback.hide') : t('notice.feedback.show')
       }}</DouLink>
     </component>
