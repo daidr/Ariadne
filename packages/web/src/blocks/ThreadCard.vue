@@ -87,7 +87,6 @@ const progress = computed(() =>
 .thread-card {
   box-sizing: border-box;
   width: 100%;
-  max-width: 420px;
   border: 1px solid var(--dou-color-border);
   border-radius: var(--dou-radius-container);
   background-color: var(--dou-color-bg-surface);
