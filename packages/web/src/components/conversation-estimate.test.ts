@@ -1,6 +1,7 @@
 import type { MessageView, NoticeView } from '@ariadne/core'
 import { describe, expect, test, vi } from 'vitest'
 import {
+  CONVERSATION_COLUMN_WIDTH,
   createConversationSizeEstimator,
   estimateConversationEntrySize,
   type ConversationEntryLike,
@@ -138,25 +139,53 @@ describe('estimateConversationEntrySize', () => {
     expect(mobile).toBeGreaterThan(desktop)
   })
 
-  test('only caps the reading width of markdown prose on wide screens', () => {
+  test('shares the reading width across markdown, reminders and approval descriptions', () => {
     const text = '字'.repeat(100)
     const wide = context({ viewportWidth: 1200 })
     const capped = context({ viewportWidth: 40 * 14 + 2 * 16 }) // 40em plus gutters
     const mobile = context({ viewportWidth: 390 })
 
-    for (const content of [text, `- ${text}`, `1. ${text}`, `> ${text}`]) {
-      const reply = messageEntry(makeMessage({ content }))
-      const height = estimateConversationEntrySize(reply, capped)
-      expect(estimateConversationEntrySize(reply, wide)).toBe(height)
-      expect(estimateConversationEntrySize(reply, mobile)).toBeGreaterThan(height)
+    const base = { id: 'ntc_1', conversationId: 'thr_1', createdAt: 1000 }
+    const approval = {
+      block: {
+        type: 'confirm',
+        title: '发布？',
+        description: text,
+        tone: 'neutral',
+        detail: null,
+        approveText: null,
+        denyText: null,
+      },
+      answer: null,
+      withdrawn: null,
+    } as const
+    for (const entry of [
+      ...[text, `- ${text}`, `1. ${text}`, `> ${text}`, `# ${text}`].map((content) =>
+        messageEntry(makeMessage({ content })),
+      ),
+      noticeEntry({ ...base, kind: 'woken', how: 'due', note: text }),
+      noticeEntry({ ...base, kind: 'routine-change', action: 'added', prompt: text }),
+      noticeEntry({ ...base, kind: 'routine', routineId: 'r1', dueAt: 1000, prompt: text }),
+      noticeEntry({ ...base, kind: 'approval', ...approval }),
+      messageEntry(makeMessage({ ask: { attentionId: base.id, ...approval } })),
+    ]) {
+      const height = (ctx: ConversationEstimateContext) =>
+        estimateConversationEntrySize(entry, {
+          ...ctx,
+          openCollapseIds: new Set([base.id]),
+        })
+      expect(height(wide)).toBe(height(capped))
+      expect(height(mobile)).toBeGreaterThan(height(capped))
     }
-    const user = messageEntry(makeMessage({ content: text, author: 'user' }))
-    const heading = messageEntry(makeMessage({ content: `# ${text}` }))
-    for (const entry of [user, heading]) {
-      expect(estimateConversationEntrySize(entry, wide)).toBeLessThan(
-        estimateConversationEntrySize(entry, capped),
-      )
-    }
+  })
+
+  test('keeps the wider column for user bubbles but stops expanding with the pane', () => {
+    const user = messageEntry(makeMessage({ content: '字'.repeat(200), author: 'user' }))
+    const height = (viewportWidth: number, flushRight = false) =>
+      estimateConversationEntrySize(user, context({ viewportWidth, flushRight }))
+    expect(height(1680)).toBe(height(CONVERSATION_COLUMN_WIDTH + 32))
+    expect(height(1680)).toBe(height(CONVERSATION_COLUMN_WIDTH + 16, true))
+    expect(height(1680)).toBeLessThan(height(40 * 14 + 32))
   })
 
   test('accounts for markers, structured blocks, ask blocks, attachments, changes, reactions, todo, and activity', () => {

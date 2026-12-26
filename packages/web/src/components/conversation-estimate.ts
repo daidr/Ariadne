@@ -46,7 +46,8 @@ const SINGLE_LINE_NOTICE_HEIGHT = 22
 const USER_LINE_HEIGHT = 22.4 // 14px * 1.6
 const USER_BUBBLE_PADDING_Y = 16
 const USER_BUBBLE_PADDING_X = 28
-const MARKDOWN_PROSE_WIDTH = 40 * 14 // ConversationPanel caps prose at 40em
+export const CONVERSATION_COLUMN_WIDTH = 720
+const READING_WIDTH = 40 * 14 // ConversationPanel: 40 times --dou-font-size-md
 const MARKDOWN_LINE_HEIGHT = 24.5 // 14px * 1.75
 const MARKDOWN_GAP = 13 // ~0.95em at 14px
 const CODE_LINE_HEIGHT = 22 // 13px * 1.7
@@ -100,7 +101,7 @@ function estimatePlainTextHeight(text: string, maxWidth: number, lineHeight: num
 }
 
 function estimateMarkdownHeight(text: string, contentWidth: number): number {
-  const proseWidth = Math.min(contentWidth, MARKDOWN_PROSE_WIDTH)
+  const proseWidth = Math.min(contentWidth, READING_WIDTH)
   let height = 0
   let blocks = 0
   let inCode = false
@@ -152,7 +153,7 @@ function estimateMarkdownHeight(text: string, contentWidth: number): number {
 
     // Heading: `#` .. `######`
     if (trimmed.startsWith('#') && /^#{1,6}\s/.test(trimmed)) {
-      const headingWidth = Math.max(180, contentWidth)
+      const headingWidth = Math.max(180, proseWidth)
       const lines = wrappedLines(trimmed, 2, trimmed.length, headingWidth)
       height += lines * 22 + (blocks > 0 ? 18 : 0)
       blocks++
@@ -244,6 +245,11 @@ function estimateAskBlockHeight(
       return closed ? 54 : 64 + block.options.length * 42
     case 'confirm': {
       let height = closed ? 56 : 96
+      if (block.description && !withdrawn) {
+        // The base height already includes one line of description.
+        const width = Math.max(180, contentWidth - (closed ? 120 : 48))
+        height += estimatePlainTextHeight(block.description, width, 20) - 20
+      }
       if (block.detail && !withdrawn) {
         const lines = Math.min(12, Math.max(1, block.detail.split('\n').length))
         height += CODE_BLOCK_CHROME + lines * CODE_LINE_HEIGHT
@@ -277,6 +283,10 @@ function estimateNoticeHeight(
       16 +
       estimatePlainTextHeight(notice.prompt, Math.max(180, contentWidth - 24), 20)
     )
+  }
+  if (notice.kind === 'woken' || notice.kind === 'routine-change') {
+    const text = notice.kind === 'woken' ? notice.note : notice.prompt
+    return estimatePlainTextHeight(text, contentWidth, SINGLE_LINE_NOTICE_HEIGHT)
   }
   if (notice.kind === 'recap' || notice.kind === 'turn-changes') {
     return 28
@@ -352,7 +362,7 @@ function estimateMessageHeight(
         message.ask.block,
         message.ask.answer,
         message.ask.withdrawn,
-        contentWidth,
+        Math.min(contentWidth, READING_WIDTH),
       ),
     )
   }
@@ -381,10 +391,14 @@ export function estimateConversationEntrySize(
       ? context.viewportWidth
       : DEFAULT_VIEWPORT_WIDTH
   const padding = context.flushRight ? LIST_PADDING : 2 * LIST_PADDING
-  const contentWidth = Math.max(MIN_CONTENT_WIDTH, viewportWidth - padding)
+  const contentWidth = Math.min(
+    CONVERSATION_COLUMN_WIDTH,
+    Math.max(MIN_CONTENT_WIDTH, viewportWidth - padding),
+  )
+  const readingWidth = Math.min(READING_WIDTH, contentWidth)
 
   if ('artifactNotices' in entry) {
-    const width = contentWidth - 24
+    const width = readingWidth - 24
     let height =
       ITEM_GAP +
       12 +
@@ -403,7 +417,7 @@ export function estimateConversationEntrySize(
   }
   if (entry.notice) {
     return Math.round(
-      ITEM_GAP + estimateNoticeHeight(entry.notice, contentWidth, context.openCollapseIds),
+      ITEM_GAP + estimateNoticeHeight(entry.notice, readingWidth, context.openCollapseIds),
     )
   }
   if (entry.message) {

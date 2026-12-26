@@ -11,6 +11,8 @@ import { DouChatMessage } from 'dou-ui'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { nextTick } from 'vue'
+import { compileStyle } from 'vue/compiler-sfc'
+import source from './ConversationPanel.vue?raw'
 import { api } from '../api'
 import { locale } from '../i18n'
 import { synchronizeServerClock } from '../server-clock'
@@ -190,6 +192,66 @@ describe('ConversationPanel streaming pipeline and idle clock', () => {
     state.currentId = null
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  test('limits notices, todo and text cards without narrowing user bubbles or tables', () => {
+    const conversationId = 'thr_1'
+    const reply = makeMessage('reply', conversationId, '检查结果', 2)
+    reply.blocks = [
+      { type: 'thread', threadId: 'thr_2' },
+      { type: 'table', title: '版本', columns: [], rows: [] },
+    ]
+    state.threads.thr_1 = {
+      ...emptyConversation(),
+      conversation: makeConversation(conversationId),
+      messages: [makeMessage('user', conversationId, '发布', 1, 'user'), reply],
+      notices: [
+        { id: 'wake', conversationId, createdAt: 3, kind: 'woken', how: 'due', note: '检查发布' },
+        {
+          id: 'run',
+          conversationId,
+          createdAt: 4,
+          kind: 'routine',
+          routineId: 'r',
+          dueAt: 4,
+          prompt: '检查发布',
+        },
+      ],
+      todo: { conversationId, updatedAt: 5, items: [{ label: '检查', status: 'done' }] },
+    }
+    const panel = mount(ConversationPanel, {
+      props: { threadId: conversationId },
+      attachTo: document.body,
+    })
+    wrappers.push(panel)
+    // Vitest skips SFC styles. Check the compiled selectors against real virtual rows.
+    const root = panel.element as HTMLElement
+    const sheet = document.createElement('style')
+    sheet.textContent = compileStyle({
+      filename: 'ConversationPanel.vue',
+      source: source.match(/<style scoped>([\s\S]*?)<\/style>/)![1]!,
+      scoped: true,
+      id: root.getAttributeNames().find((name) => name.startsWith('data-v-'))!,
+    }).code
+    root.style.setProperty('--dou-font-size-md', '14px')
+    document.body.append(sheet)
+    const style = (selector: string) => getComputedStyle(panel.get(selector).element)
+    const width = (selector: string) => style(selector).getPropertyValue('max-inline-size')
+    const column = width('.conversation-footer')
+    expect(column).toContain('720px')
+    expect(width('.dou-virtual-list__item')).toBe(column)
+    for (const selector of ['.dou-virtual-list__item', '.conversation-footer']) {
+      expect(style(selector).getPropertyValue('margin-inline')).toBe('auto')
+    }
+    const reading = width('.dou-markdown p')
+    expect(reading).toBeTruthy()
+    expect(reading).not.toBe(column)
+    for (const selector of ['.dou-chat-plan', '.thread-card', '.notice', '.notice:has(.routine)']) {
+      expect(width(selector)).toBe(reading)
+    }
+    for (const selector of ['[data-message-id="user"]', '.show-block', '.message-marker']) {
+      expect(width(selector)).not.toBe(reading)
+    }
   })
 
   test('keeps expanded artifact results in order across appends and earlier pages', async () => {

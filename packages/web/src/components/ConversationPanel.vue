@@ -112,7 +112,7 @@ import { askDraftsKey, type AskDraft } from '../blocks/ask-drafts'
 import ConversationBar from './ConversationBar.vue'
 import ConversationStatusBar from './ConversationStatusBar.vue'
 import ConversationMarker from './ConversationMarker.vue'
-import { createConversationSizeEstimator } from './conversation-estimate'
+import { CONVERSATION_COLUMN_WIDTH, createConversationSizeEstimator } from './conversation-estimate'
 import { stableMessageTimes, type MessageTimesSnapshot } from './conversation-timeline'
 import { useCoordinatorUnread } from './coordinator-unread'
 import { hasOpenBranch } from '../review/merge-offered'
@@ -889,6 +889,10 @@ function sender(message: MessageView) {
   return message.author === 'user' ? 'user' : 'assistant'
 }
 
+function readingBlock(block: ReplyDraftBlock) {
+  return block.type !== 'chart' && block.type !== 'table'
+}
+
 /** Agents write Markdown; the user's own words are shown as typed. */
 const markdown = { linkTarget: '_blank', sanitizeUrl } as const
 
@@ -1204,7 +1208,10 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
   <div
     class="conversation"
     :class="{ 'is-flush-right': flushRight, 'has-floating-header': floatingHeader }"
-    :style="{ '--conversation-footer-height': footerHeight ? `${footerHeight}px` : undefined }"
+    :style="{
+      '--conversation-column-width': `${CONVERSATION_COLUMN_WIDTH}px`,
+      '--conversation-footer-height': footerHeight ? `${footerHeight}px` : undefined,
+    }"
     :data-panel="kind"
     @focusin="lastPanel = kind"
     @pointerdown="lastPanel = kind"
@@ -1227,6 +1234,7 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
       <template #default="{ item }">
         <ConversationActivity
           v-if="'activity' in item"
+          class="reading-width"
           :conversation-id="conversationId"
           :working="working && !thread?.stopped"
           :queued="queued && !thread?.stopped"
@@ -1239,6 +1247,7 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
         />
         <DouChatPlan
           v-else-if="'todo' in item"
+          class="reading-width"
           :items="todo"
           :title="t('todo.title')"
           :show-header="false"
@@ -1247,7 +1256,7 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
         <DouCollapse
           v-else-if="'artifactNotices' in item"
           v-model="openRelays"
-          class="artifact-group"
+          class="artifact-group reading-width"
           @change="list?.holdPosition()"
         >
           <DouCollapseItem :value="item.id">
@@ -1278,7 +1287,7 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
             </div>
           </DouCollapseItem>
         </DouCollapse>
-        <div v-else-if="item.notice" class="notice">
+        <div v-else-if="item.notice" class="notice reading-width">
           <AskBlock
             v-if="item.notice.kind === 'approval'"
             :attention-id="item.notice.id"
@@ -1554,6 +1563,7 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
               <template #part="{ part }">
                 <MessageQuote
                   v-if="part.type === 'quote' && message.replyTo"
+                  :class="{ 'reading-width': message.author !== 'user' }"
                   :quote="message.replyTo"
                   :conversation-id="message.conversationId"
                 />
@@ -1572,6 +1582,7 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
                 />
                 <AskBlock
                   v-else-if="part.type === 'ask' && message.ask"
+                  class="reading-width"
                   :attention-id="message.ask.attentionId"
                   :block="message.ask.block"
                   :answer="message.ask.answer"
@@ -1616,10 +1627,12 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
                 />
                 <ShowBlock
                   v-else-if="part.type === 'block'"
+                  :class="{ 'reading-width': readingBlock(message.blocks[part.index as number]!) }"
                   :block="message.blocks[part.index as number]!"
                 />
                 <DraftBlock
                   v-else-if="part.type === 'draft-block'"
+                  :class="{ 'reading-width': readingBlock(part.block as ReplyDraftBlock) }"
                   :block="part.block as ReplyDraftBlock"
                 />
                 <RelayedTo v-else-if="part.type === 'relayed'" :relays="message.relayedTo" />
@@ -1985,6 +1998,7 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
 }
 
 .conversation {
+  --conversation-right-padding: 16px;
   /* safe-area-inset-bottom (e.g. 34px on iOS) already clears the Home Indicator with
      built-in breathing room; adding 16px on top stacks two bottom gaps (50px). */
   --conversation-footer-padding: max(16px, var(--ariadne-safe-bottom));
@@ -1993,6 +2007,32 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
   flex-direction: column;
   height: 100%;
   min-height: 0;
+}
+
+.conversation.is-flush-right {
+  --conversation-right-padding: 0px;
+}
+
+/* Center rows and the composer in the pane, keeping the scroll surface full width. */
+.conversation-list
+  :deep(.dou-chat-list__viewport > .dou-virtual-list__spacer > .dou-virtual-list__item),
+.conversation-footer {
+  box-sizing: border-box;
+  max-inline-size: calc(
+    var(--conversation-column-width) + 16px + var(--conversation-right-padding)
+  );
+  margin-inline: auto;
+  padding-inline: 16px var(--conversation-right-padding);
+}
+
+.conversation-list {
+  /* Use the body font even for smaller notices and larger headings. */
+  --conversation-reading-width: calc(40 * var(--dou-font-size-md));
+}
+
+.reading-width {
+  box-sizing: border-box;
+  max-inline-size: var(--conversation-reading-width);
 }
 
 .conversation-list :deep(.dou-chat-list) {
@@ -2022,12 +2062,13 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
 }
 
 /* Cap each paragraph independently so a later wide block cannot reflow earlier text. */
-.conversation-list :deep(.dou-markdown > p:not(:has(.message-image))) {
-  max-inline-size: 40em;
+.conversation-list :deep(.dou-markdown > p:not(:has(.message-image))),
+.conversation-list :deep(.dou-markdown :where(h1, h2, h3, h4, h5, h6, hr)) {
+  max-inline-size: var(--conversation-reading-width);
 }
 
 .conversation-list :deep(.dou-markdown blockquote > p:not(:has(.message-image))) {
-  max-inline-size: calc(40em - 1em - 2px);
+  max-inline-size: calc(var(--conversation-reading-width) - 1em - 2px);
 }
 
 /* Tight Markdown lists put text directly in li; loose lists wrap it in p. Keep the
@@ -2037,7 +2078,7 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
 }
 
 .conversation-list :deep(.dou-markdown li:not(:has(> .message-image))) {
-  max-inline-size: calc(40em - 1.5em);
+  max-inline-size: calc(var(--conversation-reading-width) - 1.5em);
 }
 
 /* Wide blocks use the list's content width, independent of the text in their item. */
@@ -2152,19 +2193,12 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 0 16px var(--conversation-footer-padding);
+  padding-block-end: var(--conversation-footer-padding);
   pointer-events: none;
 }
 
 .conversation-footer:has([data-conversation-status-bar]) {
   padding-block-end: max(8px, var(--ariadne-safe-bottom));
-}
-
-.conversation.is-flush-right
-  .conversation-list
-  :deep(.dou-chat-list__viewport > .dou-virtual-list__spacer > .dou-virtual-list__item),
-.conversation.is-flush-right .conversation-footer {
-  padding-right: 0;
 }
 
 /* The last action's expanded touch target can widen the log even while the toolbar is hidden. */
