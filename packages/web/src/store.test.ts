@@ -7,6 +7,7 @@ import type {
   TodoView,
 } from '@ariadne/core'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { toast } from 'dou-ui'
 import { api } from './api'
 import {
   affectsProjectList,
@@ -496,6 +497,18 @@ describe('late responses', () => {
     await createArtifact('document')
     expect(request).toHaveBeenCalled()
     expect(side.groupWith(state.side, side.artifactKey('doc_a'))).toBeNull()
+  })
+
+  test('a missing jump target does not replace the current history or focus a different message', async () => {
+    selectTestProject('a')
+    state.coordinator = shown()
+    state.focus = null
+    const danger = vi.spyOn(toast, 'danger').mockImplementation(vi.fn())
+    vi.spyOn(api, 'getConversation').mockResolvedValue(page({ messages: [message('msg_20')] }))
+    await openMessage('crd_1', 'msg_15')
+    expect(state.coordinator).toEqual(shown())
+    expect(state.focus).toBeNull()
+    expect(danger).toHaveBeenCalledOnce()
   })
 
   test('an older jump page reveals its target without reverting a newer refresh', async () => {

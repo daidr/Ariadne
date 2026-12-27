@@ -4,17 +4,15 @@ import { ChevronRightIcon } from '@dou-ui/icons'
 import { DouLink, DouPopover } from 'dou-ui'
 import { computed, ref } from 'vue'
 import { t } from '../i18n'
+import type { ShownMessage } from '../relays'
 import { openMessage, threadsById } from '../store'
 import StageIcon from './StageIcon.vue'
 
-/**
- * Under a message of the user's: which threads the coordinator passed it to. One opens that
- * thread at the message; several are listed to pick from.
- */
-const props = defineProps<{ relays: MessageRelay[] }>()
+/** Link the original to its destination threads and each copy back to its original. */
+const props = defineProps<{ message: ShownMessage }>()
 
 const targets = computed(() =>
-  props.relays.flatMap((relay) => {
+  props.message.relayedTo.flatMap((relay) => {
     const thread = threadsById.value.get(relay.threadId)
     return thread ? [{ relay, thread }] : []
   }),
@@ -28,8 +26,16 @@ function open(relay: MessageRelay) {
 </script>
 
 <template>
-  <div v-if="targets.length" class="relayed-to">
-    <DouLink v-if="targets.length === 1" underline="hover" @click="open(targets[0]!.relay)">
+  <div v-if="message.relayedFrom || targets.length" class="relay-links">
+    <DouLink
+      v-if="message.relayedFrom"
+      underline="hover"
+      @click="openMessage(message.relayedFrom.conversationId, message.relayedFrom.messageId)"
+    >
+      {{ t('message.relayedFrom') }}
+      <template #trailing><ChevronRightIcon /></template>
+    </DouLink>
+    <DouLink v-else-if="targets.length === 1" underline="hover" @click="open(targets[0]!.relay)">
       {{ t('message.relayedTo') }}
       <template #trailing><ChevronRightIcon /></template>
     </DouLink>
@@ -58,7 +64,7 @@ function open(relay: MessageRelay) {
 </template>
 
 <style scoped>
-.relayed-to {
+.relay-links {
   font-size: var(--dou-font-size-sm);
 }
 .relayed-list {

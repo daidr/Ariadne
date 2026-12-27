@@ -1,4 +1,5 @@
-import type { AskBlock, BlockAnswer, MessageView, NoticeView, ShowBlock } from '@ariadne/core'
+import type { AskBlock, BlockAnswer, NoticeView, ShowBlock } from '@ariadne/core'
+import type { ShownMessage } from '../relays'
 import type { ArtifactNoticeGroup } from './artifact-notices'
 
 export type ConversationEntryLike =
@@ -8,7 +9,7 @@ export type ConversationEntryLike =
   | {
       id: string
       at: number
-      message: MessageView | null
+      message: ShownMessage | null
       notice: NoticeView | null
       pending: boolean
     }
@@ -295,7 +296,7 @@ function estimateNoticeHeight(
 }
 
 function estimateMessageHeight(
-  message: MessageView,
+  message: ShownMessage,
   contentWidth: number,
   context: ConversationEstimateContext,
 ): number {
@@ -367,7 +368,7 @@ function estimateMessageHeight(
     )
   }
   if (context.changeMessageIds.has(message.id)) addPart(28)
-  if (message.relayedTo.length) addPart(20)
+  if (message.relayedFrom || message.relayedTo.length) addPart(20)
 
   const innerGap = partCount > 1 ? (partCount - 1) * PART_GAP : 0
   const reactions = message.reactions.length ? 30 : 0
