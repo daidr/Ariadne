@@ -312,6 +312,12 @@ func holdsMore(ctx context.Context, git GitRun, directory string) bool {
 
 type RemoveOptions struct{ Discard, Spare, Merged bool }
 
+func worktreeRemovalConfig(ctx context.Context, directory string) []string {
+	// Older Git versions inherit status.showUntrackedFiles when checking
+	// worktree remove. A display preference must never hide files from removal.
+	return append(worktreeConfigArgs(ctx, directory), "-c", "status.showUntrackedFiles=normal")
+}
+
 func hasBlockingGitMarkers(gitDir string, checkLocked bool) bool {
 	if gitDir == "" {
 		return false
@@ -471,7 +477,7 @@ func removeWorktree(ctx context.Context, git GitRun, directory string, options R
 	}
 	var cfg []string
 	if !options.Discard {
-		cfg = worktreeConfigArgs(ctx, directory)
+		cfg = worktreeRemovalConfig(ctx, directory)
 	}
 	args := slices.Concat(cfg, []string{"worktree", "remove"})
 	if options.Discard {

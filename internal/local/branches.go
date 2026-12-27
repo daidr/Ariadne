@@ -157,8 +157,13 @@ func onlyStaleStat(ctx context.Context, git GitRun, directory string, cfg []stri
 			return false
 		}
 	}
-	args := append(cfg, "--no-optional-locks", "diff", "--quiet", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--")
-	return git(ctx, args, GitOptions{Directory: directory}).ExitCode == 0
+	args := append(cfg, "--no-optional-locks", "diff", "--quiet", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none")
+	opts := GitOptions{Directory: directory}
+	if git(ctx, append(args, "--"), opts).ExitCode != 0 {
+		return false
+	}
+	// A concurrent git add can make the first diff empty after status saw M.
+	return git(ctx, append(args, "--cached", "HEAD", "--"), opts).ExitCode == 0
 }
 
 func ParseStatus(output string) []string {

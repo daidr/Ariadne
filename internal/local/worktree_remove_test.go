@@ -19,14 +19,20 @@ func TestWorktreeRemovalLineEndings(t *testing.T) {
 
 	for _, tc := range []struct {
 		name          string
+		autocrlf      string
 		dirty, remove bool
 	}{
 		{name: "crlf", remove: true},
 		{name: "stale-size", remove: true},
-		{name: "autocrlf-off", dirty: true},
+		{name: "autocrlf-false", autocrlf: "false", dirty: true},
+		{name: "autocrlf-off", autocrlf: "off", dirty: true},
+		{name: "autocrlf-no", autocrlf: "no", dirty: true},
+		{name: "autocrlf-zero", autocrlf: "0", dirty: true},
 		{name: "edited", dirty: true},
 		{name: "staged", dirty: true},
 		{name: "untracked", dirty: true},
+		{name: "hidden-untracked", dirty: true},
+		{name: "late-untracked"},
 		{name: "index-locked"},
 		{name: "late-stage"},
 		{name: "late-edit"},
@@ -40,15 +46,21 @@ func TestWorktreeRemovalLineEndings(t *testing.T) {
 			// Git can cache the CRLF checkout size even when a later tool writes
 			// the exact LF blob. status reports M but diff finds no changes.
 			writeGit(t, wt, "file.txt", "base\n")
-			switch tc.name {
-			case "crlf", "autocrlf-off":
-				if tc.name == "autocrlf-off" {
-					gitOK(t, local, "config", "core.autocrlf", "false")
-				}
+			if tc.autocrlf != "" {
+				gitOK(t, local, "config", "core.autocrlf", tc.autocrlf)
+			}
+			if tc.name == "crlf" || tc.autocrlf != "" || tc.name == "hidden-untracked" {
 				writeGit(t, wt, "file.txt", "base\r\n")
 				// An entry without cached stat data forces Git to compare the blob.
 				oid := gitOK(t, local, "rev-parse", "HEAD:file.txt")
 				gitOK(t, local, "update-index", "--cacheinfo", "100644,"+oid+",file.txt")
+			}
+			switch tc.name {
+			case "hidden-untracked", "late-untracked":
+				gitOK(t, local, "config", "status.showUntrackedFiles", "no")
+				if tc.name == "hidden-untracked" {
+					writeGit(t, wt, "new.txt", "keep\n")
+				}
 			case "edited":
 				writeGit(t, wt, "file.txt", "edited\r\n")
 			case "staged":
@@ -65,7 +77,7 @@ func TestWorktreeRemovalLineEndings(t *testing.T) {
 			}
 			before := gitOK(t, local, "ls-files", "--stage")
 			// Exercise CRLF removal without first letting status refresh the index.
-			if tc.name != "crlf" {
+			if tc.name != "crlf" && tc.name != "hidden-untracked" {
 				changes, err := BranchChanges(t.Context(), git, BranchInput{Branch: "topic", Base: "main", BaseRef: "refs/heads/main", Worktree: wt})
 				if err != nil || changes == nil {
 					t.Fatal(changes, err)
@@ -91,6 +103,9 @@ func TestWorktreeRemovalLineEndings(t *testing.T) {
 					retryIndex = opts.Env["GIT_INDEX_FILE"]
 					if tc.name == "late-edit" && retryIndex != "" {
 						writeGit(t, wt, "file.txt", "late edit\n")
+					}
+					if tc.name == "late-untracked" && retryIndex != "" {
+						writeGit(t, wt, "new.txt", "keep\n")
 					}
 				}
 				return git(ctx, args, opts)
@@ -125,6 +140,11 @@ func TestWorktreeRemovalLineEndings(t *testing.T) {
 					t.Fatal("final Git check did not preserve a late edit")
 				}
 			}
+			if tc.name == "hidden-untracked" || tc.name == "late-untracked" {
+				if raw, err := os.ReadFile(filepath.Join(wt, "new.txt")); err != nil || string(raw) != "keep\n" {
+					t.Fatal("hidden untracked file was not preserved")
+				}
+			}
 			if lock, err := os.ReadFile(filepath.Join(gitDir, "index.lock")); tc.name == "index-locked" {
 				if err != nil || string(lock) != "busy" {
 					t.Fatal("existing index lock changed")
@@ -133,5 +153,22 @@ func TestWorktreeRemovalLineEndings(t *testing.T) {
 				t.Fatal("leaked index lock")
 			}
 		})
+	}
+}
+
+func TestBranchChangesStagedAfterStatus(t *testing.T) {
+	root, git := initGit(t)
+	writeGit(t, root, "file.txt", "new content\n")
+	staged := false
+	stageAfterStatus := func(ctx context.Context, args []string, opts GitOptions) sdk.ExecResult {
+		result := git(ctx, args, opts)
+		if slices.Contains(args, "status") && result.Stdout == " M file.txt\x00" {
+			staged = git(ctx, []string{"add", "file.txt"}, opts).ExitCode == 0
+		}
+		return result
+	}
+	changes, err := BranchChanges(t.Context(), stageAfterStatus, BranchInput{Branch: "main", Base: "main", BaseRef: "refs/heads/main", Worktree: root})
+	if err != nil || !staged || changes == nil || !slices.Equal(changes.Uncommitted, []string{"file.txt"}) {
+		t.Fatalf("staged=%t changes=%+v err=%v", staged, changes, err)
 	}
 }

@@ -1938,7 +1938,7 @@ func removeNestedWorktrees(ctx context.Context, repos []EmbeddedRepo, discard bo
 		hostGit := NewGit(repo.CommonDir, "file")
 		var args []string
 		if !discard {
-			args = worktreeConfigArgs(ctx, repo.Path)
+			args = worktreeRemovalConfig(ctx, repo.Path)
 		}
 		args = append(args, "--git-dir", repo.CommonDir, "worktree", "remove")
 		if discard {
