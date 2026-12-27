@@ -431,6 +431,60 @@ describe('ModelSettings', () => {
     expect(tabBar().props('height')).toBe('100%')
   })
 
+  test('omits the read-only footer only when the fullscreen Duo close action is available', async () => {
+    vi.spyOn(api, 'getModelSettings').mockResolvedValue(makeModelSettings(false))
+    vi.spyOn(api, 'getConcurrency').mockResolvedValue({ slots: 3, reserved: 0 })
+    const dirty = ref(false)
+    const wrapper = mount(ModelSettingsDialog, {
+      props: { open: false, tab: 'mcp', layoutMode: 'narrow', duoRailVisible: true },
+      global: {
+        stubs: {
+          PluginSettings: true,
+          SearchSettings: true,
+          WorkSettings: true,
+          InputSettings: true,
+          NotificationSettings: true,
+          StatusBarSettings: true,
+          McpSettings: defineComponent({
+            name: 'McpSettings',
+            setup(_, { expose }) {
+              expose({ dirty })
+              return () => h('div')
+            },
+          }),
+          DataTab: true,
+          UpdatesSettings: true,
+        },
+      },
+    })
+    wrappers.push(wrapper)
+    await wrapper.setProps({ open: true })
+    await flushPromises()
+    const dialog = document.querySelector('[role="dialog"]')!
+    const footer = () => dialog.querySelector('.dou-dialog__footer')?.textContent?.trim()
+    expect(footer()).toContain('保存')
+    dirty.value = true
+    await wrapper.setProps({ tab: 'data' })
+    await flushPromises()
+    expect(footer()).toContain('取消')
+    expect(footer()).toContain('保存')
+    dirty.value = false
+    await flushPromises()
+    for (const tab of ['plugins', 'updates', 'data'] as const) {
+      await wrapper.setProps({ tab })
+      expect(footer()).toBeUndefined()
+    }
+    await wrapper.setProps({ duoRailVisible: false })
+    expect(footer()).toBe('关闭')
+    await wrapper.setProps({ duoRailVisible: true, layoutMode: 'wide' })
+    expect(footer()).toBe('关闭')
+    await wrapper.setProps({ layoutMode: 'medium' })
+    expect(footer()).toBeUndefined()
+    dialog.querySelector<HTMLButtonElement>('.dou-dialog__close')!.click()
+    await flushPromises()
+    expect(wrapper.emitted('update:open')).toEqual([[false]])
+  })
+
   test('unmounts child tabs on clean close so reopening loads fresh data, but preserves dirty tabs', async () => {
     const getModelSettings = vi
       .spyOn(api, 'getModelSettings')

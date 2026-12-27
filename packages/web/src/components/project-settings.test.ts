@@ -116,7 +116,7 @@ describe('ProjectSettings', () => {
         state.projectSettingsOpen = true
         wrappers.push(
           mount(ProjectSettingsDialog, {
-            props: { layoutMode: 'narrow' },
+            props: { layoutMode: 'narrow', duoRailVisible: railMode !== 'none' },
             global: {
               stubs: {
                 FileSourcesForm: true,
@@ -138,6 +138,16 @@ describe('ProjectSettings', () => {
         expect(style.position === 'fixed').toBe(railMode !== 'none')
         if (railMode !== 'none') expect(style.width).toBe('48px')
         if (railMode === 'compact') expect(style.bottom).toBe('auto')
+        state.projectSettingsTab = 'usage'
+        await flushPromises()
+        if (railMode === 'none') {
+          expect(dialog.querySelector('.dou-dialog__footer')?.textContent?.trim()).toBe('关闭')
+        } else {
+          expect(dialog.querySelector('.dou-dialog__footer')).toBeNull()
+          expect(getComputedStyle(dialog.querySelector('.dou-dialog__body')!).marginBottom).toBe(
+            '34px',
+          )
+        }
         close.click()
         await flushPromises()
         expect(state.projectSettingsOpen).toBe(false)

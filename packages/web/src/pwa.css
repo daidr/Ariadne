@@ -75,6 +75,11 @@ body {
   margin-right: var(--ariadne-safe-right);
 }
 
+:is(.settings-dialog-fullscreen, .project-settings-dialog-fullscreen)
+  > .dou-dialog__body:last-child {
+  margin-bottom: var(--ariadne-safe-bottom);
+}
+
 :is(.settings-dialog-fullscreen, .project-settings-dialog-fullscreen) > .dou-dialog__footer {
   padding-top: var(--settings-footer-padding);
   padding-left: calc(var(--dou-dialog-padding) + var(--ariadne-safe-left));

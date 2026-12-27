@@ -412,10 +412,15 @@ onScopeDispose(
         v-model:open="settingsOpen"
         v-model:tab="settingsTab"
         :layout-mode="layoutMode"
+        :duo-rail-visible="duoRailVisible"
       />
       <PluginConfigDialog v-if="pluginConfigMounted" />
       <ShortcutSheet v-if="shortcutSheetMounted" />
-      <ProjectSettings v-if="projectSettingsMounted" :layout-mode="layoutMode" />
+      <ProjectSettings
+        v-if="projectSettingsMounted"
+        :layout-mode="layoutMode"
+        :duo-rail-visible="duoRailVisible"
+      />
       <FullView :compact="isNarrow" :duo-rail-visible="duoRailVisible" />
       <FilePreview v-if="filePreviewMounted" />
     </template>
