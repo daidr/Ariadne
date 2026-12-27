@@ -4,9 +4,10 @@ import { DouEditor, editorKit } from '@dou-ui/editor'
 import { whiteboardBlock } from '@dou-ui/editor/flow'
 import { blocksToMarkdown, markdownToBlocks } from '@dou-ui/editor/markdown'
 import { DouFlowEditor, type FlowDocument, type FlowSelection } from '@dou-ui/flow'
-import { flushPromises, mount } from '@vue/test-utils'
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, test } from 'vitest'
 import { defineComponent, h, nextTick, ref } from 'vue'
+import DocumentBody from './DocumentBody.vue'
 import WhiteboardBody from './WhiteboardBody.vue'
 import { whiteboardExtensions } from './whiteboard-extensions'
 
@@ -95,6 +96,42 @@ test('whiteboards start in hand mode and keep the select tool across re-renders'
     await dragNode()
     expect(editor.props('viewport')).toEqual(viewport)
     expect(editor.props('modelValue')?.nodes[0]).toMatchObject({ x: 40, y: 16 })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('embedded whiteboards start in hand mode on each open and allow switching to select', async () => {
+  stubBoxSizes()
+  const board = {
+    version: 1,
+    nodes: [
+      { id: 'a', type: 'shape', x: 0, y: 0, width: 160, height: 80, data: { shape: 'rect' } },
+    ],
+    edges: [],
+  }
+  const content = `\`\`\`dou-whiteboard\n${JSON.stringify({ height: 360, board })}\n\`\`\``
+  const wrapper = mount(DocumentBody, {
+    props: { projectId: 'project', content, readonly: false },
+    attachTo: document.body,
+  })
+  const body = new DOMWrapper(document.body)
+  const editor = () => body.get('.dou-editor-board__editor [data-board-tool]')
+  async function openBoard() {
+    await wrapper.get('.dou-editor-board__open').trigger('click')
+    await flushPromises()
+    expect(editor().attributes('data-board-tool')).toBe('hand')
+  }
+  try {
+    await flushPromises()
+    await openBoard()
+    await editor().get('button[aria-label="选择"]').trigger('click')
+    await wrapper.setProps({ label: 'Updated document' })
+    expect(editor().attributes('data-board-tool')).toBe('select')
+
+    await body.get('.dou-dialog__close').trigger('click')
+    await flushPromises()
+    await openBoard()
   } finally {
     wrapper.unmount()
   }
