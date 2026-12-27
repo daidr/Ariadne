@@ -470,6 +470,8 @@ export const zhCN = {
   'block.blank': '未填',
   'block.withdrawn': '已撤回：{reason}',
   'message.fromCoordinator': '收到来自协调器的消息',
+  'message.relayedFrom': '来自协调器',
+  'message.unavailable': '找不到这条消息',
   'message.relayedTo': '已发送到讨论串',
   'message.relayedToMany': '已发送到 {count} 个讨论串',
   'message.fromAutopilot': '托管推进的消息',

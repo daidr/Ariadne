@@ -64,8 +64,8 @@ import { openSettingsKey } from '../open-settings'
 import { api, type Effort } from '../api'
 import { effortsOf, effortWithin } from '../effort'
 import { openFilePreview } from '../files/preview'
-import { relayIdOf, shownAs } from '../relays'
-import RelayedTo from './RelayedTo.vue'
+import { relayIdOf, shownAs, type ShownMessage } from '../relays'
+import RelayLinks from './RelayLinks.vue'
 import MessageQuote from './MessageQuote.vue'
 import ExcerptAttachments from './ExcerptAttachments.vue'
 import { useBrowser } from '../browser/live'
@@ -509,7 +509,7 @@ async function reopen() {
 type TimelineMessageEntry = {
   id: string
   at: number
-  message: MessageView
+  message: ShownMessage
   notice: null
   pending: boolean
   draft?: boolean
@@ -601,7 +601,7 @@ function messageRenderKey(id: string): string {
 const baseTimeline = computed<TimelineEntry[]>(() => {
   const entries: TimelineEntry[] = []
   for (const source of view.value.messages) {
-    for (const message of shownAs(source)) {
+    for (const message of shownAs(source, state.detail?.project.coordinatorId)) {
       entries.push({
         id: message.id,
         at: message.createdAt,
@@ -802,7 +802,7 @@ function memoryNotice(notice: Extract<NoticeView, { kind: 'memory' | 'memory-eve
 }
 
 /** The files sent with it, the text, then tables, charts and steps, then what it asks. */
-function partsOfMessage(message: MessageView): ChatMessageProps['parts'] {
+function partsOfMessage(message: ShownMessage): ChatMessageProps['parts'] {
   // The user's files lead, as they were sent before the words; an agent's follow its text.
   const files = message.attachments.length ? [{ type: 'attachments' }] : []
   const own = message.author === 'user'
@@ -818,7 +818,7 @@ function partsOfMessage(message: MessageView): ChatMessageProps['parts'] {
     ...message.blocks.map((_, index) => ({ type: 'block', index })),
     ...(message.ask ? [{ type: 'ask' }] : []),
     ...(shown.value.changes.has(message.id) ? [{ type: 'changes' }] : []),
-    ...(message.relayedTo.length ? [{ type: 'relayed' }] : []),
+    ...(message.relayedFrom || message.relayedTo.length ? [{ type: 'relayed' }] : []),
   ]
 }
 
@@ -837,7 +837,7 @@ function partsOfDraft(message: MessageView, reply: ReplyDraft | null): ChatMessa
 }
 
 interface MessageRowSlotProps {
-  message: MessageView
+  message: ShownMessage
   isDraft: boolean
   parts: ChatMessageProps['parts']
 }
@@ -849,7 +849,7 @@ interface MessageRowSlotProps {
 const MessageRow = defineComponent({
   name: 'MessageRow',
   props: {
-    message: { type: Object as PropType<MessageView>, required: true },
+    message: { type: Object as PropType<ShownMessage>, required: true },
     draft: { type: Boolean, default: false },
   },
   slots: Object as SlotsType<{ default: (props: MessageRowSlotProps) => VNodeChild }>,
@@ -1635,7 +1635,7 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
                   :class="{ 'reading-width': readingBlock(part.block as ReplyDraftBlock) }"
                   :block="part.block as ReplyDraftBlock"
                 />
-                <RelayedTo v-else-if="part.type === 'relayed'" :relays="message.relayedTo" />
+                <RelayLinks v-else-if="part.type === 'relayed'" :message="message" />
                 <TurnChanges
                   v-else-if="part.type === 'changes' && shown.changes.has(message.id)"
                   :notice="shown.changes.get(message.id)!"

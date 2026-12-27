@@ -479,6 +479,8 @@ export const en: Record<MessageKey, string> = {
   'block.blank': 'Left blank',
   'block.withdrawn': 'Withdrawn: {reason}',
   'message.fromCoordinator': 'From the coordinator',
+  'message.relayedFrom': 'From the coordinator',
+  'message.unavailable': 'Message not found',
   'message.relayedTo': 'Sent to a thread',
   'message.relayedToMany': 'Sent to {count} threads',
   'message.fromAutopilot': 'From the autopilot',

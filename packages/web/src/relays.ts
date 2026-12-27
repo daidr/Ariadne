@@ -1,4 +1,9 @@
-import type { MessageView } from '@ariadne/core'
+import type { CitedMessage, MessageView } from '@ariadne/core'
+
+/** Only a displayed copy of a user's message from the coordinator has a back link. */
+export type ShownMessage = MessageView & {
+  relayedFrom?: Pick<CitedMessage, 'conversationId' | 'messageId'>
+}
 
 /** Messages from this very thread already have their own bubbles in its log. */
 export const externalCites = (message: MessageView) =>
@@ -12,7 +17,7 @@ export const externalCites = (message: MessageView) =>
  * already there above, and a relay with only such ones reads as the coordinator's message.
  * Any other message reads as it is.
  */
-export function shownAs(message: MessageView): MessageView[] {
+export function shownAs(message: MessageView, coordinatorId?: string): ShownMessage[] {
   const cites = externalCites(message)
   // With none from elsewhere, it is the coordinator's message like any other.
   if (message.kind !== 'relay' || !cites.length) return [message]
@@ -29,6 +34,9 @@ export function shownAs(message: MessageView): MessageView[] {
     mentions: cite.mentions ?? [],
     comments: [],
     cites: [],
+    ...(coordinatorId && cite.conversationId === coordinatorId && cite.messageId
+      ? { relayedFrom: { conversationId: coordinatorId, messageId: cite.messageId } }
+      : {}),
     relayedTo: [],
     replyTo: null,
     // A reaction to the relay is to what it passed along: it goes on the first bubble.

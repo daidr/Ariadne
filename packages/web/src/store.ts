@@ -728,6 +728,11 @@ export async function openMessage(
       const page = await api.getConversation(conversationId, { from: messageId })
       const now = conversationState(conversationId)
       if (!now) return
+      // `from` is inclusive, but the requested message itself may no longer exist.
+      if (!page.messages.some((message) => message.id === messageId)) {
+        toast.danger(t('message.unavailable'))
+        return
+      }
       // A refresh may have overtaken the jump. Only extend the older end of
       // the window in that case, keeping the newer messages, notices and cursor.
       if (now.seq !== null && page.lastSeq < now.seq) {
