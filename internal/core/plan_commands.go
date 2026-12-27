@@ -388,10 +388,6 @@ func (repo *Repository) WithdrawAttention(ctx context.Context, conversationID, i
 		if text == "" {
 			return badInput("reason")
 		}
-		projectID := rows[0].text("project_id")
-		if err := appendChanges(tx, projectID, []change{{"attention.withdrawn", object{"attentionId": id, "reason": text}}}); err != nil {
-			return err
-		}
-		return answerDelegation(ctx, tx, projectID, id, false)
+		return appendChanges(tx, rows[0].text("project_id"), []change{{"attention.withdrawn", object{"attentionId": id, "reason": text}}})
 	})
 }

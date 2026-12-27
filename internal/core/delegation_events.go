@@ -45,6 +45,12 @@ func (d *delegationRecord) save(tx *eventstore.Transaction) error {
 
 func delegationEvent(w *projectionWriter, e eventstore.Event, d object) {
 	switch e.Type {
+	case "attention.withdrawn":
+		// The withdrawn attention itself remains closed on replay. Only discard
+		// the unsent preview so a new one can use the same task key. A user's
+		// explicit rejection is an answer, not a withdrawal, and stays final.
+		w.run(`DELETE FROM project_delegations WHERE id=? AND project_id=? AND json_extract(snapshot,'$.status')='approval'`, d["attentionId"], e.ProjectID)
+		return
 	case "delegation.updated":
 		w.run(`INSERT INTO project_delegations(id,project_id,target_id,task_key,thread_id,snapshot,changed_seq)
    VALUES (?,?,?,?,nullif(?,''),?,?) ON CONFLICT(id) DO UPDATE SET

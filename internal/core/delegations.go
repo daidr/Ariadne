@@ -10,6 +10,8 @@ import (
 
 	"github.com/daidr/Ariadne/internal/domainerr"
 	"github.com/daidr/Ariadne/internal/eventstore"
+	"github.com/daidr/Ariadne/internal/hosting/github"
+	"github.com/daidr/Ariadne/internal/hosting/gitlab"
 )
 
 // Delegation is the entire coordinator-to-coordinator envelope. Do not include
@@ -30,10 +32,20 @@ type Delegation struct {
 	PRState        string `json:"prState,omitempty"`
 }
 
+type delegationRepository struct {
+	Platform, Instance, Path string
+}
+
+type delegationPause struct {
+	Status, Summary string
+}
+
 type delegationRecord struct {
+	BeforePause *delegationPause `json:",omitempty"`
 	Delegation
 	SourceID, TargetID, SourceName, TargetName string
 	SourceMessage, TargetMessage               string
+	Repository                                 delegationRepository
 	English                                    bool
 }
 
@@ -90,25 +102,74 @@ type DelegationRequest struct {
 
 var delegationIssue = regexp.MustCompile(`^([\w.-]+(?:/[\w.-]+)+)#[1-9][0-9]*$`)
 
-// An issue key names the primary delivery repository, not a similarly named
-// project, reference or secondary worktree. Recheck before each boundary.
-func checkDelegationTarget(w *projectionWriter, target record, task string) error {
+// Bind an issue to the primary delivery repository, not a reference or
+// secondary worktree. Never persist raw URLs or relay parser errors (which
+// can contain the original input, including credentials).
+func delegationDestination(w *projectionWriter, target record, task string) (delegationRepository, error) {
+	var id delegationRepository
 	match := delegationIssue.FindStringSubmatch(task)
 	if match == nil {
-		return nil
+		return id, nil
 	}
 	source := asObject(w.parsed(target, "source", nil))
 	if w.err != nil {
-		return w.err
+		return id, w.err
 	}
 	if hosting := source.obj("hosting"); hosting != nil {
 		source = hosting
 	}
-	repository := source.obj("settings").str("repository")
-	if !strings.EqualFold(repository, match[1]) {
-		return errors.New("the issue does not match the destination's primary repository")
+	settings := source.obj("settings")
+	raw := settings.str("repository")
+	invalid := errors.New("the issue does not match the destination's primary repository")
+	id.Platform = source.str("kind")
+	switch id.Platform {
+	case "github":
+		owner, name, err := github.ParseRepository(raw)
+		if err != nil {
+			return delegationRepository{}, invalid
+		}
+		id.Instance, id.Path = "https://github.com", owner+"/"+name
+	case "gitlab":
+		repo, err := gitlab.ParseRepository(raw, settings.str("instance"))
+		if err != nil {
+			return delegationRepository{}, invalid
+		}
+		id.Instance, err = gitlab.ParseInstance(repo.Instance)
+		if err != nil {
+			return delegationRepository{}, invalid
+		}
+		id.Path = repo.Path
+	default:
+		return delegationRepository{}, invalid
+	}
+	if !strings.EqualFold(id.Path, match[1]) {
+		return delegationRepository{}, invalid
+	}
+	id.Path = strings.ToLower(id.Path)
+	return id, nil
+}
+
+func (d delegationRecord) checkTarget(w *projectionWriter, target record) error {
+	if w.err != nil {
+		return w.err
+	}
+	id, err := delegationDestination(w, target, d.Task)
+	if err != nil {
+		return err
+	}
+	if id != d.Repository {
+		return errors.New("destination repository changed since preview")
 	}
 	return nil
+}
+
+// Thread titles, including the reviewer's copy, go into system prompts.
+// Keep arbitrary external text in the marked assignment only.
+func (d delegationRecord) localTitle() string {
+	if delegationIssue.MatchString(d.Task) {
+		return d.Task
+	}
+	return d.label("跨项目委派", "Project delegation")
 }
 
 // RequestDelegation only creates a local preview. Resolving an exact, unique
@@ -128,7 +189,8 @@ func (repo *Repository) RequestDelegation(ctx context.Context, project string, i
 		if src == nil || len(targets) != 1 || targets[0].text("id") == project {
 			return errors.New("specify the unique name of another existing project; no request sent")
 		}
-		if err := checkDelegationTarget(w, targets[0], task); err != nil {
+		repository, err := delegationDestination(w, targets[0], task)
+		if err != nil {
 			return err
 		}
 		to := targets[0].text("id")
@@ -155,7 +217,7 @@ func (repo *Repository) RequestDelegation(ctx context.Context, project string, i
 		d := delegationRecord{
 			Delegation: Delegation{ID: id, Task: task, Brief: brief, Status: "approval", WaitForRelease: in.WaitForRelease},
 			SourceID:   project, TargetID: to, SourceName: src.text("name"), TargetName: targets[0].text("name"),
-			SourceMessage: msg, English: in.English,
+			SourceMessage: msg, English: in.English, Repository: repository,
 		}
 		title := d.label("委派给 ", "Delegate to ") + d.TargetName
 		if d.WaitForRelease {
@@ -200,7 +262,7 @@ func answerDelegation(ctx context.Context, tx *eventstore.Transaction, project, 
 		if dst.text("name") != d.TargetName {
 			return errors.New("destination changed; withdraw this request before trying again")
 		}
-		if err := checkDelegationTarget(w, dst, d.Task); err != nil {
+		if err := d.checkTarget(w, dst); err != nil {
 			return err
 		}
 		d.Status = "sent"
@@ -260,10 +322,10 @@ func (repo *Repository) UpdateDelegation(ctx context.Context, project string, in
 				return badInput("accept a sent delegation without a summary")
 			}
 			w := &projectionWriter{ctx: ctx, tx: tx.SQL()}
-			if err := checkDelegationTarget(w, w.one("SELECT source FROM projects WHERE id=?", project), d.Task); err != nil {
+			if err := d.checkTarget(w, w.one("SELECT source FROM projects WHERE id=?", project)); err != nil {
 				return err
 			}
-			thread, err := repo.createThread(ctx, tx, d.TargetID, NewThread{Title: d.Task})
+			thread, err := repo.createThread(ctx, tx, d.TargetID, NewThread{Title: d.localTitle()})
 			if err != nil {
 				return err
 			}
@@ -294,6 +356,7 @@ func (repo *Repository) UpdateDelegation(ctx context.Context, project string, in
 		default:
 			return badInput("unknown delegation action")
 		}
+		d.BeforePause = nil // An explicit update supersedes the automatic pause.
 		d.Status, d.Summary, d.Version = in.Action, in.Summary, in.Version
 		if in.Action == "cancel" {
 			d.Status = "cancelled"
@@ -307,28 +370,31 @@ func (repo *Repository) UpdateDelegation(ctx context.Context, project string, in
 	return
 }
 
-// Only forward structured milestones from the bound thread, never its private report.
-func syncDelegatedThread(ctx context.Context, tx *eventstore.Transaction, thread ThreadView, changes []change) error {
+// Only forward structured milestones. A failed local report already wakes
+// the receiver's coordinator. Let it send the single terminal failure with
+// a shareable explanation; the raw report must stay in the local project.
+func syncDelegatedThreads(tx *eventstore.Transaction, project string, changes []change) error {
 	for _, c := range changes {
-		if c.kind != "pull_request.synced" && c.kind != "thread.reported" && c.kind != "thread.stopped" {
+		switch c.kind {
+		case "thread.reported":
+			if asObject(c.data).str("report") != "blocked" {
+				continue
+			}
+		case "thread.stopped", "thread.resumed", "pull_request.synced":
+		default:
 			continue
 		}
 		data := asObject(c.data)
-		if c.kind == "thread.reported" && data.str("report") != "blocked" && data.str("report") != "failed" {
-			continue
-		}
-		if data.str("threadId") != thread.ID {
-			continue
-		}
-		list, err := loadDelegations(ctx, tx.SQL(), "thread_id=? AND target_id=?", thread.ID, thread.ProjectID)
+		list, err := loadDelegations(tx.Context(), tx.SQL(), "thread_id=? AND target_id=?", data.str("threadId"), project)
 		if err != nil {
 			return err
 		}
 		if len(list) == 0 || list[0].ended() {
-			return nil
+			continue
 		}
 		d := list[0]
-		if c.kind == "pull_request.synced" {
+		switch c.kind {
+		case "pull_request.synced":
 			state, link := data.str("state"), delegationPRLink(data.str("url"))
 			if state == d.PRState && link == d.PR || state != "open" && state != "merged" && state != "closed" {
 				continue
@@ -336,16 +402,30 @@ func syncDelegatedThread(ctx context.Context, tx *eventstore.Transaction, thread
 			d.PRState, d.PR = state, link
 			if state == "closed" {
 				d.Status = "failed"
+				d.BeforePause = nil
 			}
-		} else if data.str("report") == "failed" {
-			d.Status = "failed"
-		} else {
+			if d.Status != "blocked" {
+				d.Summary = ""
+			}
+		case "thread.stopped":
 			if d.Status == "blocked" {
 				continue
 			}
-			d.Status = "blocked"
+			d.BeforePause = &delegationPause{Status: d.Status, Summary: d.Summary}
+			d.Status, d.Summary = "blocked", ""
+		case "thread.resumed":
+			if d.BeforePause == nil {
+				continue
+			}
+			d.Status, d.Summary = d.BeforePause.Status, d.BeforePause.Summary
+			d.BeforePause = nil
+		case "thread.reported":
+			if d.Status == "blocked" && d.BeforePause == nil {
+				continue
+			}
+			d.BeforePause = nil
+			d.Status, d.Summary = "blocked", ""
 		}
-		d.Summary = ""
 		if err := d.save(tx); err != nil {
 			return err
 		}
@@ -378,10 +458,9 @@ func endProjectDelegations(ctx context.Context, tx *eventstore.Transaction, proj
 			if err := appendChanges(tx, d.SourceID, []change{{"attention.withdrawn", object{"attentionId": d.ID, "reason": d.label("目标项目已删除", "Destination deleted")}}}); err != nil {
 				return err
 			}
-			d.Status = "denied"
-		} else {
-			d.Status = "cancelled"
+			continue
 		}
+		d.Status = "cancelled"
 		if err := d.save(tx); err != nil {
 			return err
 		}

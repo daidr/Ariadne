@@ -97,8 +97,12 @@ func appendChanges(tx *eventstore.Transaction, projectID string, changes []chang
 		}
 		events = append(events, eventstore.NewEvent{Type: change.kind, ProjectID: projectID, Data: data})
 	}
-	_, err := tx.Append(events)
-	return err
+	if _, err := tx.Append(events); err != nil {
+		return err
+	}
+	// Plan edits, user messages and approvals may stop/resume a discussion
+	// without going through mutateThread. Keep both projects in this commit.
+	return syncDelegatedThreads(tx, projectID, changes)
 }
 func badInput(reason string) error {
 	return domainerr.New("error.invalidBody", map[string]any{"reason": reason})

@@ -229,7 +229,8 @@ type Transaction struct {
 	afterCommit []func()
 }
 
-func (tx *Transaction) SQL() *sql.Tx { return tx.tx }
+func (tx *Transaction) SQL() *sql.Tx             { return tx.tx }
+func (tx *Transaction) Context() context.Context { return tx.ctx }
 
 // AfterCommit updates process-local state only after durable changes succeed.
 // Callbacks run under the writer lock and must not reenter the store.
