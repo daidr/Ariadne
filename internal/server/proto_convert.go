@@ -667,6 +667,7 @@ func toProtoTodoView(raw map[string]any) *ariadnev1.TodoView {
 	}
 	for _, group := range protoSlice(raw["delegations"]) {
 		if steps := toProtoShowBlock(group).GetSteps(); steps != nil {
+			steps.DelegationId = protoOptStr(protoMap(group)["delegationId"])
 			out.Delegations = append(out.Delegations, steps)
 		}
 	}

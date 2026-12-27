@@ -234,6 +234,7 @@ message StepItem {
 message StepsBlock {
   optional string title = 1;
   repeated StepItem items = 2;
+  optional string delegation_id = 3;
 }
 
 message ThreadBlock {

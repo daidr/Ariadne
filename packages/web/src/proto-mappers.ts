@@ -380,7 +380,10 @@ export function fromProtoTodoView(t?: ProtoTodoView): TodoView {
     updatedAt: Number(t.updatedAt),
   }
   if (t.delegations?.length)
-    out.delegations = t.delegations.map(fromProtoSteps<StepStatus | 'waiting'>)
+    out.delegations = t.delegations.map((group, index) => ({
+      ...fromProtoSteps<StepStatus | 'waiting'>(group),
+      id: group.delegationId ?? `${index}:${group.title}`,
+    }))
   if (t.position) {
     out.position = {
       at: Number(t.position.at),

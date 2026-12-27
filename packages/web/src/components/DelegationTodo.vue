@@ -11,23 +11,20 @@ import {
   type ChatPlanItem,
 } from 'dou-ui'
 import { computed } from 'vue'
-import { t } from '../i18n'
 
-const props = defineProps<{ groups: DelegationPlan[]; todo: ChatPlanItem[]; live: boolean }>()
-const plans = computed(() =>
-  props.groups.map((group) => ({
-    title: group.title,
-    items: group.items.map((step, index): ChatPlanItem => ({
-      key: index,
-      label: step.title,
-      status:
-        step.status === 'failed' ? 'error' : step.status === 'current' ? 'running' : step.status,
-      description: step.description ?? undefined,
-    })),
+const props = defineProps<{ group: DelegationPlan }>()
+const expanded = defineModel<string[]>()
+const items = computed(() =>
+  props.group.items.map((step, index): ChatPlanItem => ({
+    key: index,
+    label: step.title,
+    status:
+      step.status === 'failed' ? 'error' : step.status === 'current' ? 'running' : step.status,
+    description: step.description ?? undefined,
   })),
 )
 const current = computed(() =>
-  plans.value[0]?.items.find(
+  items.value.find(
     (item) => item.status === 'waiting' || item.status === 'error' || item.status === 'running',
   ),
 )
@@ -37,14 +34,11 @@ function prNumber(text?: string) {
 </script>
 
 <template>
-  <DouCollapse class="delegation-todo" bordered>
-    <DouCollapseItem value="todo">
+  <DouCollapse v-model="expanded" class="delegation-todo">
+    <DouCollapseItem :value="group.id">
       <template #title="{ open }">
         <span class="heading">
-          <DouText size="sm" weight="medium" truncate
-            >{{ plans[0]?.title
-            }}<template v-if="plans.length > 1"> +{{ plans.length - 1 }}</template></DouText
-          >
+          <DouText size="sm" weight="medium" :truncate="!open">{{ group.title }}</DouText>
           <span class="summary" :aria-hidden="open">
             <span class="current-step">
               <span class="mark" aria-hidden="true">
@@ -57,32 +51,34 @@ function prNumber(text?: string) {
           </span>
         </span>
       </template>
-      <div class="plans">
-        <template v-for="(plan, index) in plans" :key="index">
-          <DouText v-if="index" size="sm" weight="medium">{{ plan.title }}</DouText>
-          <DouChatPlan :items="plan.items" :live="false" :show-header="false">
-            <template #item="{ item }">
-              <DouText size="sm" :variant="item.status === 'pending' ? 'tertiary' : 'secondary'">
-                {{ item.label }}
-                <DouLink v-if="prNumber(item.description)" external :href="item.description"
-                  >#{{ prNumber(item.description) }}</DouLink
-                >
-                <template v-else-if="item.description"> · {{ item.description }}</template>
-              </DouText>
-            </template>
-          </DouChatPlan>
+      <DouChatPlan
+        class="steps"
+        :items="items"
+        :title="group.title ?? undefined"
+        :live="false"
+        :show-header="false"
+      >
+        <template #item="{ item }">
+          <DouText size="sm" :variant="item.status === 'pending' ? 'tertiary' : 'secondary'">
+            {{ item.label }}
+            <DouLink v-if="prNumber(item.description)" external :href="item.description"
+              >#{{ prNumber(item.description) }}</DouLink
+            >
+            <template v-else-if="item.description"> · {{ item.description }}</template>
+          </DouText>
         </template>
-        <DouChatPlan v-if="todo.length" :items="todo" :title="t('todo.title')" :live="live" />
-      </div>
+      </DouChatPlan>
     </DouCollapseItem>
   </DouCollapse>
 </template>
 
 <style scoped>
 .delegation-todo {
-  pointer-events: auto;
-  background: var(--dou-color-bg-surface);
-  min-width: 0;
+  --dou-collapse-header-padding-y: 0px;
+  --dou-collapse-border: transparent;
+}
+.delegation-todo :deep(.dou-collapse__content) {
+  padding-bottom: 0;
 }
 .delegation-todo :deep(.dou-collapse__arrow) {
   align-self: flex-start;
@@ -106,7 +102,6 @@ function prNumber(text?: string) {
   display: flex;
   align-items: center;
   gap: var(--dou-collapse-gap);
-  margin-inline-start: calc(-1 * var(--dou-collapse-indent));
   min-height: 0;
   overflow: hidden;
 }
@@ -126,13 +121,16 @@ function prNumber(text?: string) {
   grid-template-rows: 0fr;
   opacity: 0;
 }
-.plans {
-  display: grid;
-  gap: 8px;
-  max-height: min(38dvh, 340px);
-  overflow: auto;
-  overscroll-behavior: contain;
-  overflow-wrap: anywhere;
+.steps {
+  margin: 4px 0 0 calc(-1 * var(--dou-collapse-gap));
+  border: none;
+  background: var(--dou-color-bg-muted);
+}
+.steps :deep(.dou-chat-plan__list) {
+  padding: 6px var(--dou-collapse-gap);
+}
+.steps :deep(.dou-chat-plan__item) {
+  padding-block: 0;
 }
 @media (prefers-reduced-motion: reduce) {
   .summary {

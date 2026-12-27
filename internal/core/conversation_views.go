@@ -463,10 +463,27 @@ func (reader Reader) GetConversationSnapshot(ctx context.Context, id string, cur
 			}
 			if len(active) > 0 {
 				groups := make([]object, 0, len(active))
+				var latest string
 				for _, d := range active {
-					groups = append(groups, d.steps(conv.ProjectID))
+					group := d.steps(conv.ProjectID)
+					group["delegationId"] = d.ID
+					groups = append(groups, group)
+					message := d.SourceMessage
+					if conv.ProjectID == d.TargetID {
+						message = d.TargetMessage
+					}
+					latest = max(latest, message)
 				}
 				todo["delegations"] = groups
+				// Keep an ordinary checklist at its saved position. Without one,
+				// anchor to the latest local request, not its changing progress.
+				if len(array(todo, "items")) == 0 {
+					var at int64
+					if err := tx.QueryRowContext(ctx, "SELECT created_at FROM messages WHERE id=? AND conversation_id=?", latest, id).Scan(&at); err != nil {
+						return err
+					}
+					todo["position"] = object{"at": at, "afterMessageId": latest}
+				}
 			}
 		}
 		readThrough := ""
