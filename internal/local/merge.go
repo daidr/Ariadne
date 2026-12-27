@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/daidr/Ariadne/sdk"
@@ -311,9 +312,18 @@ func holdsMore(ctx context.Context, git GitRun, directory string) bool {
 
 type RemoveOptions struct{ Discard, Spare, Merged bool }
 
+func worktreeRemovalConfig(ctx context.Context, directory string) []string {
+	// Older Git versions inherit status.showUntrackedFiles when checking
+	// worktree remove. A display preference must never hide files from removal.
+	return append(worktreeConfigArgs(ctx, directory), "-c", "status.showUntrackedFiles=normal")
+}
+
 func hasBlockingGitMarkers(gitDir string, checkLocked bool) bool {
 	if gitDir == "" {
 		return false
+	}
+	if _, err := os.Lstat(filepath.Join(gitDir, "index.lock")); !os.IsNotExist(err) {
+		return true
 	}
 	if checkLocked {
 		if _, err := os.Lstat(filepath.Join(gitDir, "locked")); err == nil || !os.IsNotExist(err) {
@@ -358,6 +368,49 @@ func RemoveWorktree(ctx context.Context, git GitRun, directory string, options R
 	return removeWorktree(ctx, git, directory, options, nil, false)
 }
 
+// Retry a normal removal with an equivalent index free of stale stat data.
+// Hold Git's index lock through the retry so no staging operation can race the
+// comparison. Never replace the real index or bypass Git's final status check.
+func retryStaleWorktree(ctx context.Context, git GitRun, directory string, cfg, args []string, refused sdk.ExecResult) sdk.ExecResult {
+	gitDir := linkedWorktreeGitDir(directory)
+	if gitDir == "" || hasBlockingGitMarkers(gitDir, true) {
+		return refused
+	}
+	actual := GitOptions{Directory: directory, Whole: true}
+	status := git(ctx, append(cfg, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=normal"), actual)
+	if !onlyStaleStat(ctx, git, directory, cfg, status) {
+		return refused
+	}
+	tmp, err := os.MkdirTemp("", "ariadne-worktree-index-*")
+	if err != nil {
+		return refused
+	}
+	defer os.RemoveAll(tmp)
+	fresh := actual
+	fresh.Env = map[string]string{"GIT_INDEX_FILE": filepath.Join(tmp, "index"), "LC_ALL": "C"}
+	if git(ctx, []string{"read-tree", "--no-sparse-checkout", "HEAD"}, fresh).ExitCode != 0 {
+		return refused
+	}
+	lockPath := filepath.Join(gitDir, "index.lock")
+	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return refused
+	}
+	defer os.Remove(lockPath)
+	if err := lock.Close(); err != nil {
+		return refused
+	}
+	// Require identical paths, modes, object IDs, stages and -v flags (including
+	// assume-unchanged and skip-worktree) before using the temporary index.
+	list := []string{"ls-files", "--stage", "-v", "-z"}
+	original := git(ctx, list, actual)
+	rebuilt := git(ctx, list, fresh)
+	if original.ExitCode != 0 || rebuilt.ExitCode != 0 || original.Stdout != rebuilt.Stdout {
+		return refused
+	}
+	return git(ctx, args, GitOptions{Env: fresh.Env})
+}
+
 func removeWorktree(ctx context.Context, git GitRun, directory string, options RemoveOptions, prediscovered []EmbeddedRepo, hasPrediscovered bool) (bool, error) {
 	if _, err := os.Lstat(directory); os.IsNotExist(err) {
 		pruned := git(ctx, []string{"worktree", "prune"}, GitOptions{})
@@ -369,6 +422,9 @@ func removeWorktree(ctx context.Context, git GitRun, directory string, options R
 		return false, err
 	}
 	if options.Spare && !options.Discard && holdsMore(ctx, git, directory) {
+		return false, nil
+	}
+	if !options.Discard && hasBlockingGitMarkers(directWorktreeGitDir(directory), true) {
 		return false, nil
 	}
 	var embedded []EmbeddedRepo
@@ -419,14 +475,22 @@ func removeWorktree(ctx context.Context, git GitRun, directory string, options R
 			return false, nil
 		}
 	}
-	args := []string{"worktree", "remove"}
+	var cfg []string
+	if !options.Discard {
+		cfg = worktreeRemovalConfig(ctx, directory)
+	}
+	args := slices.Concat(cfg, []string{"worktree", "remove"})
 	if options.Discard {
 		args = append(args, "--force", "--force")
 	} else if outerHasSubmodule {
 		args = append(args, "--force")
 	}
 	args = append(args, "--", directory)
-	result := git(ctx, args, GitOptions{})
+	// Git reports refusal reasons only via localized stderr.
+	result := git(ctx, args, GitOptions{Env: map[string]string{"LC_ALL": "C"}})
+	if !options.Discard && len(embedded) == 0 && result.ExitCode != 0 && strings.Contains(strings.ToLower(result.Stderr), "modified or untracked") {
+		result = retryStaleWorktree(ctx, git, directory, cfg, args, result)
+	}
 	if result.ExitCode == 0 {
 		return true, nil
 	}

@@ -486,7 +486,9 @@ func worktreeConfigArgs(ctx context.Context, cwd string) []string {
 			worktreeConfigCache.mu.RUnlock()
 		}
 	}
-	result := process.Run(ctx, []string{gitExecutable(nil), "config", "--get-regexp", `^core\.(autocrlf|eol)$`}, process.RunOptions{
+	// Let Git normalize boolean aliases (including off, no, 0 and an empty
+	// value) while preserving the non-boolean autocrlf=input and eol settings.
+	result := process.Run(ctx, []string{gitExecutable(nil), "config", "--null", "--type=bool-or-str", "--get-regexp", `^core\.(autocrlf|eol)$`}, process.RunOptions{
 		Directory: cwd,
 		ForThread: true,
 		Timeout:   5 * time.Second,
@@ -498,23 +500,21 @@ func worktreeConfigArgs(ctx context.Context, cwd string) []string {
 	var args []string
 	if result.ExitCode == 0 && result.Stdout != "" {
 		var autocrlf, eol string
-		for _, line := range strings.Split(result.Stdout, "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" {
-				continue
-			}
-			key, value, ok := strings.Cut(line, " ")
+		for entry := range strings.SplitSeq(result.Stdout, "\x00") {
+			key, value, ok := strings.Cut(entry, "\n")
 			if !ok {
 				continue
 			}
-			value = strings.ToLower(strings.TrimSpace(value))
+			value = strings.ToLower(value)
 			switch strings.ToLower(key) {
 			case "core.autocrlf":
+				autocrlf = ""
 				switch value {
 				case "true", "false", "input":
 					autocrlf = value
 				}
 			case "core.eol":
+				eol = ""
 				switch value {
 				case "lf", "crlf", "native":
 					eol = value
