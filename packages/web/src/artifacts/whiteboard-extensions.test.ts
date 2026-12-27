@@ -7,6 +7,7 @@ import { DouFlowEditor, type FlowDocument, type FlowSelection } from '@dou-ui/fl
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, test } from 'vitest'
 import { defineComponent, h, nextTick, ref } from 'vue'
+import WhiteboardBody from './WhiteboardBody.vue'
 import { whiteboardExtensions } from './whiteboard-extensions'
 
 const descriptors = new Map<string, PropertyDescriptor | undefined>()
@@ -51,6 +52,52 @@ test('every node the whiteboard editor can make passes the content check', () =>
   const whiteboard = extensions.find((extension) => extension.name === 'whiteboard')
   expect(whiteboard?.toolbarItems).toBeTypeOf('function')
   expect(whiteboard?.edgeToolbarItems).toBeTypeOf('function')
+})
+
+test('whiteboards start in hand mode and keep the select tool across re-renders', async () => {
+  stubBoxSizes()
+  const node = {
+    id: 'a',
+    type: 'shape',
+    x: 0,
+    y: 0,
+    width: 160,
+    height: 80,
+    data: { shape: 'rect' },
+  }
+  const props = {
+    projectId: 'project',
+    content: JSON.stringify({ version: 1, nodes: [node], edges: [] }),
+    readonly: false,
+  }
+  const wrapper = mount(WhiteboardBody, { props, attachTo: document.body })
+  const editor = wrapper.getComponent(DouFlowEditor)
+  async function dragNode() {
+    const start = { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 20, clientY: 20 }
+    const end = { ...start, clientX: 60, clientY: 36 }
+    await wrapper.get('.dou-whiteboard-node.is-shape').trigger('pointerdown', start)
+    await editor.trigger('pointermove', end)
+    await editor.trigger('pointerup', end)
+  }
+
+  try {
+    await nextTick()
+    expect(editor.attributes('data-board-tool')).toBe('hand')
+    const origin = editor.props('viewport')!
+    await dragNode()
+    expect(editor.props('viewport')).toMatchObject({ x: origin.x + 40, y: origin.y + 16 })
+    expect(editor.props('modelValue')?.nodes[0]).toMatchObject({ x: 0, y: 0 })
+
+    await wrapper.get('button[aria-label="选择"]').trigger('click')
+    await wrapper.setProps({ label: 'Updated board' })
+    expect(editor.attributes('data-board-tool')).toBe('select')
+    const viewport = editor.props('viewport')
+    await dragNode()
+    expect(editor.props('viewport')).toEqual(viewport)
+    expect(editor.props('modelValue')?.nodes[0]).toMatchObject({ x: 40, y: 16 })
+  } finally {
+    wrapper.unmount()
+  }
 })
 
 test('whiteboardExtensions renders shape/connector color styles and borderless state without affecting option nodes', async () => {
