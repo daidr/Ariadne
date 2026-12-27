@@ -69,9 +69,10 @@ export function selectedExcerpt(
   for (const control of body.querySelectorAll('button, .edited-mark')) {
     if (range.intersectsNode(control)) return
   }
-  const selected = selectionText(body, range, selection.toString())
-  const text = selected.trim()
-  if (!text) return
+  const text = selectionText(body, range, selection.toString()).trim()
+  // excerptRange indexes DOM text, not layout whitespace added by Selection.
+  const leading = range.toString().search(/\S/)
+  if (!text || leading < 0) return
   const cite =
     message.kind === 'relay' ? externalCites(message)[Number(id.split(':')[1] ?? 0)] : undefined
   const prefix = document.createRange()
@@ -84,7 +85,7 @@ export function selectedExcerpt(
     author: cite ? 'user' : message.author,
     text,
     note: '',
-    offset: prefix.toString().length + selected.length - selected.trimStart().length,
+    offset: prefix.toString().length + leading,
     editedAt: message.editedAt ?? 0,
   }
   // Keep the entire label even when the selection starts or ends inside it.

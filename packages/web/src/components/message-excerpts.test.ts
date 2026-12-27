@@ -182,6 +182,19 @@ test('selecting just the thread title locates the linked occurrence, not identic
   expect(excerptRange(el, excerpt, false)?.startContainer).toBe(start)
 })
 
+test('uses DOM whitespace for the offset when the selection starts before a repeated title', () => {
+  const el = row(source.id, '说明卡片布局： <a class="inline-ref"><span>卡</span>片布局</a>！')
+  const link = el.querySelector('a')!
+  const selection = select(link.previousSibling!, '说明卡片布局：'.length, link.lastChild!, 3)
+  vi.spyOn(selection, 'toString').mockReturnValue(' \n卡片布局')
+  const { excerpt } = selectedExcerpt(el, messages, selection)!
+  expect(excerpt.text).toBe('卡片布局')
+  expect(excerpt.offset).toBe('说明卡片布局： '.length)
+  expect(excerptRange(el, excerpt, false)?.startContainer).toBe(
+    link.querySelector('span')!.firstChild,
+  )
+})
+
 test('keeps plain text and real breaks even when a later thread has the same title', () => {
   const el = row(source.id, '<p>原文<br>卡片布局</p><p>详见<a class="inline-ref">卡片布局</a></p>')
   const p = el.querySelector('p')!
