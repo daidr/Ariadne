@@ -36,6 +36,17 @@ type delegationRepository struct {
 	Platform, Instance, Path string
 }
 
+// Issue keys use the repository identity captured at preview, never the
+// current settings at replay. Encode free text and tuples as distinct JSON
+// types so an arbitrary task cannot collide with a repository key.
+func (r delegationRepository) taskKey(task string) string {
+	if r.Platform == "" {
+		return encoded(task)
+	}
+	_, number, _ := strings.Cut(task, "#")
+	return encoded([4]string{r.Platform, r.Instance, r.Path, number})
+}
+
 type delegationPause struct {
 	Status, Summary string
 }
@@ -194,7 +205,7 @@ func (repo *Repository) RequestDelegation(ctx context.Context, project string, i
 			return err
 		}
 		to := targets[0].text("id")
-		existing, err := loadDelegations(ctx, tx.SQL(), "project_id=? AND target_id=? AND task_key=?", project, to, task)
+		existing, err := loadDelegations(ctx, tx.SQL(), "project_id=? AND target_id=? AND task_key=?", project, to, repository.taskKey(task))
 		if err != nil {
 			return err
 		}

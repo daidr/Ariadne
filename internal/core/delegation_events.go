@@ -1,6 +1,10 @@
 package core
 
-import "github.com/daidr/Ariadne/internal/eventstore"
+import (
+	"encoding/json"
+
+	"github.com/daidr/Ariadne/internal/eventstore"
+)
 
 func delegationMessage(id, conversation string) change {
 	return change{"message.posted", object{"messageId": id, "conversationId": conversation, "author": "coordinator", "kind": "chat", "content": ""}}
@@ -52,9 +56,15 @@ func delegationEvent(w *projectionWriter, e eventstore.Event, d object) {
 		w.run(`DELETE FROM project_delegations WHERE id=? AND project_id=? AND json_extract(snapshot,'$.status')='approval'`, d["attentionId"], e.ProjectID)
 		return
 	case "delegation.updated":
+		var snapshot delegationRecord
+		if err := json.Unmarshal([]byte(d.str("snapshot")), &snapshot); err != nil {
+			w.err = err
+			return
+		}
+		key := snapshot.Repository.taskKey(snapshot.Task)
 		w.run(`INSERT INTO project_delegations(id,project_id,target_id,task_key,thread_id,snapshot,changed_seq)
    VALUES (?,?,?,?,nullif(?,''),?,?) ON CONFLICT(id) DO UPDATE SET
-   thread_id=excluded.thread_id,snapshot=excluded.snapshot,changed_seq=excluded.changed_seq`, d["id"], e.ProjectID, d["targetId"], d["task"], d["threadId"], d["snapshot"], e.Seq)
+   thread_id=excluded.thread_id,snapshot=excluded.snapshot,changed_seq=excluded.changed_seq`, d["id"], e.ProjectID, d["targetId"], key, d["threadId"], d["snapshot"], e.Seq)
 	case "delegation.notified":
 	default:
 		return

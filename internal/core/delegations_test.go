@@ -490,3 +490,72 @@ func TestDelegationFailureSummarySentOnce(t *testing.T) {
 		t.Fatal("target lost local report")
 	}
 }
+
+func TestDelegationRetryUsesCanonicalIssue(t *testing.T) {
+	f := newDelegationTest(t)
+	original, err := f.repo.RequestDelegation(f.ctx, f.a.ID, f.request)
+	f.check(err)
+	f.check(f.repo.AnswerAttention(f.ctx, original.ID, object{"type": "confirm", "approved": false}))
+	f.setDestination("github", "git@github.com:EXAMPLE/Library.git", "")
+	_, err = f.repo.Store.DB().ExecContext(f.ctx, "PRAGMA user_version = 1")
+	f.check(err)
+	f.reopen()
+	before := f.seq()
+	f.request.Task = "Example/LIBRARY#589"
+	retry, err := f.repo.RequestDelegation(f.ctx, f.a.ID, f.request)
+	f.check(err)
+	if retry.ID != original.ID || retry.Status != "denied" || f.seq() != before {
+		t.Fatal("case-only retry asked again")
+	}
+	f.request.Task = "Example/LIBRARY#590"
+	other, err := f.repo.RequestDelegation(f.ctx, f.a.ID, f.request)
+	f.check(err)
+	if other.ID == original.ID || other.Status != "approval" {
+		t.Fatal("different issue reused decision")
+	}
+}
+
+func TestDelegationDoesNotReuseReleaseFromDifferentHost(t *testing.T) {
+	f := newDelegationTest(t)
+	for _, host := range []struct{ kind, instance, version string }{
+		{"github", "", "1.0.0"},
+		{"gitlab", "https://one.example.org", "2.0.0"},
+		{"gitlab", "https://two.example.org", "3.0.0"},
+	} {
+		f.setDestination(host.kind, "example/library", host.instance)
+		pending := f.pending(f.b)
+		preview, err := f.repo.RequestDelegation(f.ctx, f.a.ID, f.request)
+		f.check(err)
+		if preview.Status != "approval" || preview.Version != "" || f.pending(f.b) != pending {
+			t.Fatalf("reused a different repository's result: %+v", preview)
+		}
+		d := f.update(f.b, f.send(), "accepted", "", "")
+		f.update(f.b, d, "published", "Registry verified", host.version)
+		f.reopen()
+	}
+	f.setDestination("github", "https://github.com/example/library.git", "")
+	retry, err := f.repo.RequestDelegation(f.ctx, f.a.ID, f.request)
+	f.check(err)
+	if retry.Status != "published" || retry.Version != "1.0.0" {
+		t.Fatalf("lost original repository's result: %+v", retry)
+	}
+}
+
+func TestDelegationFreeTextKeyRemainsExact(t *testing.T) {
+	f := newDelegationTest(t)
+	f.request.Task = "Initial tool"
+	first, err := f.repo.RequestDelegation(f.ctx, f.a.ID, f.request)
+	f.check(err)
+	f.setDestination("gitlab", "example/library", "https://other.example.org")
+	again, err := f.repo.RequestDelegation(f.ctx, f.a.ID, f.request)
+	f.check(err)
+	if again.ID != first.ID {
+		t.Fatal("changed free-text identity")
+	}
+	f.request.Task = "initial tool"
+	other, err := f.repo.RequestDelegation(f.ctx, f.a.ID, f.request)
+	f.check(err)
+	if other.ID == first.ID {
+		t.Fatal("folded free-text case")
+	}
+}
