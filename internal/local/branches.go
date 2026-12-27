@@ -144,6 +144,23 @@ func ParseRawNumstat(output string) []sdk.ChangedFile {
 	}
 	return files
 }
+
+// Git status can report an unstaged modification solely because the cached
+// checkout size includes CRs that are no longer on disk. Ask diff to compare
+// content and modes, but never use it to dismiss staged or untracked paths.
+func onlyStaleStat(ctx context.Context, git GitRun, directory string, cfg []string, status sdk.ExecResult) bool {
+	if status.ExitCode != 0 || status.Stdout == "" {
+		return false
+	}
+	for entry := range strings.SplitSeq(strings.TrimSuffix(status.Stdout, "\x00"), "\x00") {
+		if !strings.HasPrefix(entry, " M ") {
+			return false
+		}
+	}
+	args := append(cfg, "--no-optional-locks", "diff", "--quiet", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--")
+	return git(ctx, args, GitOptions{Directory: directory}).ExitCode == 0
+}
+
 func ParseStatus(output string) []string {
 	paths := []string{}
 	fields := strings.Split(output, "\x00")
@@ -311,9 +328,10 @@ func BranchChanges(ctx context.Context, git GitRun, input BranchInput) (*sdk.Bra
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			statusArgs := append(worktreeConfigArgs(ctx, input.Worktree), "status", "--porcelain=v1", "-z", "--untracked-files=normal")
+			cfg := worktreeConfigArgs(ctx, input.Worktree)
+			statusArgs := append(cfg, "status", "--porcelain=v1", "-z", "--untracked-files=normal")
 			status := git(ctx, statusArgs, GitOptions{Directory: input.Worktree, Whole: true})
-			if status.ExitCode == 0 {
+			if status.ExitCode == 0 && !onlyStaleStat(ctx, git, input.Worktree, cfg, status) {
 				uncommitted = ParseStatus(status.Stdout)
 			}
 		}()
