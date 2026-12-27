@@ -6,6 +6,7 @@ import {
   ChevronDownIcon,
   ChevronLeftIcon,
   FolderCogIcon,
+  LayersIcon,
   LayoutGridIcon,
   MenuIcon,
   PanelLeftIcon,
@@ -459,7 +460,7 @@ function handleOpenPulse() {
           :title="t('nav.openProjectPanel')"
           @click="showWorkspace('side')"
         >
-          <PanelRightIcon aria-hidden="true" />
+          <LayersIcon aria-hidden="true" />
         </DouButton>
         <DouButton
           v-else-if="isMedium && hasSidePane && !railActions"
