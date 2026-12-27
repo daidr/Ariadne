@@ -6,6 +6,7 @@ import {
   ChevronLeftIcon,
   FolderCogIcon,
   FolderIcon,
+  LayersIcon,
   LayoutGridIcon,
   MenuIcon,
   PanelLeftIcon,
@@ -84,6 +85,7 @@ const sideActive = computed(() =>
   isNarrow.value ? atSide.value : isMedium.value && !props.sideCollapsed,
 )
 
+const sideIcon = computed(() => (isNarrow.value ? LayersIcon : PanelRightIcon))
 const sideLabel = computed(() => {
   if (isNarrow.value) return t(atSide.value ? 'nav.backToCoordinator' : 'nav.openProjectPanel')
   return t(props.sideCollapsed ? 'nav.expandProjectPanel' : 'nav.collapseProjectPanel')
@@ -266,7 +268,7 @@ watch(
               @click="handleToggleSide"
             >
               <template #leading>
-                <PanelRightIcon aria-hidden="true" />
+                <component :is="sideIcon" aria-hidden="true" />
               </template>
               <span class="duo-rail-menu-label">{{ sideLabel }}</span>
             </DouButton>
@@ -381,7 +383,7 @@ watch(
         data-duo-rail-side
         @click="handleToggleSide"
       >
-        <PanelRightIcon aria-hidden="true" />
+        <component :is="sideIcon" aria-hidden="true" />
       </DouButton>
 
       <DouButton

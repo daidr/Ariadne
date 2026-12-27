@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import type { ProjectView } from '@ariadne/core'
+import { LayersIcon, PanelRightIcon } from '@dou-ui/icons'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { DouConfigProvider } from 'dou-ui'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -241,7 +242,8 @@ describe('WorkspaceHeader', () => {
     expect(headerBack().attributes('aria-label')).toBe('返回项目列表')
     expect(wrapper.find('.header-logo').exists()).toBe(false)
     expect(wrapper.get('.header-title').text()).toBe('Mobile')
-    expect(wrapper.find('.header-actions [aria-label="打开项目面板"]').exists()).toBe(true)
+    const panel = wrapper.get('.header-actions [aria-label="打开项目面板"]')
+    expect(panel.findComponent(LayersIcon).exists()).toBe(true)
     expect(wrapper.find('button[aria-label="设置"]').exists()).toBe(false)
     await wrapper.get('[data-logo-menu-trigger]').trigger('click')
     await flushPromises()
@@ -350,7 +352,7 @@ describe('WorkspaceHeader', () => {
     })
 
     const sideBtn = wrapper.find<HTMLButtonElement>('button[aria-label="收起项目面板"]')
-    expect(sideBtn.exists()).toBe(true)
+    expect(sideBtn.findComponent(PanelRightIcon).exists()).toBe(true)
     expect(sideBtn.attributes('aria-expanded')).toBe('true')
 
     await sideBtn.trigger('click')
@@ -359,7 +361,7 @@ describe('WorkspaceHeader', () => {
     expect(sideCollapsed.value).toBe(true)
 
     const expandBtn = wrapper.find<HTMLButtonElement>('button[aria-label="展开项目面板"]')
-    expect(expandBtn.exists()).toBe(true)
+    expect(expandBtn.findComponent(PanelRightIcon).exists()).toBe(true)
     expect(expandBtn.attributes('aria-expanded')).toBe('false')
   })
 

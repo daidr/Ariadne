@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import type { ProjectView } from '@ariadne/core'
+import { LayersIcon, PanelRightIcon } from '@dou-ui/icons'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { DouConfigProvider } from 'dou-ui'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -474,6 +475,33 @@ describe('DuoSafeAreaRail', () => {
     }
     expect(bounds).toHaveBeenCalledTimes(3)
     expect(button.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  test('uses the same panel icon in the rail and menu until the layout changes', async () => {
+    const { wrapper, layoutMode } = mountRail({ layoutMode: 'narrow' })
+    const side = () => wrapper.get('[data-duo-rail-side]')
+    for (const [mode, icon] of [
+      ['narrow', LayersIcon],
+      ['medium', PanelRightIcon],
+    ] as const) {
+      layoutMode.value = mode
+      await nextTick()
+      expect(side().findComponent(icon).exists()).toBe(true)
+      await side().trigger('click')
+      expect(side().findComponent(icon).exists()).toBe(true)
+
+      await wrapper.get('[data-duo-rail-menu]').trigger('click')
+      await flushPromises()
+      const item = wrapper
+        .findAllComponents(icon)
+        .map((entry) => entry.element.closest('button[role="menuitem"]'))
+        .find(Boolean)
+      expect(item?.textContent?.trim()).toBe(side().attributes('aria-label'))
+      await wrapper.get('[data-duo-rail-menu]').trigger('click')
+    }
+    layoutMode.value = 'wide'
+    await nextTick()
+    expect(wrapper.find('[data-duo-rail-side]').exists()).toBe(false)
   })
 
   test('navigates between side, coordinator and projects in narrow folded layout', async () => {
