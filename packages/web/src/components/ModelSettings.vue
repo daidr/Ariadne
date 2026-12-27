@@ -87,7 +87,7 @@ import {
 import { modelLabels } from '../model-label'
 import { resolveWorkspaceLayout, type WorkspaceLayoutMode } from '../workspace-layout'
 
-const props = defineProps<{ layoutMode?: WorkspaceLayoutMode }>()
+const props = defineProps<{ layoutMode?: WorkspaceLayoutMode; duoRailVisible?: boolean }>()
 const open = defineModel<boolean>('open', { default: false })
 const breakpoints = useBreakpoints()
 const mode = computed<WorkspaceLayoutMode>(
@@ -1477,7 +1477,7 @@ async function saveModels(): Promise<boolean> {
         <UpdatesSettings v-if="open && tab === 'updates'" />
       </DouTabPanel>
     </DouTabs>
-    <template #footer="{ close }">
+    <template v-if="showSaveFooter || !fullscreen || !duoRailVisible" #footer="{ close }">
       <DouButton v-if="!showSaveFooter" @click="close">{{ t('view.close') }}</DouButton>
       <template v-else>
         <DouButton variant="ghost" @click="discardAndClose">{{ t('settings.cancel') }}</DouButton>

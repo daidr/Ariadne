@@ -53,7 +53,7 @@ import { resolveWorkspaceLayout, type WorkspaceLayoutMode } from '../workspace-l
  * it was.
  */
 
-const props = defineProps<{ layoutMode?: WorkspaceLayoutMode }>()
+const props = defineProps<{ layoutMode?: WorkspaceLayoutMode; duoRailVisible?: boolean }>()
 const breakpoints = useBreakpoints()
 const mode = computed<WorkspaceLayoutMode>(
   () => props.layoutMode ?? resolveWorkspaceLayout(breakpoints),
@@ -714,7 +714,7 @@ async function save() {
       </DouTabs>
       <DouAlert v-if="error" tone="danger" class="project-error">{{ error }}</DouAlert>
     </div>
-    <template #footer="{ close }">
+    <template v-if="showSaveFooter || !fullscreen || !duoRailVisible" #footer="{ close }">
       <DouButton v-if="!showSaveFooter" @click="close">{{ t('view.close') }}</DouButton>
       <template v-else>
         <DouButton variant="ghost" @click="discardAndClose">{{ t('settings.cancel') }}</DouButton>
