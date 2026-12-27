@@ -456,6 +456,19 @@ func (reader Reader) GetConversationSnapshot(ctx context.Context, id string, cur
 		if err != nil {
 			return err
 		}
+		if conv.Role == "coordinator" {
+			active, err := loadDelegations(ctx, tx, `(project_id=?1 OR target_id=?1) AND json_extract(snapshot,'$.status') IN ('sent','accepted','progress','blocked') ORDER BY id`, conv.ProjectID)
+			if err != nil {
+				return err
+			}
+			if len(active) > 0 {
+				groups := make([]object, 0, len(active))
+				for _, d := range active {
+					groups = append(groups, d.steps(conv.ProjectID))
+				}
+				todo["delegations"] = groups
+			}
+		}
 		readThrough := ""
 		if conv.Role == "coordinator" && cursor.Since == nil && cursor.Before == nil {
 			readThrough, err = lastReadMessage(ctx, tx, id)

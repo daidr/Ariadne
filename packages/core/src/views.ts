@@ -1,7 +1,7 @@
 import type { LocalizedMessage } from '@ariadne/i18n'
 import type { PlanPreview } from './plan'
 import type { ProjectDetected, ProjectSettings } from './project-settings'
-import type { AskBlock, BlockAnswer, ShowBlock } from './blocks'
+import type { AskBlock, BlockAnswer, ShowBlock, StepsBlock, StepStatus } from './blocks'
 import type {
   Attachment,
   CitedMessage,
@@ -451,9 +451,12 @@ export interface MemoryView {
   updatedAt: number
 }
 
+export type DelegationPlan = StepsBlock<StepStatus | 'waiting'>
+
 export interface TodoView {
   conversationId: string
   items: TodoItem[]
+  delegations?: DelegationPlan[]
   updatedAt: number
   position?: TodoPosition
 }

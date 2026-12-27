@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ShowBlock, StepStatus as BlockStepStatus } from '@ariadne/core'
-import { DouSteps, DouText, type StepItem, type StepStatus } from 'dou-ui'
+import { DouLink, DouSteps, DouText, type StepItem, type StepStatus } from 'dou-ui'
 import { computed, defineAsyncComponent } from 'vue'
 import ConnectorCard from './ConnectorCard.vue'
 import ThreadCard from './ThreadCard.vue'
@@ -36,7 +36,17 @@ const steps = computed<StepItem[]>(() =>
     <DouText v-if="block.title" weight="medium" size="sm">{{ block.title }}</DouText>
     <ShowTable v-if="block.type === 'table'" :block="block" />
     <ShowChart v-else-if="block.type === 'chart'" :block="block" />
-    <DouSteps v-else :items="steps" direction="vertical" size="sm" />
+    <DouSteps v-else :items="steps" direction="vertical" size="sm">
+      <template #description="{ item }">
+        <DouLink
+          v-if="item.description && /^https:\/\/\S+$/i.test(item.description)"
+          :href="item.description"
+          external
+          >{{ item.description }}</DouLink
+        >
+        <template v-else>{{ item.description }}</template>
+      </template>
+    </DouSteps>
   </div>
 </template>
 

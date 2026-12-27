@@ -275,6 +275,19 @@ CREATE TABLE plan_revisions (
       created_at INTEGER NOT NULL
     );
 
+CREATE TABLE project_delegations (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  task_key TEXT NOT NULL,
+  thread_id TEXT,
+  snapshot TEXT NOT NULL,
+  changed_seq INTEGER NOT NULL,
+  UNIQUE(project_id, target_id, task_key)
+);
+CREATE INDEX project_delegations_target ON project_delegations(target_id, changed_seq);
+CREATE INDEX project_delegations_thread ON project_delegations(thread_id) WHERE thread_id IS NOT NULL;
+
 CREATE TABLE projects (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,

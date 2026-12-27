@@ -83,6 +83,8 @@ message TodoView {
   repeated TodoItem items = 2;
   int64 updated_at = 3 [jstype = JS_NUMBER];
   optional TodoPosition position = 4;
+  // Active project handoffs, independent of model-written checklist updates.
+  repeated StepsBlock delegations = 5;
 }
 
 // Structured UI blocks

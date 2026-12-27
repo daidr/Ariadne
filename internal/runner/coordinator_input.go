@@ -45,6 +45,7 @@ func (turn *turn) trackCoordinatorInput(entries []transcript.Entry) {
 		case "message":
 			message, _ := entry["message"].(*core.MessageView)
 			if message != nil && message.Author == "user" {
+				turn.directUserMessage = true
 				turn.userSpoke = true
 				turn.directUserInput = true
 				independent = true

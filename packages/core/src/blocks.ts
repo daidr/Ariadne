@@ -116,10 +116,10 @@ export const STEP_STATUSES = ['done', 'current', 'pending', 'failed'] as const
 
 export type StepStatus = (typeof STEP_STATUSES)[number]
 
-export interface StepsBlock {
+export interface StepsBlock<Status extends string = StepStatus> {
   type: 'steps'
   title: string | null
-  items: { title: string; description: string | null; status: StepStatus }[]
+  items: { title: string; description: string | null; status: Status }[]
 }
 
 /** An entry to one of the project's threads, drawn with its stage as it is now. */

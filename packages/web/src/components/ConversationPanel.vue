@@ -75,6 +75,7 @@ import { excerptTarget, revealExcerpt, sourceChanged } from './message-excerpts'
 import { commonEmojis, shownReactions } from './reactions'
 import { clockText, t, tm } from '../i18n'
 import { placeTodo, todoPlan } from './todo'
+import DelegationTodo from './DelegationTodo.vue'
 import { isInlineImage, shownAttachments, useAttachments } from './attachments'
 import {
   composerFor,
@@ -466,6 +467,7 @@ function pickModel(value: string | number | undefined) {
     // Ignore malformed choice values.
   }
 }
+const delegations = computed(() => view.value.todo?.delegations ?? [])
 const todo = computed(() => todoPlan(view.value.todo, working.value))
 // New input is waiting for a free slot.
 const queued = computed(() => !working.value && (view.value.conversation?.pendingSeq ?? 0) > 0)
@@ -699,7 +701,7 @@ const entries = computed(() => [
   ...groupArtifactNotices(
     placeTodo(
       shown.value.items,
-      view.value.todo,
+      delegations.value.length ? null : view.value.todo,
       view.value.more ? view.value.messages[0] : undefined,
     ),
   ),
@@ -1747,6 +1749,13 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
         data-message-input
         @keydown="onInputKeydown"
       >
+        <DelegationTodo
+          v-if="delegations.length"
+          :key="conversationId ?? undefined"
+          :groups="delegations"
+          :todo="todo"
+          :live="working"
+        />
         <ConversationBar
           v-if="conversationId && showCapsules"
           :key="conversationId"

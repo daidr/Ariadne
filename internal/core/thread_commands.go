@@ -41,6 +41,9 @@ func (repo *Repository) mutateThread(ctx context.Context, threadID string, mutat
 		if err := appendChanges(tx, current.ProjectID, changes); err != nil {
 			return err
 		}
+		if err := syncDelegatedThread(ctx, tx, current, changes); err != nil {
+			return err
+		}
 		rows, err = records(ctx, tx.SQL(), threadSelect+" WHERE t.id = ?", threadID)
 		if err != nil {
 			return err
