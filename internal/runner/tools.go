@@ -220,6 +220,7 @@ func (turn *turn) tools(ctx context.Context, project core.ProjectView) []tool {
 		specs = append(specs, turn.artifactTools()...)
 		specs = append(specs, turn.threadManagementTools(true)...)
 		specs = append(specs, turn.coordinatorTools()...)
+		specs = append(specs, turn.delegationTools()...)
 		specs = append(specs,
 			specification("create_thread", "Create a discussion thread and send its initial brief. Returns a JSON object with threadId and stage. Wait for this result before using threadId in message_thread, post_ui, or thread links.",
 				args{"title": field("string"), "brief": field("string"), "nodeId": args{"type": "string", "description": "Optional existing plan node ID returned by update_plan (ids) or read_plan. If you are adding a new node, wait for update_plan to return its nodeId first."}, "branch": field("string"), "model": field("string"), "userMessages": userMessagesField("brief")}, []string{"title", "brief"}, turn.createThread),

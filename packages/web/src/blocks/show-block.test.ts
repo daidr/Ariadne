@@ -83,6 +83,8 @@ describe('ShowBlock', () => {
       title: '发布进度',
       items: [
         { title: '构建', description: null, status: 'done' },
+        { title: '合并', description: 'https://example.org/library/pull/42', status: 'done' },
+        { title: '发布', description: 'javascript:alert(1)', status: 'pending' },
         { title: '验收', description: null, status: 'current' },
       ],
     }
@@ -91,6 +93,10 @@ describe('ShowBlock', () => {
     expect(wrapper.text()).toContain('发布进度')
     expect(wrapper.text()).toContain('构建')
     expect(wrapper.text()).toContain('验收')
+    expect(wrapper.findAll('a').map((link) => link.attributes('href'))).toEqual([
+      'https://example.org/library/pull/42',
+    ])
+    expect(wrapper.text()).toContain('javascript:alert(1)')
     wrapper.unmount()
   })
 })

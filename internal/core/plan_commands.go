@@ -366,7 +366,10 @@ func (repo *Repository) AnswerAttention(ctx context.Context, id string, input an
 		if w.err != nil {
 			return w.err
 		}
-		return appendChanges(tx, projectID, append(resumed, changes...))
+		if err := appendChanges(tx, projectID, append(resumed, changes...)); err != nil {
+			return err
+		}
+		return answerDelegation(ctx, tx, projectID, id, answer.yes("approved"))
 	})
 }
 func (repo *Repository) WithdrawAttention(ctx context.Context, conversationID, id, reason string) error {

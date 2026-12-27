@@ -30,6 +30,7 @@ import type {
   SentLineComment,
   ShowBlock,
   StepStatus,
+  StepsBlock,
   ThreadPullRequest,
   ThreadReference,
   ThreadStage,
@@ -75,6 +76,7 @@ import type {
   ReviewRoundView as ProtoReviewRoundView,
   SentLineComment as ProtoSentLineComment,
   ShowBlock as ProtoShowBlock,
+  StepsBlock as ProtoStepsBlock,
   SkillView as ProtoSkillView,
   ThreadView as ProtoThreadView,
   TodoView as ProtoTodoView,
@@ -347,6 +349,18 @@ export function fromProtoConversationView(c: ProtoConversationView): Conversatio
   }
 }
 
+function fromProtoSteps<S extends string = StepStatus>(s: ProtoStepsBlock): StepsBlock<S> {
+  return {
+    type: 'steps',
+    title: s.title ?? null,
+    items: s.items.map((item) => ({
+      title: item.title,
+      description: item.description ?? null,
+      status: item.status as S,
+    })),
+  }
+}
+
 export function fromProtoTodoView(t?: ProtoTodoView): TodoView {
   if (!t) {
     return { conversationId: '', items: [], updatedAt: 0 }
@@ -365,6 +379,8 @@ export function fromProtoTodoView(t?: ProtoTodoView): TodoView {
     }),
     updatedAt: Number(t.updatedAt),
   }
+  if (t.delegations?.length)
+    out.delegations = t.delegations.map(fromProtoSteps<StepStatus | 'waiting'>)
   if (t.position) {
     out.position = {
       at: Number(t.position.at),
@@ -565,18 +581,8 @@ function fromProtoShowBlock(b: ProtoShowBlock): ShowBlock | null {
         horizontal: c.horizontal,
       }
     }
-    case 'steps': {
-      const s = b.block.value
-      return {
-        type: 'steps',
-        title: s.title ?? null,
-        items: s.items.map((item) => ({
-          title: item.title,
-          description: item.description ?? null,
-          status: item.status as StepStatus,
-        })),
-      }
-    }
+    case 'steps':
+      return fromProtoSteps(b.block.value)
     case 'thread':
       return { type: 'thread', threadId: b.block.value.threadId }
     case 'connector': {

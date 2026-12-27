@@ -82,6 +82,7 @@ type turn struct {
 	handledBefore         int64
 	userSpoke             bool
 	directUserInput       bool
+	directUserMessage     bool
 	mergeRequestID        string
 	quiet                 bool
 	quietThreads          map[string]bool

@@ -826,6 +826,8 @@ export interface EventMap {
     asks: string[]
   }
   'todo.updated': { conversationId: string; items: TodoItem[]; position?: Partial<TodoPosition> }
+  'delegation.updated': { id: string; targetId: string; task: string; snapshot: string }
+  'delegation.notified': { messageId: string; wake: boolean }
   /**
    * A standing preference or fact of the project ("write in Chinese", "the API lives in
    * packages/server"), saved or changed. Every conversation of the project sees them.

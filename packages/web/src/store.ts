@@ -2056,6 +2056,7 @@ export function partsOf(type: AnyStoredEvent['type']): readonly Part[] {
     // What a turn does while it runs; its threads' stages on the plan stay as they are.
     case 'research':
     case 'search':
+    case 'delegation':
     case 'todo':
     case 'conversation':
     case 'notice':
@@ -2132,6 +2133,7 @@ export function touchedConversationsOf(
   }
   const conversationId = typeof data?.conversationId === 'string' ? data.conversationId : null
   const group = event.type.split('.')[0]
+  if (group === 'delegation' && coordinatorId) return [coordinatorId]
   if (event.type === 'message.posted') {
     const ids = conversationId ? [conversationId] : []
     if (Array.isArray(data?.cites)) {
