@@ -25,6 +25,33 @@ export function sourceChanged(excerpt: MessageExcerpt, source: MessageView | und
   return !!source && (source.editedAt ?? 0) !== excerpt.editedAt
 }
 
+// Chromium can serialize the status icon before a thread title as a newline.
+// Locate those joins by character position, not title (which may repeat). Keep
+// the browser's whitespace everywhere else, including paragraph and table breaks.
+function selectionText(body: Element, range: Range, selected: string) {
+  if (!selected.includes('\n') || !body.querySelector('.inline-ref')) return selected
+  const fragment = range.cloneContents()
+  if (fragment.textContent?.replace(/\s/g, '') !== selected.replace(/\s/g, '')) return selected
+  const nodes = document.createTreeWalker(fragment, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
+  const joins = new Set<number>()
+  let count = 0
+  let lineStart = 0
+  for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+    if (node instanceof Element) {
+      if (node.matches('br, p, li, th, td, h1, h2, h3, h4, h5, h6')) lineStart = count
+      if (count > lineStart && node.matches('.inline-ref')) joins.add(count)
+    } else {
+      count += node.textContent!.replace(/\s/g, '').length
+    }
+  }
+  let position = 0
+  return selected.replace(/\S+|\n/g, (run) => {
+    if (run === '\n') return joins.has(position) ? '' : run
+    position += run.length
+    return run
+  })
+}
+
 /** Both ends must belong to a single committed message body in this pane. */
 export function selectedExcerpt(
   viewport: HTMLElement,
@@ -42,9 +69,10 @@ export function selectedExcerpt(
   for (const control of body.querySelectorAll('button, .edited-mark')) {
     if (range.intersectsNode(control)) return
   }
-  const selected = selection.toString()
-  const text = selected.trim()
-  if (!text) return
+  const text = selectionText(body, range, selection.toString()).trim()
+  // excerptRange indexes DOM text, not layout whitespace added by Selection.
+  const leading = range.toString().search(/\S/)
+  if (!text || leading < 0) return
   const cite =
     message.kind === 'relay' ? externalCites(message)[Number(id.split(':')[1] ?? 0)] : undefined
   const prefix = document.createRange()
@@ -57,7 +85,7 @@ export function selectedExcerpt(
     author: cite ? 'user' : message.author,
     text,
     note: '',
-    offset: prefix.toString().length + selected.length - selected.trimStart().length,
+    offset: prefix.toString().length + leading,
     editedAt: message.editedAt ?? 0,
   }
   // Keep the entire label even when the selection starts or ends inside it.
