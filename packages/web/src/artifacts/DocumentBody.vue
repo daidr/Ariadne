@@ -83,7 +83,7 @@ const blocks = [
       languages: documentCodeLanguages,
     },
   }),
-  whiteboardBlock({ upload, commentable: true }),
+  whiteboardBlock({ upload, commentable: true, defaultTool: 'hand' }),
   pendingDocumentBlock,
   askDocumentBlock,
   createRefDocumentBlock({

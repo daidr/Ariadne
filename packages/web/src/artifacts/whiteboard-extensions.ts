@@ -5,8 +5,7 @@ import {
   type FlowExtensionContext,
   type FlowNode,
 } from '@dou-ui/flow'
-import { whiteboardKit, type WhiteboardTool, type WhiteboardUpload } from '@dou-ui/flow/whiteboard'
-import { ref } from 'vue'
+import { whiteboardKit, type WhiteboardUpload } from '@dou-ui/flow/whiteboard'
 import { createDecisionGroupNode } from './decision-group-node'
 import { createOptionNode } from './option-node'
 import { pendingNode } from './pending-node'
@@ -47,5 +46,5 @@ export function whiteboardExtensions(upload?: WhiteboardUpload) {
       ? { ...extension, nodeTypes: [createDecisionGroupNode(getDoc)] }
       : extension,
   )
-  return [kit, whiteboardKit({ upload, tool: ref<WhiteboardTool>('hand') }), options]
+  return [kit, whiteboardKit({ upload, defaultTool: 'hand' }), options]
 }
