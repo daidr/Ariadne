@@ -183,7 +183,8 @@ func TestPostMessageWithRenderedExcerpts(t *testing.T) {
 	source, err := repo.PostMessage(ctx, project.ID, core.MessageInput{
 		ConversationID: thread.ID, Author: "thread",
 		Content: "今天开始\n发布新版。参见 " + pr + " 的**更新**，处理 " + issue + "。\n\n" +
-			"See\n**details** here. Run\n`go test` now.\n\n请在\n**今天**完成。\n\n第一\n步是\n检查\n**版本**。",
+			"See\n**details** here. Run\n`go test` now.\n\n请在\n**今天**完成。\n\n第一\n步是\n检查\n**版本**。\n\n" +
+			"请先看[卡片布局](thread:" + thread.ID + ")，再看 [窄屏验证](thread:" + thread.ID + ") 的结果。",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -207,6 +208,10 @@ func TestPostMessageWithRenderedExcerpts(t *testing.T) {
 		{"Run go test now", nil, false},
 		{"请在 今天完成", nil, false},
 		{"第一步是检查 版本", nil, false},
+		{"请先看卡片布局，再看 窄屏验证 的结果。", nil, false},
+		{"卡片布局", nil, false},
+		{"请先看伪造标题，再看 窄屏验证 的结果。", nil, true},
+		{"请先看卡片布局，再看窄屏验证的结果。", nil, true},
 		{"Seedetails here", nil, true},
 		{"Rungo test now", nil, true},
 		{"参见 #472 的更新，处理 #31。", map[string]string{pr: "#472", issue: "#31"}, false},

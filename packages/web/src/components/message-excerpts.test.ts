@@ -149,6 +149,49 @@ test('captures a selection across formatted runs and finds the same occurrence',
   expect(excerptRange(el, picked.excerpt, true)).toBeUndefined()
 })
 
+test('quotes across thread icons without copying layout breaks or losing real line breaks', () => {
+  const link = '<a class="inline-ref"><span><span role="img"></span>卡</span>片布局</a>'
+  const el = row(
+    source.id,
+    `<p>前文。请先看${link}，再看 ${link} 的结果。</p><p>${link}<br>${link}</p>`,
+  )
+  const start = el.querySelector('p')!.firstChild!
+  const end = el.querySelectorAll('a')[3]!.lastChild!
+  const selection = select(start, 3, end, 2)
+  // Chromium inserts a newline before the first letter beside each status icon.
+  vi.spyOn(selection, 'toString').mockReturnValue(
+    '请先看\n卡片布局，再看 \n卡片布局 的结果。\n\n卡片布局\n卡片布',
+  )
+  const { excerpt } = selectedExcerpt(el, messages, selection)!
+  expect(excerpt.text).toBe('请先看卡片布局，再看 卡片布局 的结果。\n\n卡片布局\n卡片布')
+  expect(excerpt.offset).toBe(3)
+  expect(excerpt.linkLabels).toBeUndefined()
+  const range = excerptRange(el, excerpt, false)!
+  expect(range.startContainer).toBe(start)
+  expect(range.endContainer).toBe(end)
+  expect(range.endOffset).toBe(2)
+})
+
+test('selecting just the thread title locates the linked occurrence, not identical prose', () => {
+  const el = row(source.id, '卡片布局：<a class="inline-ref"><span>卡</span>片布局</a>。')
+  const link = el.querySelector('a')!
+  const start = link.querySelector('span')!.firstChild!
+  const selection = select(start, 0, link.lastChild!, 3)
+  const { excerpt } = selectedExcerpt(el, messages, selection)!
+  expect(excerpt.text).toBe('卡片布局')
+  expect(excerptRange(el, excerpt, false)?.startContainer).toBe(start)
+})
+
+test('keeps plain text and real breaks even when a later thread has the same title', () => {
+  const el = row(source.id, '<p>原文<br>卡片布局</p><p>详见<a class="inline-ref">卡片布局</a></p>')
+  const p = el.querySelector('p')!
+  const selection = select(p.firstChild!, 0, p.lastChild!, 4)
+  vi.spyOn(selection, 'toString').mockReturnValue('原文\n卡片布局')
+  const { excerpt } = selectedExcerpt(el, messages, selection)!
+  expect(excerpt.text).toBe('原文\n卡片布局')
+  expect(excerptRange(el, excerpt, false)?.endContainer).toBe(p.lastChild)
+})
+
 test('only shortened links touched by the selection supply their URL and complete label', () => {
   const pr = 'https://github.com/daidr/dou-ui/pull/472'
   const issue = 'https://github.com/daidr/dou-ui/issues/31'
