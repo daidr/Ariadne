@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { mount } from '@vue/test-utils'
 import type { FormBlock, MessageView } from '@ariadne/core'
-import { expect, test } from 'vitest'
+import { expect, onTestFinished, test } from 'vitest'
 import { h, nextTick } from 'vue'
 import AskBlock from '../blocks/AskBlock.vue'
 import { askDraftsKey, type AskDraft } from '../blocks/ask-drafts'
@@ -168,7 +168,7 @@ const makeLongEntry = (id: string): ConversationEntryLike => ({
   pending: false,
 })
 
-test('keeps unmeasured top offsets stable when column width changes and ResizeObserver reflows visible items', async () => {
+function mockResizeObservers() {
   const observers: { cb: ResizeObserverCallback; targets: Set<Element> }[] = []
   const OriginalResizeObserver = globalThis.ResizeObserver
   class MockResizeObserver implements ResizeObserver {
@@ -188,7 +188,54 @@ test('keeps unmeasured top offsets stable when column width changes and ResizeOb
     }
   }
   globalThis.ResizeObserver = MockResizeObserver
+  onTestFinished(() => {
+    globalThis.ResizeObserver = OriginalResizeObserver
+  })
+  return observers
+}
 
+test('keeps a partially visible todo row still as a lower delegation expands and collapses', async () => {
+  const observers = mockResizeObservers()
+  const items = [{ id: 'todo' }, ...Array.from({ length: 12 }, (_, i) => ({ id: `later-${i}` }))]
+  const wrapper = mount(ConversationLog, {
+    props: { items, loadingEarlier: false, estimateSize: 200 },
+    attachTo: document.body,
+    slots: { default: ({ item }: { item: { id: string } }) => h('span', item.id) },
+  })
+  try {
+    const viewport = wrapper.get<HTMLElement>('[role="log"]')
+    Object.defineProperty(viewport.element, 'clientHeight', { value: 600 })
+    Object.defineProperty(viewport.element, 'scrollHeight', { value: 2600 })
+    const target = wrapper.get('[data-index="0"]').element
+    const observer = observers.find((obs) => obs.targets.has(target))!
+    async function resizeTodo(blockSize: number) {
+      observer.cb(
+        [{ target, borderBoxSize: [{ blockSize }] } as unknown as ResizeObserverEntry],
+        {} as ResizeObserver,
+      )
+      await nextTick()
+    }
+    await resizeTodo(215)
+    viewport.element.scrollTop = 128
+    await viewport.trigger('scroll')
+    void wrapper.vm.holdPosition()
+    await resizeTodo(275)
+    expect(viewport.element.scrollTop).toBe(128)
+    await resizeTodo(215)
+    expect(viewport.element.scrollTop).toBe(128)
+
+    // Once the entire row is above the viewport, growth must shift the following messages.
+    viewport.element.scrollTop = 300
+    await viewport.trigger('scroll')
+    await resizeTodo(275)
+    expect(viewport.element.scrollTop).toBe(360)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('keeps unmeasured top offsets stable when column width changes and ResizeObserver reflows visible items', async () => {
+  const observers = mockResizeObservers()
   const items = Array.from({ length: 80 }, (_, index) => makeLongEntry(`message-${index}`))
   let width = 760
   const estimateSize = createConversationSizeEstimator<ConversationEntryLike>({
@@ -301,6 +348,5 @@ test('keeps unmeasured top offsets stable when column width changes and ResizeOb
     expect(viewport.element.scrollTop - beforePrepend).toBe(expectedEstimate360)
   } finally {
     wrapper.unmount()
-    globalThis.ResizeObserver = OriginalResizeObserver
   }
 })
