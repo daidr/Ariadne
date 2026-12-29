@@ -451,7 +451,7 @@ export interface MemoryView {
   updatedAt: number
 }
 
-export type DelegationPlan = StepsBlock<StepStatus | 'waiting'>
+export type DelegationPlan = StepsBlock<StepStatus | 'waiting'> & { id: string }
 
 export interface TodoView {
   conversationId: string

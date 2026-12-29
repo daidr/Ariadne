@@ -467,7 +467,6 @@ function pickModel(value: string | number | undefined) {
     // Ignore malformed choice values.
   }
 }
-const delegations = computed(() => view.value.todo?.delegations ?? [])
 const todo = computed(() => todoPlan(view.value.todo, working.value))
 // New input is waiting for a free slot.
 const queued = computed(() => !working.value && (view.value.conversation?.pendingSeq ?? 0) > 0)
@@ -701,7 +700,7 @@ const entries = computed(() => [
   ...groupArtifactNotices(
     placeTodo(
       shown.value.items,
-      delegations.value.length ? null : view.value.todo,
+      view.value.todo,
       view.value.more ? view.value.messages[0] : undefined,
     ),
   ),
@@ -1249,12 +1248,21 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
         />
         <DouChatPlan
           v-else-if="'todo' in item"
-          class="reading-width"
+          class="todo-plan reading-width"
           :items="todo"
           :title="t('todo.title')"
           :show-header="false"
           :live="working"
-        />
+        >
+          <template #item="{ index }">
+            <DelegationTodo
+              v-if="todo[index]?.delegation"
+              v-model="openRelays"
+              :group="todo[index].delegation"
+              @change="list?.holdPosition()"
+            />
+          </template>
+        </DouChatPlan>
         <DouCollapse
           v-else-if="'artifactNotices' in item"
           v-model="openRelays"
@@ -1749,13 +1757,6 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
         data-message-input
         @keydown="onInputKeydown"
       >
-        <DelegationTodo
-          v-if="delegations.length"
-          :key="conversationId ?? undefined"
-          :groups="delegations"
-          :todo="todo"
-          :live="working"
-        />
         <ConversationBar
           v-if="conversationId && showCapsules"
           :key="conversationId"
@@ -2042,6 +2043,15 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
 .reading-width {
   box-sizing: border-box;
   max-inline-size: var(--conversation-reading-width);
+}
+
+/* The disclosure arrow occupies the same column as an ordinary task's status. */
+.todo-plan :deep(.dou-chat-plan__mark:has(+ .dou-chat-plan__text > .delegation-todo)) {
+  display: none;
+}
+
+.todo-plan :deep(.dou-chat-plan__text:has(> .delegation-todo)) {
+  flex: 1;
 }
 
 .conversation-list :deep(.dou-chat-list) {

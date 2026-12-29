@@ -103,6 +103,53 @@ func TestDelegationConsentScopeAndDenial(t *testing.T) {
 	empty()
 }
 
+func TestDelegationTodoPosition(t *testing.T) {
+	f := newDelegationTest(t)
+	d := f.send()
+	position := func(p ProjectView) string {
+		t.Helper()
+		page, err := f.repo.GetConversationSnapshot(f.ctx, p.CoordinatorID, MessageCursor{})
+		f.check(err)
+		return encoded(page.Todo["position"])
+	}
+	for _, p := range []ProjectView{f.a, f.b} {
+		messages, err := f.repo.ListMessages(f.ctx, p.CoordinatorID)
+		f.check(err)
+		if len(messages) != 1 {
+			t.Fatalf("expected one request, got %d messages", len(messages))
+		}
+		want := encoded(object{"at": messages[0].CreatedAt, "afterMessageId": messages[0].ID})
+		if got := position(p); got != want {
+			t.Fatalf("delegation should follow the local request: got %s, want %s", got, want)
+		}
+	}
+	before := position(f.b)
+	d = f.update(f.b, d, "accepted", "", "")
+	if position(f.b) != before {
+		t.Fatal("progress moved the delegation")
+	}
+	_, err := f.repo.PostMessage(f.ctx, f.a.ID, MessageInput{ConversationID: f.a.CoordinatorID, Author: "user", Content: "Verify the update"})
+	f.check(err)
+	ordinary, err := f.repo.UpdateTodo(f.ctx, f.a.ID, f.a.CoordinatorID, []TodoItem{{Label: "verify", Status: "doing"}})
+	f.check(err)
+	f.request.Task = "example/library#590"
+	second := f.send()
+	if position(f.b) == before {
+		t.Fatal("new delegation did not move the delegation-only checklist")
+	}
+	if position(f.a) != encoded(ordinary["position"]) {
+		t.Fatal("delegation displaced the ordinary checklist")
+	}
+	f.update(f.a, second, "cancel", "", "")
+	if position(f.b) != before {
+		t.Fatal("remaining delegation lost its original position")
+	}
+	f.update(f.a, d, "cancel", "", "")
+	if position(f.a) != encoded(ordinary["position"]) || position(f.b) != "null" {
+		t.Fatal("stale position after delegation ended")
+	}
+}
+
 func TestDelegationRecoveryAndRelease(t *testing.T) {
 	f := newDelegationTest(t)
 	sent := f.send()
@@ -187,7 +234,7 @@ func TestDelegationRecoveryAndRelease(t *testing.T) {
 		t.Fatal("missing or duplicate release wake")
 	}
 	if strings.Contains(snapshot(f.a.CoordinatorID), "delegations") || strings.Contains(snapshot(f.b.CoordinatorID), "delegations") {
-		t.Fatal("finished task still pinned")
+		t.Fatal("finished task still in the checklist")
 	}
 	messages, err = f.repo.ListMessages(f.ctx, f.a.CoordinatorID)
 	f.check(err)
@@ -419,7 +466,7 @@ func TestDelegationPauseRestoreAcrossCommands(t *testing.T) {
 			page, err := f.repo.GetConversationSnapshot(f.ctx, project.CoordinatorID, MessageCursor{})
 			f.check(err)
 			if strings.Contains(encoded(page.Todo), "需要处理") != (status == "blocked") {
-				t.Fatalf("wrong pinned plan: %s", encoded(page.Todo))
+				t.Fatalf("wrong delegation plan: %s", encoded(page.Todo))
 			}
 		}
 	}

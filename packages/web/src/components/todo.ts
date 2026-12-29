@@ -1,4 +1,4 @@
-import type { MessageView, TodoStatus, TodoView } from '@ariadne/core'
+import type { DelegationPlan, MessageView, TodoStatus, TodoView } from '@ariadne/core'
 import type { ChatPlanItem, ChatPlanItemStatus } from 'dou-ui'
 import { relayIdOf } from '../relays'
 
@@ -13,13 +13,19 @@ const status: Record<TodoStatus, ChatPlanItemStatus> = {
  * A todo list as a checklist, in the order the agent wrote it. Between turns nothing is
  * under way, so the step it was on reads as not started rather than as still running.
  */
-export function todoPlan(todo: TodoView | null, working = true): ChatPlanItem[] {
-  return (todo?.items ?? []).map((item, index) => ({
-    key: index,
-    label: item.label,
-    status: item.status === 'doing' && !working ? 'pending' : status[item.status],
-    ...(item.detail ? { description: item.detail } : {}),
-  }))
+export function todoPlan(todo: TodoView | null, working = true) {
+  const plan: (ChatPlanItem & { delegation?: DelegationPlan })[] = (todo?.items ?? []).map(
+    (item, index) => ({
+      key: index,
+      label: item.label,
+      status: item.status === 'doing' && !working ? 'pending' : status[item.status],
+      ...(item.detail ? { description: item.detail } : {}),
+    }),
+  )
+  for (const delegation of todo?.delegations ?? []) {
+    plan.push({ key: delegation.id, label: delegation.title ?? '', delegation })
+  }
+  return plan
 }
 
 type TimelinePoint = { at: number; message: Pick<MessageView, 'id'> | null }
@@ -31,7 +37,7 @@ export function placeTodo<T extends TimelinePoint>(
   todo: TodoView | null,
   oldest?: Pick<MessageView, 'id' | 'createdAt'>,
 ): readonly (T | TodoMarker)[] {
-  if (!todo?.items.length) return items
+  if (!todo || (!todo.items.length && !todo.delegations?.length)) return items
   const at = todo.position?.at ?? todo.updatedAt
   const afterId = todo.position?.afterMessageId
   const comesAfter = (time: number, messageId?: string) =>

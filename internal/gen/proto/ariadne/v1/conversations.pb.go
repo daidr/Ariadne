@@ -2095,6 +2095,7 @@ type StepsBlock struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Title         *string                `protobuf:"bytes,1,opt,name=title,proto3,oneof" json:"title,omitempty"`
 	Items         []*StepItem            `protobuf:"bytes,2,rep,name=items,proto3" json:"items,omitempty"`
+	DelegationId  *string                `protobuf:"bytes,3,opt,name=delegation_id,json=delegationId,proto3,oneof" json:"delegation_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2141,6 +2142,13 @@ func (x *StepsBlock) GetItems() []*StepItem {
 		return x.Items
 	}
 	return nil
+}
+
+func (x *StepsBlock) GetDelegationId() string {
+	if x != nil && x.DelegationId != nil {
+		return *x.DelegationId
+	}
+	return ""
 }
 
 type ThreadBlock struct {
@@ -10873,12 +10881,14 @@ const file_ariadne_v1_conversations_proto_rawDesc = "" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12%\n" +
 	"\vdescription\x18\x02 \x01(\tH\x00R\vdescription\x88\x01\x01\x12\x16\n" +
 	"\x06status\x18\x03 \x01(\tR\x06statusB\x0e\n" +
-	"\f_description\"]\n" +
+	"\f_description\"\x99\x01\n" +
 	"\n" +
 	"StepsBlock\x12\x19\n" +
 	"\x05title\x18\x01 \x01(\tH\x00R\x05title\x88\x01\x01\x12*\n" +
-	"\x05items\x18\x02 \x03(\v2\x14.ariadne.v1.StepItemR\x05itemsB\b\n" +
-	"\x06_title\"*\n" +
+	"\x05items\x18\x02 \x03(\v2\x14.ariadne.v1.StepItemR\x05items\x12(\n" +
+	"\rdelegation_id\x18\x03 \x01(\tH\x01R\fdelegationId\x88\x01\x01B\b\n" +
+	"\x06_titleB\x10\n" +
+	"\x0e_delegation_id\"*\n" +
 	"\vThreadBlock\x12\x1b\n" +
 	"\tthread_id\x18\x01 \x01(\tR\bthreadId\"\xd9\x01\n" +
 	"\x0eConnectorBlock\x12\x12\n" +

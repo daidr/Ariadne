@@ -187,11 +187,81 @@ describe('ConversationPanel streaming pipeline and idle clock', () => {
     document.body.innerHTML = ''
     state.writing = {}
     state.pendingMessages = {}
+    state.coordinator = emptyConversation()
     state.threads = {}
     state.detail = null
     state.currentId = null
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  test('places delegations and ordinary todo in one timeline row, never in the composer', async () => {
+    const id = 'crd_1'
+    const todo = {
+      conversationId: id,
+      updatedAt: 0,
+      position: { at: 1, afterMessageId: 'request' },
+      delegations: [
+        {
+          type: 'steps' as const,
+          id: 'att_1',
+          title: '画板组件库',
+          items: [{ title: '等待发布', status: 'waiting' as const, description: null }],
+        },
+      ],
+      items: [],
+    }
+    state.coordinator = {
+      ...emptyConversation(),
+      conversation: makeConversation(id, { role: 'coordinator' }),
+      todo,
+    }
+    const panel = mount(ConversationPanel, { attachTo: document.body })
+    wrappers.push(panel)
+    expect(panel.get('.conversation-list .delegation-todo').text()).toContain('等待发布')
+    expect(panel.find('.conversation-footer .delegation-todo').exists()).toBe(false)
+
+    const items = [{ label: '验证拖动', status: 'doing' as const }]
+    state.coordinator.messages = [
+      makeMessage('request', id, '委派', 1, 'user'),
+      makeMessage('later', id, '新消息', 2, 'user'),
+    ]
+    state.coordinator.todo = { ...todo, items, updatedAt: 3 }
+    await nextTick()
+    const rows = () => logItemsOf(panel).map((item) => (item as { id: string }).id)
+    const expected = ['request', `todo:${id}`, 'later', 'conversation-activity']
+    expect(rows()).toEqual(expected)
+    const plan = panel.get('.todo-plan .dou-chat-plan__list')
+    expect(plan.element.children).toHaveLength(2)
+    expect(plan.element.children[0]?.textContent).toContain('验证拖动')
+    expect(plan.element.children[1]?.querySelector('.delegation-todo')).toBeTruthy()
+    await panel.get('.delegation-todo button').trigger('click')
+    expect(panel.get('.delegation-todo').text()).not.toContain('验证拖动')
+
+    // A second delegation with the same title has its own disclosure, even as
+    // the first one ends and the second changes index.
+    const second = { ...todo.delegations[0]!, id: 'att_2' }
+    state.coordinator.todo = { ...todo, items, delegations: [...todo.delegations, second] }
+    await nextTick()
+    const buttons = () => panel.findAll('.delegation-todo button')
+    const expanded = () => buttons().map((button) => button.attributes('aria-expanded'))
+    expect(expanded()).toEqual(['true', 'false'])
+    await buttons()[1]!.trigger('click')
+    expect(expanded()).toEqual(['true', 'true'])
+    await buttons()[0]!.trigger('click')
+    expect(expanded()).toEqual(['false', 'true'])
+    state.coordinator.todo = { ...todo, items, delegations: [second] }
+    await nextTick()
+    expect(expanded()).toEqual(['true'])
+
+    state.coordinator.todo = { ...todo, items, delegations: [] }
+    await nextTick()
+    expect(rows()).toEqual(expected)
+    expect(panel.find('.delegation-todo').exists()).toBe(false)
+    expect(panel.get('.conversation-list .dou-chat-plan').text()).toContain('验证拖动')
+    state.coordinator.todo = emptyTodo(id)
+    await nextTick()
+    expect(panel.find('.todo-plan').exists()).toBe(false)
   })
 
   test('limits notices, todo and text cards without narrowing user bubbles or tables', () => {
