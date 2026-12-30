@@ -77,12 +77,13 @@ func imageSources(blocks []documentBlock) map[string]bool {
 // the actual blocks about to be applied against the live document, before a
 // transaction can reach the room or the draft's broadcast queue.
 func (active *room) updateAgentDocument(ctx context.Context, doc *crdt.Doc, content string, origin any) error {
-	return updateDocument(doc, content, origin, func(before, next []documentBlock) error {
+	validate := func(before, next []documentBlock) error {
 		sources := imageSources(next)
 		if len(sources) == 0 {
 			return nil
 		}
 		store := files.Store{Events: active.owner.repo.Store}
 		return checkImageSources(ctx, store, active.artifact.ProjectID, sources, imageSources(before))
-	})
+	}
+	return updateDocument(doc, content, origin, documentUpdateOptions{keepUploads: true, validate: validate})
 }

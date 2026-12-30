@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"image/png"
+	"slices"
 	"strings"
 	"testing"
 
@@ -71,6 +72,28 @@ func TestDocumentLinkAfterBangInDraftAndMerge(t *testing.T) {
 	assertLink(saved.Content)
 }
 
+func insertPendingImage(t *testing.T, active *room, browser *peer) *crdt.Doc {
+	t.Helper()
+	client, err := active.cloneDoc()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Destroy)
+	root := client.GetMap("document")
+	insert := makeUpdateFrame(t, client, func() {
+		ids := orderedKeys(root, "order")
+		node := ensureMap(root, "browser-upload")
+		node.Set("type", "image")
+		node.Set("parent", crdt.NullType{})
+		ensureMap(node, "props").Set("src", "")
+		sequenceOrders(root, slices.Insert(ids, 1, "browser-upload"), "order")
+	})
+	if err := active.receive(browser, insert); err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
 func TestDocumentUploadSurvivesAgentEdits(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -93,24 +116,9 @@ func TestDocumentUploadSurvivesAgentEdits(t *testing.T) {
 		}
 		return file.URL
 	}
-	client, err := active.cloneDoc()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Destroy()
+	client := insertPendingImage(t, active, browser)
 	const uploading = "browser-upload"
 	root := client.GetMap("document")
-	insert := makeUpdateFrame(t, client, func() {
-		ids := orderedKeys(root, "order")
-		node := ensureMap(root, uploading)
-		node.Set("type", "image")
-		node.Set("parent", crdt.NullType{})
-		ensureMap(node, "props").Set("src", "")
-		sequenceOrders(root, []string{ids[0], uploading, ids[1]}, "order")
-	})
-	if err := active.receive(browser, insert); err != nil {
-		t.Fatal(err)
-	}
 	id := active.artifact.ID
 	if _, err := rooms.Edit(ctx, id, core.ArtifactRevision{Author: project.CoordinatorID, Reason: "只改开头"}, nil,
 		func(string) (string, error) { return "修改中的开头\n\n结尾\n", nil }); err != nil {
@@ -160,4 +168,111 @@ func TestDocumentUploadSurvivesAgentEdits(t *testing.T) {
 	if err != nil || got.Content != want {
 		t.Fatalf("completed upload: %q, %v", got.Content, err)
 	}
+}
+
+func TestDocumentUploadDuringReorderedDraft(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const initial = "A\n\nB\n\nC\n\nD\n"
+	const reordered = "B\n\nC\n\nD\n\nA\n"
+	_, rooms, active, browser, _ := openTestRoom(t, "document", initial)
+	client := insertPendingImage(t, active, browser)
+	draft, err := rooms.Draft(ctx, active.artifact.ID, "document", "Coordinator")
+	if err != nil || draft == nil {
+		t.Fatal(draft, err)
+	}
+	defer draft.Close()
+	if err := draft.ReserveDocument(reordered); err != nil {
+		t.Fatal(err)
+	}
+	if err := draft.Write(reordered); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadDocument(active.doc); err != nil || got != reordered || !draft.changed {
+		t.Fatalf("missing reorder preview: %q, %v", got, err)
+	}
+	if draft.locked["browser-upload"] || strings.Contains(active.writer.json, "browser-upload") {
+		t.Errorf("reorder locked the pending upload: %s", active.writer.json)
+	}
+	complete := makeUpdateFrame(t, client, func() {
+		node := client.GetMap("document").Get("browser-upload").(*crdt.YMap)
+		ensureMap(node, "props").Set("src", "/api/files/fil_user")
+	})
+	if err := active.receive(browser, complete); err != nil {
+		t.Fatal(err)
+	}
+	const image = "![](/api/files/fil_user)\n\n"
+	if got, err := ReadDocument(active.doc); err != nil || got != image+reordered || active.draft != draft {
+		t.Fatalf("upload lost during preview: %q, %v", got, err)
+	}
+	draft.Close()
+	if got, err := ReadDocument(active.doc); err != nil || got != "A\n\n"+image+"B\n\nC\n\nD\n" {
+		t.Fatalf("rollback lost the upload: %q, %v", got, err)
+	}
+}
+
+func TestDocumentRestoreRemovesPendingImages(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	target := "原文\n"
+	_, rooms, active, browser, observer := openTestRoom(t, "document", target)
+	id := active.artifact.ID
+	latest := target + "\n# 新章节\n"
+	if _, err := rooms.Revise(ctx, id, &latest, core.ArtifactRevision{Author: "user"}); err != nil {
+		t.Fatal(err)
+	}
+	client := insertPendingImage(t, active, browser)
+	root := client.GetMap("document")
+	insert := makeUpdateFrame(t, client, func() {
+		parent := orderedKeys(root, "order")[2]
+		child := ensureMap(root, "nested-upload")
+		child.Set("type", "image")
+		child.Set("parent", parent)
+		ensureMap(child, "props").Set("src", "")
+		sequenceOrders(root, []string{"nested-upload"}, "order")
+	})
+	if err := active.receive(browser, insert); err != nil {
+		t.Fatal(err)
+	}
+	// Previewing removal of the parent would require moving the nested
+	// upload. Neither reservation nor preview may lock it in that case.
+	draft, err := rooms.Draft(ctx, id, "document", "Coordinator")
+	if err != nil || draft == nil {
+		t.Fatal(draft, err)
+	}
+	if err := draft.ReserveDocument(target); err == nil || len(draft.locked) != 0 {
+		t.Fatalf("reserved a pending upload: %v, %v", draft.locked, err)
+	}
+	if err := draft.Write(target); err == nil || draft.changed || len(draft.locked) != 0 {
+		t.Fatalf("preview moved a pending upload: %v, %v", draft.locked, err)
+	}
+	draft.Close()
+	if _, err := rooms.Revise(ctx, id, &target, core.ArtifactRevision{Author: "user", Reason: "恢复原文"}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(doc *crdt.Doc) {
+		t.Helper()
+		blocks := doc.GetMap("document")
+		if len(blocks.Entries()) != 1 || blocks.Has("browser-upload") || blocks.Has("nested-upload") {
+			t.Errorf("restore left extra shared blocks: %v", orderedKeys(blocks, "order"))
+		}
+	}
+	check(active.doc)
+	late := makeUpdateFrame(t, client, func() {
+		for _, upload := range []string{"browser-upload", "nested-upload"} {
+			ensureMap(root.Get(upload).(*crdt.YMap), "props").Set("src", "/api/files/fil_late")
+		}
+	})
+	if err := active.receive(browser, late); err != nil {
+		t.Fatal(err)
+	}
+	check(active.doc)
+	rooms.release(active, browser)
+	rooms.release(active, observer)
+	reopened, err := rooms.lock(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened.mu.Unlock()
+	check(reopened.doc)
 }
