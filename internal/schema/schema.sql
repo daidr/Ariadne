@@ -174,6 +174,7 @@ CREATE TABLE knowledge_inputs (
       source TEXT NOT NULL, source_id TEXT NOT NULL, version INTEGER NOT NULL,
       conversation TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL,
       content TEXT NOT NULL, pending INTEGER NOT NULL, retry_at INTEGER NOT NULL DEFAULT 0,
+      failures INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (project_id, key)
     );
 CREATE INDEX knowledge_pending ON knowledge_inputs (pending, retry_at, seq);
@@ -186,6 +187,12 @@ CREATE TABLE knowledge_evidence (
       PRIMARY KEY (project_id, id, group_seq, seq, quote)
     );
 CREATE INDEX knowledge_by_source ON knowledge_evidence (project_id, seq);
+
+-- A source-local passage fingerprint survives re-sync without preserving text.
+CREATE TABLE knowledge_forgotten_quotes (
+      project_id TEXT NOT NULL, digest TEXT NOT NULL,
+      PRIMARY KEY (project_id, digest)
+    );
 
 -- Source identities are local to the owning project. A forgotten automatic
 -- source keeps only its key, so a later sync cannot recreate its contents.

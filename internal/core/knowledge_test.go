@@ -362,28 +362,43 @@ func TestKnowledgeForgetOneOfTwoPRFacts(t *testing.T) {
 	f := newKnowledgeFixture(t)
 	f.event("thread.created", `{"threadId":"thr","title":"Demo"}`)
 	f.change(KnowledgeChange{Action: "configure", Enabled: true})
-	f.event("pull_request.synced", `{"threadId":"thr","url":"https://example.org/2","number":2,"state":"open","title":"Alpha Beta"}`)
+	const pr = `{"threadId":"thr","url":"https://example.org/2","number":2,"state":"open","title":"Offline mode"}`
+	f.event("pull_request.synced", pr)
 	batch := f.batch()
-	fact := func(body string) KnowledgeFact {
-		return KnowledgeFact{Body: body, Evidence: []KnowledgeQuote{{Seq: batch.Inputs[0].Seq, Quote: body}}}
+	const storage = "本地数据库选用 SQLite。"
+	const sync = "联网后同步。"
+	batch.Inputs[0].Text += "\n" + storage + "\n" + sync
+	fact := func(body, quote string) KnowledgeFact {
+		return KnowledgeFact{Body: body, Evidence: []KnowledgeQuote{{Seq: batch.Inputs[0].Seq, Quote: quote}}}
 	}
-	f.finish(batch, fact("Alpha"), fact("Beta"))
+	f.finish(batch, fact("离线存储使用 SQLite", storage), fact("手记联网后自动同步", sync))
 	for _, k := range f.list(2) {
-		if k.Body == "Alpha" {
+		if strings.Contains(k.Body, "SQLite") {
 			f.change(KnowledgeChange{Action: "forget", ID: k.ID, Revision: k.Revision})
 		} else {
 			f.share(k, true)
 		}
 	}
-	f.search("Beta", 1)
-	f.event("pull_request.synced", `{"threadId":"thr","url":"https://example.org/2","number":2,"state":"merged","title":"Alpha Gamma"}`)
+	if err := f.Rebuild(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.search("同步", 1)
+	f.event("pull_request.synced", strings.Replace(pr, "open", "merged", 1))
 	f.list(0)
-	f.search("Beta", 0)
+	f.search("同步", 0)
 	batch = f.batch()
-	f.finish(batch, fact("Alpha"), fact("Gamma"))
-	if k := f.list(1)[0]; k.Body != "Gamma" || len(k.Recipients) > 0 {
+	const updated = "仅在无线网络下同步。"
+	batch.Inputs[0].Text += "\n" + storage + "\n" + sync + "\n" + updated
+	f.finish(batch, fact("SQLite 用于离线存储", storage), fact("手记只在无线网络下同步", updated))
+	if k := f.list(1)[0]; k.Body != "手记只在无线网络下同步" || len(k.Recipients) > 0 || len(k.Evidence) != 1 || k.Evidence[0].Quote != updated {
 		t.Fatal(k)
 	}
+	// The identical passage on a different source is not globally blocked.
+	f.event("pull_request.synced", `{"threadId":"thr","url":"https://example.org/3","number":3,"state":"open","title":"Other"}`)
+	batch = f.batch()
+	batch.Inputs[0].Text += "\n" + storage
+	f.finish(batch, fact("地图索引使用 SQLite", storage))
+	f.list(2)
 }
 func TestKnowledgeResubmitSameFinalVersion(t *testing.T) {
 	f := newKnowledgeFixture(t)

@@ -12,6 +12,7 @@ import (
 // The model receives text and local source numbers, never control over links,
 // sharing or project identifiers. Context alone cannot trigger a new fact.
 type KnowledgeInput struct {
+	key          string
 	Seq          int64  `json:"seq"`
 	Source       string `json:"source"`
 	Author       string `json:"author,omitempty"`
@@ -61,7 +62,7 @@ func (reader Reader) NextKnowledgeBatch(ctx context.Context) (batch KnowledgeBat
 			if row.text("source") == "message" {
 				author = w.one(`SELECT author FROM messages WHERE project_id=? AND id=?`, batch.Project, row["source_id"]).text("author")
 			}
-			batch.Inputs = append(batch.Inputs, KnowledgeInput{Author: author, Seq: row.integer("seq"), Conversation: row.text("conversation"), Source: row.text("source"), Title: row.text("title"), Text: text, Context: contextOnly, URL: row.text("url"), ID: row.text("source_id")})
+			batch.Inputs = append(batch.Inputs, KnowledgeInput{key: row.text("key"), Author: author, Seq: row.integer("seq"), Conversation: row.text("conversation"), Source: row.text("source"), Title: row.text("title"), Text: text, Context: contextOnly, URL: row.text("url"), ID: row.text("source_id")})
 			return true
 		}
 		add(first, false)
@@ -116,8 +117,8 @@ func (reader Reader) PrepareKnowledgeBatch(ctx context.Context, batch *Knowledge
 	return
 }
 
-// Retry a failed model call only once. Keep deferring when a provider
-// isn't configured. Only completed work survives replay.
+// Deferring an unconfigured project only changes its next wake time. Only
+// failed tracker or model calls consume the single retry opportunity.
 func (repo *Repository) DelayKnowledgeBatch(ctx context.Context, batch KnowledgeBatch, attempted bool) error {
 	return repo.Store.Within(ctx, func(tx *eventstore.Transaction) error {
 		w := &projectionWriter{ctx: ctx, tx: tx.SQL()}
@@ -126,11 +127,11 @@ func (repo *Repository) DelayKnowledgeBatch(ctx context.Context, batch Knowledge
 			if input.Context {
 				continue
 			}
-			if attempted && w.one(`SELECT 1 FROM knowledge_inputs WHERE project_id=? AND seq=? AND pending=1 AND retry_at>0`, batch.Project, input.Seq) != nil {
+			row := w.one(`UPDATE knowledge_inputs SET retry_at=?, failures=failures+?
+                WHERE project_id=? AND seq=? AND pending=1 RETURNING failures`, repo.now()+int64(10*time.Minute/time.Millisecond), boolean(attempted), batch.Project, input.Seq)
+			if row.integer("failures") >= 2 {
 				skipped = append(skipped, input.Seq)
-				continue
 			}
-			w.run(`UPDATE knowledge_inputs SET retry_at=? WHERE project_id=? AND seq=? AND pending=1`, repo.now()+int64(10*time.Minute/time.Millisecond), batch.Project, input.Seq)
 		}
 		if w.err != nil || len(skipped) == 0 {
 			return w.err
@@ -172,6 +173,12 @@ func (repo *Repository) FinishKnowledgeBatch(ctx context.Context, batch Knowledg
 					valid = false
 					break
 				}
+				// Reject the entire support group before persisting an extraction
+				// event, even when the model paraphrases a forgotten conclusion.
+				if w.one(`SELECT 1 FROM knowledge_forgotten_quotes WHERE project_id=? AND digest=?`, batch.Project, knowledgeQuoteKey(input.key, quote)) != nil {
+					valid = false
+					break
+				}
 				fact.Evidence[i].Quote = quote
 				if !input.Context {
 					primary = true
@@ -189,6 +196,9 @@ func (repo *Repository) FinishKnowledgeBatch(ctx context.Context, batch Knowledg
 			if len(changes) >= 16 {
 				break
 			}
+		}
+		if w.err != nil {
+			return w.err
 		}
 		changes = append(changes, change{"knowledge.processed", object{"inputs": pending}})
 		return appendChanges(tx, batch.Project, changes)

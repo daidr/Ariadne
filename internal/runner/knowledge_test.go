@@ -157,6 +157,32 @@ func TestKnowledgeTrackerBeforeModel(t *testing.T) {
 			if err != nil || len(batch.Inputs) == 0 {
 				t.Fatal(batch, err)
 			}
+			if scenario == "retry" {
+				// A project can opt in before the user configures a model. This
+				// delay must not spend the retry for the tracker's first 503.
+				configured := r.Settings
+				empty, err := settings.Open(filepath.Join(t.TempDir(), "unconfigured.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				r.Settings = empty
+				err = r.extractKnowledge(ctx, batch)
+				if err == nil || errors.Is(err, errKnowledgeCall) || len(calls) != 0 {
+					t.Fatalf("expected no provider call, got %v, %d calls", err, len(calls))
+				}
+				if err := repo.DelayKnowledgeBatch(ctx, batch, errors.Is(err, errKnowledgeCall)); err != nil {
+					t.Fatal(err)
+				}
+				if next, err := repo.NextKnowledgeBatch(ctx); err != nil || len(next.Inputs) != 0 {
+					t.Fatal(next, err)
+				}
+				now = now.Add(11 * time.Minute)
+				r.Settings = configured
+				batch, err = repo.NextKnowledgeBatch(ctx)
+				if err != nil || len(batch.Inputs) == 0 {
+					t.Fatal(batch, err)
+				}
+			}
 			started, release := make(chan struct{}), make(chan struct{})
 			attempts := 0
 			tracker := knowledgeTracker{issue: func(ctx context.Context, n int) (sdk.IssueDetail, error) {
@@ -217,6 +243,9 @@ func TestKnowledgeTrackerBeforeModel(t *testing.T) {
 				}
 				if err := r.extractWithSources(ctx, next, tracker); err != nil {
 					t.Fatal(err)
+				}
+				if attempts != 2 {
+					t.Fatalf("expected exactly two tracker reads, got %d", attempts)
 				}
 			} else if err != nil {
 				t.Fatal(err)

@@ -15,6 +15,12 @@ func sourceKey(kind string, ref any) string {
 	return fmt.Sprintf("%s:%x", kind, sha256.Sum256([]byte(fmt.Sprint(ref))))
 }
 
+// The source key is stable across PR status updates, unlike the input seq or
+// the wording chosen by the model. Never suppress a quote from another source.
+func knowledgeQuoteKey(source, quote string) string {
+	return sourceKey("quote", source+"\n"+strings.Join(strings.Fields(quote), " "))
+}
+
 func discardKnowledge(w *projectionWriter, project, id string, forgotten bool) {
 	w.run(`DELETE FROM knowledge_evidence WHERE project_id=? AND id=?`, project, id)
 	w.run(`DELETE FROM knowledge_shares WHERE project_id=? AND id=?`, project, id)
@@ -46,7 +52,11 @@ func knowledgeEvent(w *projectionWriter, e eventstore.Event, d, beforePR object)
 		w.run(`UPDATE knowledge SET revision=? WHERE project_id=? AND id=?`, e.Seq, p, d["id"])
 		return
 	case "knowledge.forgotten":
-		// Never reuse a forgotten passage as context or resync a forgotten PR.
+		// Forget the quoted passages independently of other facts from this source.
+		for _, row := range w.all(`SELECT DISTINCT i.key,e.quote FROM knowledge_evidence e
+           JOIN knowledge_inputs i USING(project_id,seq) WHERE e.project_id=? AND e.id=?`, p, d["id"]) {
+			w.run(`INSERT OR IGNORE INTO knowledge_forgotten_quotes(project_id,digest) VALUES (?,?)`, p, knowledgeQuoteKey(row.text("key"), row.text("quote")))
+		}
 		w.run(`UPDATE knowledge_inputs SET content='' WHERE project_id=? AND seq IN (SELECT seq FROM knowledge_evidence WHERE project_id=? AND id=?)`, p, p, d["id"])
 		discardKnowledge(w, p, d.str("id"), strings.HasPrefix(d.str("id"), "fact:"))
 		return
