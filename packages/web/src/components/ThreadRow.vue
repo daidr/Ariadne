@@ -34,7 +34,13 @@ const title = computed(() => {
     (props.thread.stage === 'done' ? t('review.ended') : threadStageLabel(props.thread.stage))
   )
 })
-const endColumn = computed(() => props.compact && (!!props.thread.pullRequest || props.hasReviewer))
+const endColumn = computed(() => !!props.thread.pullRequest || props.hasReviewer)
+// The action slot reserves space across the full row, including beside the title.
+const titleLines = computed(() => {
+  if (props.nested) return 2
+  if (props.compact) return 3
+  return endColumn.value ? 2 : true
+})
 const unfinished = computed(() => !props.nested && unfinishedProgress(props.thread))
 </script>
 
@@ -43,7 +49,7 @@ const unfinished = computed(() => !props.nested && unfinishedProgress(props.thre
     class="row"
     :class="{
       'row-nested': nested,
-      'row-compact': compact,
+      'row-compact': compact || endColumn,
       'row-pair': !compact && hasReviewer && thread.pullRequest,
     }"
   >
@@ -55,10 +61,10 @@ const unfinished = computed(() => !props.nested && unfinishedProgress(props.thre
         <StageIcon v-else :stage="thread.stage" :pull-request-state="thread.pullRequest?.state" />
       </span>
       <DouText
-        :truncate="nested ? 2 : compact ? 3 : true"
+        :truncate="titleLines"
         :title="title"
         class="row-title"
-        :class="{ 'row-trim': !compact && !nested }"
+        :class="{ 'row-trim': titleLines === true }"
         :size="nested ? 'sm' : undefined"
         :variant="nested ? 'secondary' : undefined"
       >
@@ -122,12 +128,6 @@ const unfinished = computed(() => !props.nested && unfinishedProgress(props.thre
   .row {
     padding-block: 8px;
   }
-}
-
-/* Reserve both action targets even for a thread without an activity line. */
-.row-pair {
-  box-sizing: border-box;
-  min-height: 54px;
 }
 
 /* A reviewing thread sits under its author, past the author's status icon. */
@@ -216,6 +216,10 @@ const unfinished = computed(() => !props.nested && unfinishedProgress(props.thre
     min-height: 18px;
     justify-content: flex-start;
   }
+
+  .row-meta :deep(.row-time) {
+    margin-inline-start: auto;
+  }
 }
 
 .row-mark {
@@ -267,8 +271,8 @@ const unfinished = computed(() => !props.nested && unfinishedProgress(props.thre
 
 .row-compact .row-title {
   grid-area: title;
-  text-wrap: pretty;
   line-height: 20px;
+  text-wrap: pretty;
 }
 
 .row-compact:not(:has(.row-time)) .row-title {
@@ -318,5 +322,21 @@ const unfinished = computed(() => !props.nested && unfinishedProgress(props.thre
 
 .row-compact .row-details:empty:not(.row-has-actions) {
   display: none;
+}
+
+@container thread-menu (max-width: 300px) {
+  .row-pair .row-details {
+    min-height: calc(2 * var(--thread-status-height));
+  }
+  .row-details .row-mark {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .row-details .change-totals {
+    column-gap: 7px;
+  }
+  .row-details :deep(.totals-removed) {
+    margin-inline-start: 0;
+  }
 }
 </style>

@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import type { NoticeView, ThreadView } from '@ariadne/core'
-import { DouButton, DouMenu, DouText, type MenuOption } from 'dou-ui'
+import { DouButton, DouText, useBreakpoints } from 'dou-ui'
 import { ChevronDownIcon, ChevronRightIcon, HelpCircleIcon } from '@dou-ui/icons'
 import { computed, ref } from 'vue'
 import { t } from '../i18n'
 import { openMain, openMessage, openThread, state, threadsById } from '../store'
-import PullRequestTag from './PullRequestTag.vue'
-import ThreadRow from './ThreadRow.vue'
+import ThreadMenu from './ThreadMenu.vue'
 
 /**
  * What came of the work while the user was away, folded into one line where they talk to
@@ -16,6 +15,7 @@ import ThreadRow from './ThreadRow.vue'
 const props = defineProps<{ notice: Extract<NoticeView, { kind: 'recap' }> }>()
 
 const open = ref(false)
+const breakpoints = useBreakpoints()
 
 const threadsOf = (ids: string[]) => ids.flatMap((id) => threadsById.value.get(id) ?? [])
 
@@ -71,7 +71,7 @@ const title = computed(() => {
 })
 
 const ASK = 'ask:'
-const items = computed<MenuOption[]>(() => [
+const items = computed(() => [
   ...waiting.value.map((thread) => ({ key: thread.id, label: thread.title })),
   ...asks.value.map((ask) => ({
     key: `${ASK}${ask.id}`,
@@ -108,33 +108,22 @@ function select(key: string | number) {
         <ChevronRightIcon v-else />
       </template>
     </DouButton>
-    <DouMenu
+    <ThreadMenu
       v-if="open"
-      class="recap-menu"
+      :compact="!breakpoints.md"
       :aria-label="title"
       :items="items"
-      actions-visible="always"
       @select="select"
     >
-      <template #label="{ item }">
-        <ThreadRow
-          v-if="threadsById.get(String(item.key))"
-          :thread="threadsById.get(String(item.key))!"
-        />
-        <span v-else class="recap-ask">
+      <template #other="{ item }">
+        <span class="recap-ask">
           <DouText tone="warning" class="recap-ask-icon">
             <HelpCircleIcon aria-hidden="true" />
           </DouText>
           <DouText truncate class="recap-ask-title">{{ item.label }}</DouText>
         </span>
       </template>
-      <template #actions="{ item }">
-        <PullRequestTag
-          v-if="threadsById.get(String(item.key))?.pullRequest"
-          :thread="threadsById.get(String(item.key))"
-        />
-      </template>
-    </DouMenu>
+    </ThreadMenu>
   </div>
 </template>
 
@@ -152,13 +141,6 @@ function select(key: string | number) {
 .recap-toggle {
   --dou-button-fg: var(--dou-color-text-tertiary);
   margin-inline-start: -8px;
-}
-
-/* Rows grow for the activity line. */
-.recap-menu {
-  align-self: stretch;
-  --dou-menu-item-height: auto;
-  --dou-menu-actions-top: 5px;
 }
 
 .recap-ask {

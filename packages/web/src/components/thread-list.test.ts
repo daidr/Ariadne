@@ -6,6 +6,7 @@ import { nextTick } from 'vue'
 import { locale, t } from '../i18n'
 import * as store from '../store'
 import { state } from '../store'
+import RecapNotice from './RecapNotice.vue'
 import ThreadList from './ThreadList.vue'
 import { openGroups } from './thread-list'
 
@@ -151,8 +152,11 @@ test('compact rows keep title, time, activity, progress and review details with 
   await wrapper.get('.thread-end .row-time').trigger('click')
   expect(open).toHaveBeenLastCalledWith('author', {})
   await wrapper.setProps({ compact: false })
-  expect(wrapper.find('.row-compact').exists()).toBe(false)
-  expect(wrapper.get('.row-title').classes()).toContain('is-truncate')
+  expect(wrapper.get('.row-title').classes()).toContain('is-clamp')
+  expect(wrapper.get('.row-title').text()).toBe(title)
+  expect(wrapper.get('.thread-end .row-time').text()).not.toBe('')
+  expect(wrapper.get('.thread-end .row-progress').text()).toContain('11/12')
+  expect(wrapper.find('.row:not(.row-nested) .row-time').exists()).toBe(false)
   await wrapper.get('.review-toggle').trigger('click')
   expect(wrapper.find('.row-nested').exists()).toBe(false)
   expect(open).toHaveBeenCalledTimes(2)
@@ -186,6 +190,74 @@ test.each([false, true])(
     expect(toggles()[1]!.attributes('aria-expanded')).toBe('true')
   },
 )
+
+test('recap keeps merged reviews folded and opens the reviewer separately from the author', async () => {
+  const url = 'https://github.com/daidr/Ariadne/pull/355'
+  setThreads([
+    makeThread({
+      id: 'author',
+      title: '修订讨论串列表',
+      stage: 'done',
+      review: { reviewerId: 'reviewer', rounds: 2, reviewing: false },
+      pullRequest: {
+        number: 355,
+        url,
+        title: '列表修改',
+        state: 'merged',
+        headSha: 'abc123',
+        checks: { state: 'success', failed: [] },
+      },
+    }),
+    makeThread({
+      id: 'reviewer',
+      reviewOf: 'author',
+      title: 'AI 审阅',
+      stage: 'done',
+      lastHeadline: '复审通过',
+    }),
+    makeThread({ id: 'other', title: '另一个讨论串', stage: 'done' }),
+  ])
+  const open = vi.spyOn(store, 'openThread').mockResolvedValue(undefined)
+  const wrapper = mount(RecapNotice, {
+    props: {
+      notice: {
+        id: 'notice',
+        kind: 'recap',
+        conversationId: 'crd_1',
+        since: 0,
+        createdAt: 7200000,
+        done: ['other'],
+        merged: ['author'],
+        waiting: [],
+        asks: [],
+      },
+    },
+  })
+  wrappers.push(wrapper)
+  const recap = wrapper.get('.recap-toggle')
+  const counts = recap.text()
+  await recap.trigger('click')
+  const toggle = wrapper.get('.review-toggle')
+  expect(toggle.attributes('aria-expanded')).toBe('false')
+  expect(wrapper.find('.row-nested, .review-mark').exists()).toBe(false)
+  expect(wrapper.get(`a[href="${url}"]`).element.closest('button')).toBeNull()
+  await toggle.trigger('click')
+  expect(open).not.toHaveBeenCalled()
+  expect(toggle.attributes('aria-expanded')).toBe('true')
+  expect(recap.text()).toBe(counts)
+  expect(wrapper.findAll('.row-title').map((node) => node.text())).toEqual([
+    '修订讨论串列表',
+    '复审通过',
+    '另一个讨论串',
+  ])
+  await wrapper.get('.row-nested .row-title').trigger('click')
+  expect(open).toHaveBeenCalledWith('reviewer')
+  await toggle.trigger('click')
+  expect(wrapper.find('.row-nested').exists()).toBe(false)
+  expect(open).toHaveBeenCalledTimes(1)
+  await wrapper.get('.row-title').trigger('click')
+  expect(open).toHaveBeenLastCalledWith('author')
+})
 
 test('no empty activity or completed progress in compact rows', () => {
   setThreads([
@@ -223,6 +295,7 @@ describe('ThreadList stability under concurrent updates', () => {
     const titles = () => wrapper.findAll('.row-title').map((node) => node.text().trim())
     const feet = () => wrapper.findAll('.row-foot').map((node) => node.text().trim())
 
+    expect(wrapper.get('.row-title').classes()).toContain('is-truncate')
     expect(titles()).toEqual(['任务三', '任务二', '任务一'])
     expect(feet()).toEqual(['分析日志', '排队中', '工作中'])
 
