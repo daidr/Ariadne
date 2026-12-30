@@ -724,12 +724,12 @@ func groupNodeTitle(group object) string {
 func describeBoardChanges(previous, current []object) []any {
 	old := indexBoard(previous)
 	new := indexBoard(current)
-	chosen := func(nodes []object, index map[string]object) ([]string, []object) {
-		keys, values := []string{}, []object{}
+	chosen := func(nodes []object, index map[string]object) (map[string][]string, []object) {
+		groups, values := map[string][]string{}, []object{}
 		for _, node := range nodes {
 			if node.str("type") == "option" && node.obj("data").yes("chosen") {
 				gid := optionGroupID(node, index)
-				keys = append(keys, gid+":"+node.str("id"))
+				groups[gid] = append(groups[gid], node.str("id"))
 				entry := object{"id": node["id"], "title": boardNodeName(node)}
 				if gid != "" {
 					entry["group"] = gid
@@ -740,15 +740,28 @@ func describeBoardChanges(previous, current []object) []any {
 				values = append(values, entry)
 			}
 		}
-		return keys, values
+		for _, ids := range groups {
+			slices.Sort(ids)
+		}
+		return groups, values
 	}
 	items := []any{}
 	before, _ := chosen(previous, old)
 	after, now := chosen(current, new)
-	slices.Sort(before)
-	slices.Sort(after)
-	if !slices.Equal(before, after) {
-		items = append(items, object{"kind": "choice", "chosen": now})
+	// A multi-select group also changes when an option is removed.
+	changed := object{}
+	for group, ids := range after {
+		if !slices.Equal(ids, before[group]) {
+			changed[group] = true
+		}
+	}
+	for group := range before {
+		if len(after[group]) == 0 {
+			changed[group] = true
+		}
+	}
+	if len(changed) > 0 {
+		items = append(items, object{"kind": "choice", "chosen": now, "changedGroups": changed})
 	}
 	if tweaks := describePrototypeTweaks(previous, old, current, new); len(tweaks) > 0 {
 		items = append(items, object{"kind": "tweak", "tweaks": tweaks})

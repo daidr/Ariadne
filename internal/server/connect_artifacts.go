@@ -298,7 +298,7 @@ func (s *artifactService) SendArtifactFeedback(
 			expected.Baseline = &core.WhiteboardFeedbackBaseline{Version: base.Version, PendingComments: int(base.PendingComments)}
 		}
 	}
-	feedback, err := repo.SendPendingArtifactFeedbackForSelection(ctx, id, images, expected)
+	feedback, err := repo.SendPendingArtifactFeedbackForSelection(ctx, id, images, expected, req.Msg.ExplicitSubmission)
 	if errors.Is(err, core.ErrWhiteboardBaselineChanged) {
 		return connect.NewResponse(&ariadnev1.SendArtifactFeedbackResponse{BaselineChanged: true}), nil
 	}

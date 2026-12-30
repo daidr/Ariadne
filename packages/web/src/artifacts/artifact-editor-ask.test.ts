@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { defineComponent, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue'
 import * as Y from 'yjs'
 import { api } from '../api'
+import { knowledgeVersion } from '../knowledge'
 import { setLocale } from '../i18n'
 import { state } from '../store'
 import type { AskBlockProps } from './document-block-data'
@@ -231,6 +232,29 @@ describe('ArtifactEditor inline ask submit button visibility', () => {
     readonlyAsksByContent.clear()
     clearPendingArtifactFeedback('art_doc_1')
     clearPendingArtifactFeedback('art_doc_2')
+  })
+
+  test('keeps submitted document answers acknowledged when opened from the latest knowledge version', async () => {
+    const { doc, propsById } = seedDoc([
+      { key: 'b1', id: 'ask-1', question: 'Store?', pick: 'text', note: 'SQLite' },
+    ])
+    knowledgeVersion.value = { id: 'art_doc_1', version: 2 }
+    const { wrapper, getArtifact, sendFeedback } = await mountEditor(
+      doc,
+      [{ id: 'ask-1', selected: [], note: 'SQLite' }],
+      2,
+    )
+    expect(getArtifact).toHaveBeenCalledExactlyOnceWith('art_doc_1', {
+      version: undefined,
+      versions: false,
+    })
+    expect(wrapper.find('.artifact-feedback-bar').exists()).toBe(false)
+    propsById.get('ask-1')!.set('note', 'Postgres')
+    await flushPromises()
+    await wrapper.get('.artifact-feedback-bar button').trigger('click')
+    await flushPromises()
+    expect(sendFeedback).toHaveBeenCalledWith('art_doc_1', [], false, undefined, true)
+    wrapper.unmount()
   })
 
   test('hides submit bar after all asks are submitted and unchanged, and restores on edits or withdraw', async () => {

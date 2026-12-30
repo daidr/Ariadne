@@ -445,6 +445,7 @@ export const zhCN = {
   'knowledge.version': '查看来源（版本 {version}）',
   'knowledge.open': '查看来源',
   'knowledge.finalize': '定稿并收录',
+  'knowledge.syncFailed': '修改尚未同步，请稍后再定稿',
   'knowledge.saved': '已收录版本 {version}',
   'knowledge.pr': '合并请求',
   'knowledge.issue': '议题',

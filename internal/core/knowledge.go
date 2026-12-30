@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strings"
 
 	"github.com/daidr/Ariadne/internal/domainerr"
@@ -117,7 +118,7 @@ func (reader Reader) knowledge(ctx context.Context, caller, filter, query string
 				if v.ProjectID != caller {
 					v = KnowledgeItem{Source: "shared", Title: v.Title, Body: v.Body, Topic: v.Topic}
 				}
-				v.Body = textutil.HeadUnits(v.Body, 800)
+				v.Body = knowledgeExcerpt(v.Body, query)
 			} else {
 				values, err := r.json("recipients", nil)
 				if err != nil {
@@ -265,4 +266,41 @@ func InstructionKnowledge(body, query string) (KnowledgeItem, bool) {
 		}
 	}
 	return KnowledgeItem{Source: "instruction", Title: textutil.HeadUnits(body, 72), Topic: topic, Body: body}, true
+}
+
+// Reserve some context per matching term, then coalesce overlapping windows.
+func knowledgeExcerpt(body, query string) string {
+	const limit = 800
+	size := utf16Length(body)
+	if size <= limit {
+		return body
+	}
+	folded := jsLower(body)
+	type match struct{ at, length int }
+	var hits []match
+	for _, term := range searchTerms(query) {
+		if pos := strings.Index(folded, jsLower(term)); pos >= 0 {
+			hits = append(hits, match{utf16Length(folded[:pos]), utf16Length(term)})
+		}
+	}
+	if len(hits) == 0 {
+		return textutil.HeadUnits(body, limit)
+	}
+	slices.SortFunc(hits, func(a, b match) int { return a.at - b.at })
+	width := (limit - utf16Length(query) - len(hits) - 1) / len(hits)
+	var out strings.Builder
+	end := 0
+	for _, hit := range hits {
+		start := max(0, hit.at-width/3)
+		next := max(end, min(size, start+width+hit.length))
+		if start > end {
+			out.WriteString("…")
+		}
+		out.WriteString(utf16Slice(body, max(start, end), next))
+		end = next
+	}
+	if end < size {
+		out.WriteString("…")
+	}
+	return out.String()
 }

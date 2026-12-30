@@ -222,13 +222,13 @@ type ArtifactFeedback struct {
 }
 
 func (repo *Repository) SendArtifactFeedback(ctx context.Context, artifactID string, input ArtifactFeedback) (result object, err error) {
-	return repo.sendArtifactFeedback(ctx, artifactID, input.Images, func(_ *projectionWriter, _ ArtifactView) ([]any, []string, error) {
+	return repo.sendArtifactFeedback(ctx, artifactID, input.Images, false, func(_ *projectionWriter, _ ArtifactView) ([]any, []string, error) {
 		return input.Items, nil, nil
 	})
 }
 
 func (repo *Repository) SendPendingArtifactFeedback(ctx context.Context, artifactID string, images []string) (object, error) {
-	return repo.SendPendingArtifactFeedbackForSelection(ctx, artifactID, images, nil)
+	return repo.SendPendingArtifactFeedbackForSelection(ctx, artifactID, images, nil, false)
 }
 
 // A different feedback baseline can change a comment-only submission into an
@@ -243,8 +243,8 @@ type WhiteboardSelection struct {
 // SendPendingArtifactFeedbackForSelection checks the shared board against what
 // the user saw at submit time. A nil selection skips the check; an empty one checks
 // that no answer is selected. On mismatch nothing is sent, so the client can retry.
-func (repo *Repository) SendPendingArtifactFeedbackForSelection(ctx context.Context, artifactID string, images []string, selected *WhiteboardSelection) (object, error) {
-	return repo.sendArtifactFeedback(ctx, artifactID, images, func(w *projectionWriter, artifact ArtifactView) ([]any, []string, error) {
+func (repo *Repository) SendPendingArtifactFeedbackForSelection(ctx context.Context, artifactID string, images []string, selected *WhiteboardSelection, explicit bool) (object, error) {
+	return repo.sendArtifactFeedback(ctx, artifactID, images, explicit, func(w *projectionWriter, artifact ArtifactView) ([]any, []string, error) {
 		return pendingArtifactFeedback(w, artifact, selected)
 	})
 }
@@ -253,7 +253,7 @@ func (repo *Repository) SendPendingArtifactFeedbackForSelection(ctx context.Cont
 // whiteboards with active decision groups and documents with active inline ask
 // blocks so structured rounds are submitted explicitly.
 func (repo *Repository) SendAutoPendingArtifactFeedback(ctx context.Context, artifactID string, images []string) (object, error) {
-	return repo.sendArtifactFeedback(ctx, artifactID, images, func(w *projectionWriter, artifact ArtifactView) ([]any, []string, error) {
+	return repo.sendArtifactFeedback(ctx, artifactID, images, false, func(w *projectionWriter, artifact ArtifactView) ([]any, []string, error) {
 		if artifact.Kind == "whiteboard" && HasPendingDecisionGroups(artifact.Content) {
 			return nil, nil, nil
 		}
@@ -264,7 +264,7 @@ func (repo *Repository) SendAutoPendingArtifactFeedback(ctx context.Context, art
 	})
 }
 
-func (repo *Repository) sendArtifactFeedback(ctx context.Context, artifactID string, fileIDs []string, itemsOf func(*projectionWriter, ArtifactView) ([]any, []string, error)) (result object, err error) {
+func (repo *Repository) sendArtifactFeedback(ctx context.Context, artifactID string, fileIDs []string, explicit bool, itemsOf func(*projectionWriter, ArtifactView) ([]any, []string, error)) (result object, err error) {
 	err = repo.Store.Within(ctx, func(tx *eventstore.Transaction) error {
 		artifact, err := getArtifact(ctx, tx.SQL(), artifactID, nil)
 		if err != nil {
@@ -303,6 +303,18 @@ func (repo *Repository) sendArtifactFeedback(ctx context.Context, artifactID str
 			fingerprints = []string{}
 		}
 		data := object{"artifactId": artifactID, "round": latest.integer("round") + 1, "version": artifact.Version, "notify": notify, "items": items, "images": images, "fingerprints": fingerprints}
+		// Keep the complete set of choices in conversation feedback. Only the
+		// groups changed since the prior baseline are new knowledge.
+		if explicit {
+			data["explicitSubmission"] = true
+		}
+		for _, raw := range items {
+			item := asObject(raw)
+			if groups := item["changedGroups"]; groups != nil && item.str("kind") == "choice" {
+				data["changedGroups"] = groups
+				delete(item, "changedGroups")
+			}
+		}
 		if err := appendChanges(tx, artifact.ProjectID, []change{{"artifact.feedback", data}}); err != nil {
 			return err
 		}

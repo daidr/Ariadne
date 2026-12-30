@@ -88,6 +88,7 @@ import {
   type PrototypeTweaksSubmitOptions,
 } from './prototype-bridge'
 import { areTweakValuesEqual, type PrototypeTweakValues } from './prototype-tweaks'
+import { confirmRoomSync } from './confirm-sync'
 import { useSharedArtifact, type SharedArtifact } from './shared'
 
 /** `place` is where it is shown: in a tab on the right side, or full screen. */
@@ -195,13 +196,16 @@ function show(next: ArtifactView) {
 
 let viewRequest = 0
 
-async function load(version?: number) {
+async function load(version?: number, sourceVersion?: number): Promise<void> {
   const request = ++viewRequest
   const baselineEpoch = askBaselineEpoch
   const id = props.id
   try {
     const detail = await api.getArtifact(id, { version, versions: version !== undefined })
     if (request !== viewRequest || id !== props.id) return
+    // Only the unversioned response carries the live document and board baselines.
+    if (sourceVersion !== undefined && sourceVersion !== detail.artifact.version)
+      return load(sourceVersion)
     if (version !== undefined) versions.value = detail.versions
     else if (baselineEpoch === askBaselineEpoch) {
       askBaseline.value =
@@ -229,12 +233,12 @@ async function refreshAskBaseline(id: string) {
   }
 }
 
-async function switchVersion(version?: number) {
+async function switchVersion(version?: number, sourceVersion?: number) {
   if (switchingVersion.value) return
   menu.value = null
   switchingVersion.value = true
   try {
-    await load(version)
+    await load(version, sourceVersion)
   } finally {
     switchingVersion.value = false
   }
@@ -258,16 +262,44 @@ watch([menu, () => props.id], async ([value, id], _, onCleanup) => {
 })
 async function finalize() {
   menu.value = null
-  if (!canFinalize.value || !artifact.value || viewingOld.value || !isSharedRoomLive(shared.value))
+  const current = shared.value
+  if (
+    !canFinalize.value ||
+    saving.value ||
+    !artifact.value ||
+    viewingOld.value ||
+    !isSharedRoomLive(current)
+  )
     return
   const id = props.id
-  if (!(await save()) || id !== props.id || !artifact.value) return
-  const { projectId, version } = artifact.value
+  saving.value = true
+  let changed = false
+  const invalidate = () => {
+    changed = true
+  }
+  current.doc.on('update', invalidate)
   try {
+    const synced = await confirmRoomSync(current)
+    if (id !== props.id || current !== shared.value || viewingOld.value) return
+    if (!synced || changed || !isSharedRoomLive(current)) {
+      report(t('knowledge.syncFailed'))
+      return
+    }
+    const saved = await save()
+    if (!saved || id !== props.id || current !== shared.value || viewingOld.value) return
+    if (changed || !isSharedRoomLive(current)) {
+      report(t('knowledge.syncFailed'))
+      return
+    }
+    saving.value = true
+    const { projectId, version } = saved
     await api.changeKnowledge({ action: 'finalize', projectId, id, revision: version })
     toast.success(t('knowledge.saved', { version }))
   } catch (error) {
     report(error)
+  } finally {
+    current.doc.off('update', invalidate)
+    saving.value = false
   }
 }
 const historyRetryTick = ref(0)
@@ -465,7 +497,7 @@ watch(
     askBaseline.value = null
     askBaselineEpoch++
     clearSentRound()
-    void load()
+    if (knowledgeVersion.value?.id !== props.id) void load()
   },
   { immediate: true },
 )
@@ -474,7 +506,7 @@ watch(
   ([target, id]) => {
     if (target?.id !== id) return
     knowledgeVersion.value = null
-    void switchVersion(target.version)
+    void switchVersion(undefined, target.version)
   },
   { immediate: true },
 )
@@ -1120,7 +1152,7 @@ async function sendFeedback(options: SendFeedbackOptions = {}): Promise<boolean>
     )
     // Guard even comment-only sends against an earlier choice still in transit.
     const send = () =>
-      expected ? api.sendFeedback(id, images, false, expected) : api.sendFeedback(id, images)
+      api.sendFeedback(id, images, false, expected ?? undefined, explicit && !prototypeTweaks)
     let result = await send()
     // If the first flush raced WebSocket delivery, retry with the same selection.
     if (
@@ -1582,9 +1614,9 @@ async function comment(
 
 async function save(
   input: { content?: string; title?: string; reason?: string } = {},
-): Promise<boolean> {
+): Promise<ArtifactView | null> {
   const current = artifact.value
-  if (!current) return false
+  if (!current) return null
   saving.value = true
   try {
     const detail = await api.saveArtifact(props.id, {
@@ -1596,18 +1628,18 @@ async function save(
       ...(body.value?.quotes ? { quotes: body.value.quotes() } : {}),
       includeVersions: false,
     })
-    if (props.id !== current.id) return false
+    if (props.id !== current.id) return null
     viewRequest++
     comments.value = detail.comments
     latest.value = detail.artifact.version
     show(detail.artifact)
-    return true
+    return detail.artifact
   } catch (error) {
     // The reason is written for the agent; the user gets a plain line.
     if (error instanceof ApiError && error.localized.key === 'error.artifactInvalid') {
       report(t('artifact.invalidSave'))
     } else report(error)
-    return false
+    return null
   } finally {
     saving.value = false
   }

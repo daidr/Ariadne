@@ -72,8 +72,23 @@ func (store *Store) ChangePersonalKnowledge(action, id, body, recipient string, 
 				if id != "line:"+strconv.Itoa(i) || body != line || textutil.Trim(body) == "" {
 					continue
 				}
-				config["instructions"] = textutil.Trim(strings.Join(slices.Delete(lines, i, i+1), "\n"))
-				item := Object{"id": "personal:" + uuid.NewString(), "body": body, "revision": 1, "updatedAt": time.Now().UnixMilli(), "recipients": Object{}}
+				// Store the original position including other converted rows. That
+				// lets the user restore several rules in any order, even duplicates.
+				var slots []int
+				for _, raw := range rows {
+					if at, ok := number(object(raw)["position"]); ok {
+						slots = append(slots, int(at))
+					}
+				}
+				slices.Sort(slots)
+				position := i
+				for _, at := range slots {
+					if at <= position {
+						position++
+					}
+				}
+				config["instructions"] = strings.Join(slices.Delete(lines, i, i+1), "\n")
+				item := Object{"id": "personal:" + uuid.NewString(), "body": body, "position": position, "lineCount": len(lines) + len(slots), "revision": 1, "updatedAt": time.Now().UnixMilli(), "recipients": Object{}}
 				config["personalKnowledge"] = append([]any{item}, rows...)
 				return nil
 			}
@@ -104,14 +119,40 @@ func (store *Store) ChangePersonalKnowledge(action, id, body, recipient string, 
 				return nil
 			case "restore":
 				line := text(row["body"])
-				if !slices.Contains(strings.Split(instructions, "\n"), line) {
-					next := textutil.Trim(instructions + "\n" + line)
+				lines := strings.Split(instructions, "\n")
+				// An empty string can mean no lines, or one remaining blank line.
+				count, _ := number(row["lineCount"])
+				if instructions == "" && int(count) <= len(rows) {
+					lines = nil
+				}
+				at, positioned := number(row["position"])
+				if positioned || !slices.Contains(lines, line) {
+					index := len(lines)
+					if positioned {
+						index = int(at)
+						for _, other := range rows {
+							if slot, ok := number(object(other)["position"]); ok && slot < at {
+								index--
+							}
+						}
+					}
+					next := strings.Join(slices.Insert(lines, min(len(lines), max(0, index)), line), "\n")
 					if length(next) > 16000 {
 						return domainerr.New("error.instructionsFull", nil)
 					}
 					config["instructions"] = next
 				}
 			case "forget":
+				if at, ok := number(row["position"]); ok {
+					for _, other := range rows {
+						if count, ok := number(object(other)["lineCount"]); ok {
+							object(other)["lineCount"] = count - 1
+						}
+						if slot, ok := number(object(other)["position"]); ok && slot > at {
+							object(other)["position"] = slot - 1
+						}
+					}
+				}
 			default:
 				return bad("knowledge action")
 			}

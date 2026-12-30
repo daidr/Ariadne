@@ -506,7 +506,7 @@ describe('ArtifactEditor prototype tweaks local preview & explicit send', () => 
       dense: true,
     })
     expect(sendFeedback).toHaveBeenCalledTimes(1)
-    expect(sendFeedback).toHaveBeenCalledWith('art_board_1', [])
+    expect(sendFeedback).toHaveBeenCalledWith('art_board_1', [], false, undefined, false)
     expect(getPendingArtifactFeedback('art_board_1')).toBeUndefined()
 
     // Feedback bar shows sent round (with withdraw), never pending countdown.
@@ -617,10 +617,16 @@ describe('ArtifactEditor prototype tweaks local preview & explicit send', () => 
 
     expect(applyRecommendedSpy).not.toHaveBeenCalled()
     expect(readNodeTweakValues(doc)).toEqual({ accent: '#10b981', gap: 24 })
-    expect(sendFeedback).toHaveBeenCalledExactlyOnceWith('art_board_1', [], false, {
-      optionIds: [],
-      baseline: { version: 1, pendingComments: 0 },
-    })
+    expect(sendFeedback).toHaveBeenCalledExactlyOnceWith(
+      'art_board_1',
+      [],
+      false,
+      {
+        optionIds: [],
+        baseline: { version: 1, pendingComments: 0 },
+      },
+      false,
+    )
 
     wrapper.unmount()
   })

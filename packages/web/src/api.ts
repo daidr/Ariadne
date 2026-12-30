@@ -1906,6 +1906,7 @@ export const api = {
     images: string[],
     leaving = false,
     expectedSelection?: WhiteboardSelection,
+    explicitSubmission = false,
   ) =>
     leaving
       ? void fetch('/api/rpc/ariadne.v1.ArtifactService/SendArtifactFeedback', {
@@ -1914,7 +1915,7 @@ export const api = {
           headers: { authorization: authorizationHeader(), 'content-type': 'application/json' },
           body: JSON.stringify({ artifactId: id, images: [], expectedSelection }),
         }).catch(() => {})
-      : domain2Api.sendArtifactFeedback(id, images, expectedSelection),
+      : domain2Api.sendArtifactFeedback(id, images, expectedSelection, explicitSubmission),
   withdrawFeedback: (id: string, round: number) => domain2Api.withdrawArtifactFeedback(id, round),
   /** Where a page joins an artifact's room, and the query that lets it in. */
   sharedRoom: (id: string) => ({

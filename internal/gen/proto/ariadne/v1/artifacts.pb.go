@@ -2838,8 +2838,10 @@ type SendArtifactFeedbackRequest struct {
 	ArtifactId        string                 `protobuf:"bytes,1,opt,name=artifact_id,json=artifactId,proto3" json:"artifact_id,omitempty"`
 	Images            []string               `protobuf:"bytes,2,rep,name=images,proto3" json:"images,omitempty"`
 	ExpectedSelection *WhiteboardSelection   `protobuf:"bytes,3,opt,name=expected_selection,json=expectedSelection,proto3,oneof" json:"expected_selection,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Only the user's submit action confirms structured answers for knowledge.
+	ExplicitSubmission bool `protobuf:"varint,4,opt,name=explicit_submission,json=explicitSubmission,proto3" json:"explicit_submission,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *SendArtifactFeedbackRequest) Reset() {
@@ -2891,6 +2893,13 @@ func (x *SendArtifactFeedbackRequest) GetExpectedSelection() *WhiteboardSelectio
 		return x.ExpectedSelection
 	}
 	return nil
+}
+
+func (x *SendArtifactFeedbackRequest) GetExplicitSubmission() bool {
+	if x != nil {
+		return x.ExplicitSubmission
+	}
+	return false
 }
 
 type SendArtifactFeedbackResponse struct {
@@ -4197,12 +4206,13 @@ const file_ariadne_v1_artifacts_proto_rawDesc = "" +
 	"\vartifact_id\x18\x01 \x01(\tR\n" +
 	"artifactId\"P\n" +
 	"\x18RefreshDashboardResponse\x124\n" +
-	"\bartifact\x18\x01 \x01(\v2\x18.ariadne.v1.ArtifactViewR\bartifact\"\xc2\x01\n" +
+	"\bartifact\x18\x01 \x01(\v2\x18.ariadne.v1.ArtifactViewR\bartifact\"\xf3\x01\n" +
 	"\x1bSendArtifactFeedbackRequest\x12\x1f\n" +
 	"\vartifact_id\x18\x01 \x01(\tR\n" +
 	"artifactId\x12\x16\n" +
 	"\x06images\x18\x02 \x03(\tR\x06images\x12S\n" +
-	"\x12expected_selection\x18\x03 \x01(\v2\x1f.ariadne.v1.WhiteboardSelectionH\x00R\x11expectedSelection\x88\x01\x01B\x15\n" +
+	"\x12expected_selection\x18\x03 \x01(\v2\x1f.ariadne.v1.WhiteboardSelectionH\x00R\x11expectedSelection\x88\x01\x01\x12/\n" +
+	"\x13explicit_submission\x18\x04 \x01(\bR\x12explicitSubmissionB\x15\n" +
 	"\x13_expected_selection\"\x99\x01\n" +
 	"\x1cSendArtifactFeedbackResponse\x12A\n" +
 	"\bfeedback\x18\x01 \x01(\v2 .ariadne.v1.ArtifactFeedbackViewH\x00R\bfeedback\x88\x01\x01\x12)\n" +

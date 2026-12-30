@@ -6,6 +6,7 @@ import { defineComponent, ref, shallowRef, watchEffect, type PropType } from 'vu
 import * as Y from 'yjs'
 import { api } from '../api'
 import { setLocale } from '../i18n'
+import { knowledgeVersion } from '../knowledge'
 import { state } from '../store'
 import type { BoardNodeSnapshot } from './board-snapshot'
 import { summarizeDecisionGroups } from './decision-groups'
@@ -16,10 +17,12 @@ const live = ref<FlowDocument>({ version: 1, nodes: [], edges: [] })
 const applyRecommended = vi.fn()
 const pictures = vi.fn(async () => [])
 
+let socket: EventTarget & { send: ReturnType<typeof vi.fn>; readyState: number }
+let doc: Y.Doc
 vi.mock('./shared', () => ({
   useSharedArtifact: () => ({
-    doc: new Y.Doc(),
-    provider: shallowRef({}),
+    doc,
+    provider: shallowRef({ ws: socket, synced: true }),
     ready: ref(true),
     connected: ref(true),
   }),
@@ -82,12 +85,18 @@ function detail(version: number, content: FlowDocument, base: number, pendingCom
 }
 
 async function openBoard(notes: number, picked = false, alreadySent = false, baseline = board()) {
+  socket = Object.assign(new EventTarget(), { send: vi.fn(), readyState: WebSocket.OPEN })
+  doc = new Y.Doc()
   live.value = board(picked)
   const draft = detail(2, live.value, alreadySent ? 2 : 1, notes)
   const get = vi
     .spyOn(api, 'getArtifact')
     .mockImplementation(async (_, options) =>
-      options?.version === 1 ? detail(1, baseline, 1, 0) : draft,
+      options?.version === 1
+        ? detail(1, baseline, 1, 0)
+        : options?.version
+          ? { ...draft, whiteboardBaseline: undefined }
+          : draft,
     )
   const send = vi.spyOn(api, 'sendFeedback').mockImplementation(async () => {
     draft.whiteboardBaseline = { version: 2, pendingComments: 0 }
@@ -109,7 +118,19 @@ async function openBoard(notes: number, picked = false, alreadySent = false, bas
   })
   const wrapper = mount(ArtifactEditor, {
     props: { id, place: 'full' },
-    global: { stubs: { ViewActions: true, ArtifactHistory: true, CommentList: true } },
+    global: {
+      stubs: {
+        ViewActions: true,
+        ArtifactHistory: true,
+        CommentList: true,
+        DouPopover: defineComponent({
+          name: 'DouPopover',
+          props: { open: Boolean },
+          emits: ['update:open'],
+          template: `<div><slot/><slot v-if="open" name="content" :close="() => {}" /></div>`,
+        }),
+      },
+    },
   })
   await flushPromises()
   await flushPromises()
@@ -129,6 +150,67 @@ describe('Whiteboard decision feedback', () => {
     vi.restoreAllMocks()
     vi.clearAllMocks()
   })
+
+  test('opens the latest knowledge source with a live baseline and submits a new pick', async () => {
+    knowledgeVersion.value = { id, version: 2 }
+    const { wrapper, button, get, send } = await openBoard(0)
+    expect(get).not.toHaveBeenCalledWith(id, expect.objectContaining({ version: 2 }))
+    live.value = board(true)
+    await flushPromises()
+    expect(button().attributes('disabled')).toBeUndefined()
+    await button().trigger('click')
+    await flushPromises()
+    expect(send).toHaveBeenCalledWith(
+      id,
+      [],
+      false,
+      { optionIds: ['card'], baseline: { version: 1, pendingComments: 0 } },
+      true,
+    )
+    wrapper.unmount()
+  })
+
+  test.each(['delayed', 'timeout', 'changed'])(
+    'finalizing waits for the room to receive the last edit (%s)',
+    async (mode) => {
+      const { wrapper } = await openBoard(0)
+      const save = vi.spyOn(api, 'saveArtifact').mockResolvedValue(detail(3, board(true), 1, 0))
+      const finalize = vi.spyOn(api, 'changeKnowledge').mockResolvedValue()
+      vi.spyOn(api, 'listKnowledge').mockResolvedValue({ enabledProjects: ['prj_1'], items: [] })
+      doc.getMap('nodes').set('card', true)
+      wrapper.findComponent({ name: 'DouPopover' }).vm.$emit('update:open', true)
+      await flushPromises()
+      await wrapper.findAll('.artifact-menu-item').at(-1)!.trigger('click')
+      await flushPromises()
+      expect(socket.send).toHaveBeenCalledTimes(1)
+      const frame = socket.send.mock.calls[0]![0] as Uint8Array
+      expect(frame.slice(0, 2)).toEqual(new Uint8Array([0, 0]))
+      expect(frame.slice(3)).toEqual(Y.encodeStateVector(doc))
+      const receive = (type: number) =>
+        socket.dispatchEvent(
+          new MessageEvent('message', { data: new Uint8Array([0, type, 2, 0, 0]).buffer }),
+        )
+      receive(2)
+      await vi.advanceTimersByTimeAsync(mode === 'timeout' ? 5100 : 350)
+      expect(save).not.toHaveBeenCalled()
+      expect(finalize).not.toHaveBeenCalled()
+      if (mode === 'changed') doc.getMap('nodes').set('card', false)
+      receive(1)
+      await flushPromises()
+      if (mode === 'delayed') {
+        expect(save).toHaveBeenCalledTimes(1)
+        expect(finalize).toHaveBeenCalledWith({
+          action: 'finalize',
+          projectId: 'prj_1',
+          id,
+          revision: 3,
+        })
+      } else {
+        expect(finalize).not.toHaveBeenCalled()
+      }
+      wrapper.unmount()
+    },
+  )
 
   test('keeps a newer title editable and submits it against the acknowledged version', async () => {
     const { wrapper } = await openBoard(0)
@@ -195,10 +277,16 @@ describe('Whiteboard decision feedback', () => {
       const before = JSON.stringify(live.value)
       await button().trigger('click')
       await flushPromises()
-      expect(send).toHaveBeenCalledExactlyOnceWith(id, [], false, {
-        optionIds: picked ? ['card'] : [],
-        baseline: { version: 1, pendingComments: 1 },
-      })
+      expect(send).toHaveBeenCalledExactlyOnceWith(
+        id,
+        [],
+        false,
+        {
+          optionIds: picked ? ['card'] : [],
+          baseline: { version: 1, pendingComments: 1 },
+        },
+        true,
+      )
       expect(pictures).not.toHaveBeenCalled()
       expect(applyRecommended).not.toHaveBeenCalled()
       expect(JSON.stringify(live.value)).toBe(before)
@@ -215,8 +303,8 @@ describe('Whiteboard decision feedback', () => {
     await vi.advanceTimersByTimeAsync(300)
     const expected = { optionIds: [], baseline: { version: 1, pendingComments: 1 } }
     expect(send.mock.calls).toEqual([
-      [id, [], false, expected],
-      [id, [], false, expected],
+      [id, [], false, expected, true],
+      [id, [], false, expected, true],
     ])
     expect(wrapper.get('.artifact-feedback-bar').text()).toContain('反馈已发送')
     wrapper.unmount()
@@ -240,10 +328,16 @@ describe('Whiteboard decision feedback', () => {
     await button().trigger('click')
     await vi.advanceTimersByTimeAsync(500)
     await flushPromises()
-    expect(send).toHaveBeenCalledExactlyOnceWith(id, [], false, {
-      optionIds: ['card'],
-      baseline: { version: 2, pendingComments: 1 },
-    })
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      id,
+      [],
+      false,
+      {
+        optionIds: ['card'],
+        baseline: { version: 2, pendingComments: 1 },
+      },
+      true,
+    )
     expect(button().text()).toBe('发送选择和批注')
     expect(button().attributes('disabled')).toBeUndefined()
     wrapper.unmount()

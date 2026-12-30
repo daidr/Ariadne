@@ -453,6 +453,7 @@ export const en: Record<MessageKey, string> = {
   'knowledge.version': 'Open source (v{version})',
   'knowledge.open': 'View source',
   'knowledge.finalize': 'Finalize and save',
+  'knowledge.syncFailed': 'Latest edits not confirmed. Try finalizing again.',
   'knowledge.saved': 'Saved version {version}',
   'knowledge.pr': 'Pull request',
   'knowledge.issue': 'Issue',

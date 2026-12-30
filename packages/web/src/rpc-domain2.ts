@@ -1988,10 +1988,12 @@ export function createDomain2Api(transport: Transport = rpcTransport) {
     async sendArtifactFeedback(
       id: string,
       images: string[],
-      expectedSelection?: WhiteboardSelection,
+      expectedSelection: WhiteboardSelection | undefined,
+      explicitSubmission: boolean,
     ): Promise<{ feedback: ArtifactFeedbackView | null; baselineChanged?: boolean }> {
       const response = await clients.artifacts.sendArtifactFeedback({
         artifactId: id,
+        explicitSubmission,
         expectedSelection: expectedSelection && {
           optionIds: expectedSelection.optionIds,
           baseline: expectedSelection.baseline && {

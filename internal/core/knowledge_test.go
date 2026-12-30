@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/daidr/Ariadne/internal/eventstore"
@@ -163,7 +164,7 @@ func TestKnowledgeFinalizeAndConfirmedAnswers(t *testing.T) {
 	if f.ChangeKnowledge(t.Context(), "p1", finalize) == nil {
 		t.Fatal("accepted old version")
 	}
-	f.event("artifact.feedback", `{"artifactId":"art","version":2,"round":1,"notify":"c1","images":[],"items":[{"kind":"edit","diff":"unconfirmed"},{"kind":"answer","answers":[{"question":"颜色","values":["绿色"]}]}]}`)
+	f.event("artifact.feedback", `{"explicitSubmission":true,"artifactId":"art","version":2,"round":1,"notify":"c1","images":[],"items":[{"kind":"edit","diff":"unconfirmed"},{"kind":"answer","answers":[{"question":"颜色","values":["绿色"]}]}]}`)
 	rows := f.list(2)
 	if rows[0].Body != "颜色：绿色" || rows[1].Body != "Original" || rows[1].SourceVersion != 1 {
 		t.Fatal(rows)
@@ -172,4 +173,50 @@ func TestKnowledgeFinalizeAndConfirmedAnswers(t *testing.T) {
 	f.event("artifact.feedback_withdrawn", `{"artifactId":"art","round":1}`)
 	f.search("绿色", 0)
 	f.list(1)
+}
+
+func TestKnowledgeSearchTail(t *testing.T) {
+	f := newKnowledgeFixture(t)
+	f.change(KnowledgeChange{Action: "create", Body: "开头" + strings.Repeat("中", 1200) + "唯一关键词：结果42"})
+	f.share(f.list(1)[0], true)
+	for _, project := range []string{"p1", "p2"} {
+		for _, query := range []string{"唯一关键词", "开头 唯一关键词"} {
+			rows, err := f.SearchKnowledge(t.Context(), project, query)
+			if err != nil || len(rows) != 1 || !strings.Contains(rows[0].Body, "唯一关键词：结果42") || utf16Length(rows[0].Body) > 800 {
+				t.Fatal(project, rows, err)
+			}
+			if project == "p2" && (rows[0].ID != "" || rows[0].ProjectID != "" || rows[0].Source != "shared") {
+				t.Fatal(rows)
+			}
+		}
+	}
+}
+
+func TestKnowledgeIssueRetryAndRelink(t *testing.T) {
+	f := newKnowledgeFixture(t)
+	ctx := t.Context()
+	if _, err := f.RevisePlan(ctx, "p1", PlanRevision{Author: "user", Reason: "plan", Ops: []map[string]any{planAdd("n", "Task")}}); err != nil {
+		t.Fatal(err)
+	}
+	issue := LinkedIssue{Tracker: "github", Number: 12, Title: "Task", URL: "https://example.org/issues/12"}
+	link := func() {
+		t.Helper()
+		if _, err := f.LinkIssue(ctx, "p1", "n", issue, "user"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link()
+	f.change(KnowledgeChange{Action: "configure", Enabled: true})
+	link()
+	issue.Title = "Updated"
+	link()
+	f.list(0)
+	if _, err := f.UnlinkIssue(ctx, "p1", "n", issue.Tracker, issue.Number, "user"); err != nil {
+		t.Fatal(err)
+	}
+	link()
+	link()
+	if f.list(1)[0].Title != "#12 Updated" {
+		t.Fatal("missing relinked issue")
+	}
 }

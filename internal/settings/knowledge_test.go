@@ -61,3 +61,42 @@ func TestPersonalKnowledgeConversion(t *testing.T) {
 		t.Fatal(s.Work(), s.PersonalKnowledge())
 	}
 }
+
+func TestPersonalKnowledgeRestoreLayout(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rules = "规则 A\n  子规则 B\n\n规则 C\n规则 A"
+	if _, err := s.UpdateWork(Object{"instructions": rules}); err != nil {
+		t.Fatal(err)
+	}
+	convert := func(i int) PersonalEntry {
+		t.Helper()
+		k := s.PreviewInstructions()[i]
+		if err := s.ChangePersonalKnowledge("convert", k.ID, k.Body, "", 0, false); err != nil {
+			t.Fatal(err)
+		}
+		return s.PersonalKnowledge()[0]
+	}
+	a := convert(0)
+	if got := s.Work()["instructions"]; got != "  子规则 B\n\n规则 C\n规则 A" {
+		t.Fatalf("indentation changed: %q", got)
+	}
+	c := convert(1)
+	b := convert(0)
+	last := convert(0)
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []PersonalEntry{a, b, c, last} {
+		if err := s.ChangePersonalKnowledge("restore", k.ID, "", "", k.Revision, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := s.Work()["instructions"]; got != rules {
+		t.Fatalf("restore changed text: %q", got)
+	}
+}

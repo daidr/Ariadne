@@ -56,7 +56,12 @@ func knowledgeEvent(w *projectionWriter, e eventstore.Event, d, beforePR object)
 			discardKnowledge(w, p, k.text("id"), false)
 		}
 		return
-	case "pull_request.synced", "artifact.feedback", "plan.issue_linked", "knowledge.finalized":
+	case "artifact.feedback":
+		if !d.yes("explicitSubmission") {
+			return
+		}
+		fallthrough
+	case "pull_request.synced", "plan.issue_linked", "knowledge.finalized":
 		if w.one(`SELECT 1 FROM knowledge_settings WHERE project_id=? AND enabled_seq<?`, p, e.Seq) == nil {
 			return
 		}
@@ -76,6 +81,11 @@ func knowledgeEvent(w *projectionWriter, e eventstore.Event, d, beforePR object)
 		if e.Type == "plan.issue_linked" {
 			target = d.obj("issue")
 			k.Source = "issue"
+			// Upserts retain the original link sequence, including after a retry.
+			if w.one(`SELECT 1 FROM plan_node_issues i JOIN knowledge_settings s ON s.project_id=i.project_id
+                WHERE i.project_id=? AND i.node_id=? AND i.tracker=? AND i.number=? AND i.seq>s.enabled_seq`, p, d["nodeId"], target["tracker"], target["number"]) == nil {
+				return
+			}
 		}
 		k.URL = target.str("url")
 		if k.URL == "" {
@@ -133,7 +143,7 @@ func confirmedAnswers(d object) string {
 		case "choice":
 			for _, v := range array(item, "chosen") {
 				c := asObject(v)
-				if title := c.str("title"); title != "" {
+				if title := c.str("title"); title != "" && d.obj("changedGroups").yes(c.str("group")) {
 					lines = append(lines, c.str("groupTitle")+"："+title)
 				}
 			}
