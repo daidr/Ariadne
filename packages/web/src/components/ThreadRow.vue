@@ -2,7 +2,7 @@
 import ChangeTotals from './ChangeTotals.vue'
 import type { ThreadView } from '@ariadne/core'
 import { DouShimmer, DouText, DouTooltip } from 'dou-ui'
-import { AlarmClockIcon, CornerDownRightIcon } from '@dou-ui/icons'
+import { AlarmClockIcon } from '@dou-ui/icons'
 import { computed } from 'vue'
 import { dayText, t } from '../i18n'
 import { questionOf, statusLine, threadStageLabel } from '../stage'
@@ -34,13 +34,8 @@ const title = computed(() => {
     (props.thread.stage === 'done' ? t('review.ended') : threadStageLabel(props.thread.stage))
   )
 })
+const changes = computed(() => !props.nested && branchChanges(props.thread))
 const endColumn = computed(() => !!props.thread.pullRequest || props.hasReviewer)
-// The action slot reserves space across the full row, including beside the title.
-const titleLines = computed(() => {
-  if (props.nested) return 2
-  if (props.compact) return 3
-  return endColumn.value ? 2 : true
-})
 const unfinished = computed(() => !props.nested && unfinishedProgress(props.thread))
 </script>
 
@@ -50,21 +45,17 @@ const unfinished = computed(() => !props.nested && unfinishedProgress(props.thre
     :class="{
       'row-nested': nested,
       'row-compact': compact || endColumn,
-      'row-pair': !compact && hasReviewer && thread.pullRequest,
     }"
   >
     <span class="row-head">
-      <span class="row-stage">
-        <DouText v-if="nested" variant="tertiary" class="row-reviewed" aria-hidden="true">
-          <CornerDownRightIcon />
-        </DouText>
-        <StageIcon v-else :stage="thread.stage" :pull-request-state="thread.pullRequest?.state" />
+      <span v-if="!nested" class="row-stage">
+        <StageIcon :stage="thread.stage" :pull-request-state="thread.pullRequest?.state" />
       </span>
       <DouText
-        :truncate="titleLines"
+        truncate
         :title="title"
         class="row-title"
-        :class="{ 'row-trim': titleLines === true }"
+        :class="{ 'row-trim': !compact && !endColumn && !nested }"
         :size="nested ? 'sm' : undefined"
         :variant="nested ? 'secondary' : undefined"
       >
@@ -74,8 +65,9 @@ const unfinished = computed(() => !props.nested && unfinishedProgress(props.thre
         <span class="row-details" :class="{ 'row-has-actions': endColumn }">
           <ReviewMark v-if="!hasReviewer" :thread="thread" />
           <ChangeTotals
-            v-if="branchChanges(thread) && !nested"
-            :totals="branchChanges(thread)!"
+            v-if="changes"
+            :totals="changes"
+            :title="`${t('changes.files', { count: changes.files })} +${changes.added} −${changes.removed}`"
             :thread-id="thread.id"
             class="row-mark row-trim"
           />
@@ -130,10 +122,9 @@ const unfinished = computed(() => !props.nested && unfinishedProgress(props.thre
   }
 }
 
-/* A reviewing thread sits under its author, past the author's status icon. */
+/* The menu indents the review under its author. */
 .row-nested {
   padding-block: 4px;
-  padding-inline-start: 24px;
 }
 
 @supports (text-box: trim-both cap alphabetic) {
@@ -159,16 +150,6 @@ const unfinished = computed(() => !props.nested && unfinishedProgress(props.thre
   text-box: trim-both cap alphabetic;
 }
 
-.row-reviewed {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  font-size: 16px;
-}
-
 .row-title {
   flex: 1;
   min-width: 0;
@@ -176,15 +157,6 @@ const unfinished = computed(() => !props.nested && unfinishedProgress(props.thre
 
 .row-nested .row-title {
   line-height: 20px;
-}
-.row-nested:not(.row-compact) .row-head {
-  align-items: flex-start;
-}
-.row-nested:not(.row-compact) .row-meta {
-  min-height: 20px;
-}
-.row-nested:not(.row-compact) .row-reviewed {
-  margin-top: 2px;
 }
 
 .row-meta {
@@ -272,7 +244,10 @@ const unfinished = computed(() => !props.nested && unfinishedProgress(props.thre
 .row-compact .row-title {
   grid-area: title;
   line-height: 20px;
-  text-wrap: pretty;
+}
+
+.row-compact.row-nested .row-title {
+  grid-column-start: 1;
 }
 
 .row-compact:not(:has(.row-time)) .row-title {
@@ -324,19 +299,29 @@ const unfinished = computed(() => !props.nested && unfinishedProgress(props.thre
   display: none;
 }
 
-@container thread-menu (max-width: 300px) {
-  .row-pair .row-details {
-    min-height: calc(2 * var(--thread-status-height));
+/* Never clip a long count to a different number. The title retains both totals. */
+.row-details .change-totals {
+  max-width: 100%;
+}
+.row-details :deep(.totals-added),
+.row-details :deep(.totals-removed) {
+  min-width: 0;
+  overflow-x: clip;
+  text-overflow: ellipsis;
+}
+
+/* In the narrowest rows the description and counts share the full label width. */
+@container (max-width: 125px) {
+  .row-compact .row-foot,
+  .row-compact .row-details {
+    grid-column-start: 1;
   }
-  .row-details .row-mark {
-    flex-wrap: wrap;
-    max-width: 100%;
-  }
+}
+
+@container (max-width: 92px) {
   .row-details .change-totals {
-    column-gap: 7px;
-  }
-  .row-details :deep(.totals-removed) {
-    margin-inline-start: 0;
+    gap: 0;
+    font-size: 12px;
   }
 }
 </style>

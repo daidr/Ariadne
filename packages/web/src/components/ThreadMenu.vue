@@ -53,7 +53,6 @@ function reviewLabel(key: string | number) {
 <template>
   <DouMenu
     class="thread-menu"
-    :class="{ 'thread-menu-compact': compact }"
     :items="rows"
     actions-visible="always"
     @select="(key) => emit('select', key)"
@@ -129,11 +128,22 @@ function reviewLabel(key: string | number) {
 .review-toggle[aria-expanded='true'] {
   --dou-button-fg: var(--dou-color-primary-text);
 }
+/* Indent the entire review, preserving DouMenu's hover and selection. */
+.thread-menu :deep(.dou-menu__item:has(.row-nested)) {
+  margin-inline-start: 24px;
+  width: calc(100% - 24px);
+}
+.thread-menu :deep(.dou-menu__item:has(.row-nested):not(:hover, .is-selected)) {
+  background-color: var(--dou-color-bg-muted);
+}
+
 @container thread-menu (max-width: 300px) {
-  .thread-menu:not(.thread-menu-compact) .thread-actions {
-    flex-direction: column-reverse;
-    gap: 0;
-    align-items: flex-end;
+  .thread-actions {
+    font-size: var(--dou-font-size-sm);
+  }
+  .review-toggle {
+    padding-inline: 2px;
+    gap: 3px;
   }
 }
 .thread-end {

@@ -369,6 +369,11 @@ function bring(group: DockGroup, key: side.ListKey) {
   padding: 8px 8px max(8px, var(--ariadne-safe-bottom)) 16px;
 }
 
+/* At the 220px split minimum, leave room for the thread's counts and links. */
+.pane-list:has(> .thread-list) {
+  padding-inline: clamp(4px, 25% - 51px, 16px) clamp(4px, 25% - 51px, 8px);
+}
+
 /* The plan's canvas fills its pane. */
 .pane-flush {
   padding: 0;
