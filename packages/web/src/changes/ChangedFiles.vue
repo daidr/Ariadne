@@ -2,6 +2,7 @@
 import { fileIconOf, FolderGitIcon, MessageIcon, ScanSearchIcon } from '@dou-ui/icons'
 import { DouText, DouTree, type TreeNodeData } from 'dou-ui'
 import { t } from '../i18n'
+import DiffPath from './DiffPath.vue'
 import type { FileNode } from './files'
 
 /** The changed files as a tree, with each file's status and comments. */
@@ -57,7 +58,7 @@ function commentKey(node: FileNode): string {
           (node as FileNode).repo
             ? [(node as FileNode).label, (node as FileNode).repo!.branch]
                 .filter(Boolean)
-                .join(' · ')
+                .join(' / ')
             : ((node as FileNode).file?.path ?? node.label)
         "
       >
@@ -67,7 +68,12 @@ function commentKey(node: FileNode): string {
           v-else-if="(node as FileNode).file"
           class="file-icon"
         />
-        <span class="file-name">{{ node.label }}</span>
+        <DiffPath
+          v-if="(node as FileNode).file"
+          class="file-name"
+          :path="(node as FileNode).label"
+        />
+        <span v-else class="file-name">{{ node.label }}</span>
         <template v-if="(node as FileNode).repo">
           <DouText
             v-if="(node as FileNode).repo!.branch"

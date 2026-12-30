@@ -7,7 +7,7 @@ import DelegationTodo from './DelegationTodo.vue'
 const group: DelegationPlan = {
   id: 'att_1',
   type: 'steps',
-  title: '画板组件库 · 默认手形工具',
+  title: '画板组件库：默认手形工具',
   items: [
     { title: 'PR 已合并', status: 'done', description: 'https://example.org/board/pull/42' },
     { title: '等待发布', status: 'waiting', description: null },

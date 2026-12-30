@@ -386,7 +386,7 @@ test('shows reviewing status in the activity slot with reviewer shortcut and low
   })
   wrappers.push(wrapper)
 
-  expect(wrapper.text()).toContain('AI 审阅中 · 第 2 轮')
+  expect(wrapper.text()).toContain('AI 审阅中，第 2 轮')
   const openBtn = wrapper.get('button')
   expect(openBtn.text()).toBe('看审阅')
   await openBtn.trigger('click')
@@ -405,7 +405,7 @@ test('shows reviewing status in the activity slot with reviewer shortcut and low
   // Hides shortcut button when the reviewer thread is not listed.
   state.detail = { threads: [] } as never
   await wrapper.setProps({ queued: false })
-  expect(wrapper.text()).toContain('AI 审阅中 · 第 2 轮')
+  expect(wrapper.text()).toContain('AI 审阅中，第 2 轮')
   expect(wrapper.find('button').exists()).toBe(false)
 })
 

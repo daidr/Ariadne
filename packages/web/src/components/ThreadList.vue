@@ -1,6 +1,14 @@
 <script setup lang="ts">
 import type { ThreadView } from '@ariadne/core'
-import { DouButton, DouEmpty, DouMenu, DouSpinner, DouText, type MenuOption } from 'dou-ui'
+import {
+  DouBadge,
+  DouButton,
+  DouEmpty,
+  DouMenu,
+  DouSpinner,
+  DouText,
+  type MenuOption,
+} from 'dou-ui'
 import { ChevronDownIcon, ChevronRightIcon } from '@dou-ui/icons'
 import { computed, ref } from 'vue'
 import { t } from '../i18n'
@@ -102,7 +110,7 @@ const noteBeside = (event: MouseEvent | KeyboardEvent) => (beside = event.altKey
         :aria-controls="`thread-group-${group}`"
         @click="toggle(group)"
       >
-        {{ t(`threads.group.${group}`) }} · {{ list.length }}
+        {{ t(`threads.group.${group}`) }} <DouBadge :value="list.length" tone="neutral" />
         <template #trailing>
           <ChevronDownIcon v-if="isOpen(group)" />
           <ChevronRightIcon v-else />

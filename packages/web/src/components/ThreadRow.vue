@@ -54,39 +54,41 @@ const unfinished = computed(() => {
       >
         {{ nested ? t('review.row') : thread.title }}
       </DouText>
-      <ReviewMark :thread="thread" />
-      <ChangeTotals
-        v-if="branchChanges(thread) && !nested"
-        :totals="branchChanges(thread)!"
-        :thread-id="thread.id"
-        class="row-mark row-trim"
-      />
-      <DouText v-if="unfinished && !nested" size="sm" variant="tertiary" class="row-mark">
-        <DouProgress
-          type="circle"
-          :value="unfinished.done"
-          :max="unfinished.total"
-          :width="12"
-          :stroke-width="2"
-          color="var(--dou-color-text-tertiary)"
-          :label="t('threads.progress')"
+      <span class="row-meta">
+        <ReviewMark :thread="thread" />
+        <ChangeTotals
+          v-if="branchChanges(thread) && !nested"
+          :totals="branchChanges(thread)!"
+          :thread-id="thread.id"
+          class="row-mark row-trim"
         />
-        <span class="row-trim">{{ unfinished.done }}/{{ unfinished.total }}</span>
-      </DouText>
-      <DouTooltip
-        v-if="thread.aside && !thread.aside.due"
-        :content="thread.aside.reason || undefined"
-      >
-        <DouText size="sm" variant="tertiary" class="row-mark">
-          <AlarmClockIcon aria-hidden="true" />
-          <span class="row-trim">{{
-            t('aside.until', { date: dayText(thread.aside.until) })
-          }}</span>
+        <DouText v-if="unfinished && !nested" size="sm" variant="tertiary" class="row-mark">
+          <DouProgress
+            type="circle"
+            :value="unfinished.done"
+            :max="unfinished.total"
+            :width="12"
+            :stroke-width="2"
+            color="var(--dou-color-text-tertiary)"
+            :label="t('threads.progress')"
+          />
+          <span class="row-trim">{{ unfinished.done }}/{{ unfinished.total }}</span>
         </DouText>
-      </DouTooltip>
-      <DouText size="sm" variant="tertiary" class="row-time row-trim">
-        <DouRelativeTime :value="Math.min(thread.activeAt, now)" :now="now" short />
-      </DouText>
+        <DouTooltip
+          v-if="thread.aside && !thread.aside.due"
+          :content="thread.aside.reason || undefined"
+        >
+          <DouText size="sm" variant="tertiary" class="row-mark">
+            <AlarmClockIcon aria-hidden="true" />
+            <span class="row-trim">{{
+              t('aside.until', { date: dayText(thread.aside.until) })
+            }}</span>
+          </DouText>
+        </DouTooltip>
+        <DouText size="sm" variant="tertiary" class="row-time row-trim">
+          <DouRelativeTime :value="Math.min(thread.activeAt, now)" :now="now" short />
+        </DouText>
+      </span>
     </span>
     <span v-if="line" class="row-foot">
       <DouText
@@ -105,6 +107,7 @@ const unfinished = computed(() => {
 
 <style scoped>
 .row {
+  container-type: inline-size;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -164,6 +167,32 @@ const unfinished = computed(() => {
 .row-title {
   flex: 1;
   min-width: 0;
+}
+
+.row-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  max-width: 62%;
+  justify-content: flex-end;
+}
+
+/* A dock split can leave less than 180px for a row, even on desktop. */
+@container (max-width: 300px) {
+  .row-head {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    row-gap: 4px;
+  }
+
+  .row-meta {
+    grid-column: 2;
+    max-width: none;
+    min-height: 18px;
+    justify-content: flex-start;
+  }
 }
 
 .row-mark {

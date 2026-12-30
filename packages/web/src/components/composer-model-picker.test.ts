@@ -166,7 +166,7 @@ describe('ConversationPanel cascading model and effort switcher', () => {
     wrappers.push(wrapper)
     await flushPromises()
 
-    expect(wrapper.find('.conversation-model').text()).toBe('Gemini 4 · 高')
+    expect(wrapper.find('.conversation-model').text()).toBe('Gemini 4 / 高')
 
     const trigger = wrapper.find(`button[title="${t('thread.model')}"]`)
     expect(trigger.exists()).toBe(true)
@@ -212,7 +212,7 @@ describe('ConversationPanel cascading model and effort switcher', () => {
     state.models = [{ id: 'm-gemini', label: 'Gemini 4', efforts: [] }]
     await nextTick()
     expect(wrapper.find(`button[title="${t('thread.model')}"]`).exists()).toBe(false)
-    expect(wrapper.find('.conversation-model').text()).toBe('Gemini 4 · 高')
+    expect(wrapper.find('.conversation-model').text()).toBe('Gemini 4 / 高')
   })
 
   test('displays coordinator model with resolved low effort in the composer footer', async () => {
@@ -238,7 +238,7 @@ describe('ConversationPanel cascading model and effort switcher', () => {
     await flushPromises()
 
     expect(wrapper.find(`button[title="${t('thread.model')}"]`).exists()).toBe(false)
-    expect(wrapper.find('.conversation-model').text()).toBe('Gemini 4 · 低')
+    expect(wrapper.find('.conversation-model').text()).toBe('Gemini 4 / 低')
 
     state.coordinator = {
       ...state.coordinator,
@@ -283,9 +283,9 @@ describe('ConversationPanel cascading model and effort switcher', () => {
     wrappers.push(wrapper)
     await flushPromises()
 
-    expect(wrapper.find('.conversation-model').text()).toBe('Claude Opus · 中')
+    expect(wrapper.find('.conversation-model').text()).toBe('Claude Opus / 中')
     await wrapper.find(`button[title="${t('thread.model')}"]`).trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('Claude Opus · 中')
+    expect(wrapper.text()).toContain('Claude Opus / 中')
   })
 })

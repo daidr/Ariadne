@@ -10,6 +10,7 @@ import { nextTick } from 'vue'
 import { resetCodeLanguageCache } from '../highlighting/code-language'
 import { createShikiService } from '../highlighting/shiki'
 import ChangedFileDiff from './ChangedFileDiff.vue'
+import DiffPath from './DiffPath.vue'
 
 const testShiki = createShikiService(() => createJavaScriptRegexEngine())
 const loadShikiMock = vi.fn(async (language: string) => {
@@ -23,6 +24,22 @@ vi.mock('../highlighting/shiki-code-language', () => ({
 
 const sfcSource = readFileSync(resolve(import.meta.dirname, 'ChangedFileDiff.vue'), 'utf8')
 const styleBlock = sfcSource.match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] ?? ''
+
+describe('Diff paths', () => {
+  test.each([
+    ['src/WorkspaceRegression.mobile.test.ts', '.mobile.test.ts'],
+    ['src/WorkspaceRegression.test.ts', '.test.ts'],
+    ['WorkspaceRegression.test.ts', '.test.ts'],
+    ['src/.env', ''],
+    ['Makefile', ''],
+  ])('keeps the suffix of %s separate without changing the path', (path, suffix) => {
+    const wrapper = mount(DiffPath, { props: { path } })
+    expect(wrapper.element.textContent).toBe(path)
+    expect(wrapper.find('.suffix').exists()).toBe(Boolean(suffix))
+    if (suffix) expect(wrapper.get('.suffix').text()).toBe(suffix)
+    wrapper.unmount()
+  })
+})
 
 describe('ChangedFileDiff vertical scrolling', () => {
   test('does not cap diff height and uses native scroll-y=false, worker pool, syncHighlightLines=0, and sticky single-line toolbar', () => {

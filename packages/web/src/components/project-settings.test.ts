@@ -491,14 +491,14 @@ describe('ProjectSettings', () => {
     expect(cascaders).toHaveLength(3)
 
     // Initially all three roles show dynamic global inheritance previews.
-    expect(cascaders[0]!.props('options')[0].label).toBe('跟随全局（OpenAI / gpt-5 · 高）')
-    expect(cascaders[1]!.props('options')[0].label).toBe('跟随全局（OpenAI / gpt-5 · 低）')
+    expect(cascaders[0]!.props('options')[0].label).toBe('跟随全局（OpenAI / gpt-5 / 高）')
+    expect(cascaders[1]!.props('options')[0].label).toBe('跟随全局（OpenAI / gpt-5 / 低）')
     expect(cascaders[2]!.props('options')[0].label).toBe('跟随全局（和提问的一方相同）')
 
     // Overriding thread model immediately updates coordinator's inherited preview.
     await cascaders[0]!.vm.$emit('update:modelValue', ['m-special', 'medium'])
     await flushPromises()
-    expect(cascaders[1]!.props('options')[0].label).toBe('跟随全局（Claude Code / opus · 低）')
+    expect(cascaders[1]!.props('options')[0].label).toBe('跟随全局（Claude Code / opus / 低）')
 
     // Override coordinator and research as well, then save.
     await cascaders[1]!.vm.$emit('update:modelValue', ['m-global', 'low'])

@@ -659,6 +659,7 @@ function modelBrief(model: DraftModel) {
 @container (max-width: 340px) {
   .settings-model-grid {
     grid-template-columns: minmax(0, 1fr);
+    row-gap: 16px;
   }
 }
 </style>

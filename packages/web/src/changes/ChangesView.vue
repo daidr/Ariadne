@@ -145,7 +145,6 @@ const fileMax = computed(() =>
 )
 // In a narrow pane, the existing file picker takes the place of the sidebar.
 const narrow = computed(() => containerWidth.value > 0 && containerWidth.value < NARROW_PX)
-const compactHeader = computed(() => props.place === 'full' && narrow.value)
 const filesHidden = computed({
   get: () => narrow.value || filesCollapsed.value,
   set: (value) => {
@@ -792,23 +791,35 @@ const methodOptions = computed(() => [
           >
             {{ t('changes.embeddedRepo') }}
           </DouTag>
-          <ViewActions v-if="compactHeader" class="changes-nav" :view="view" :place="place" />
+          <ViewActions v-if="narrow" class="changes-nav" :view="view" :place="place" />
         </div>
-        <DouText v-if="turn" variant="tertiary" size="sm" class="changes-meta" truncate>
+        <DouText
+          v-if="turn"
+          variant="tertiary"
+          size="sm"
+          class="changes-meta"
+          :truncate="narrow ? 4 : true"
+        >
           <template v-if="isMultiRepo">
-            {{ t('changes.repos', { count: repoGroups.length }) }} ·
+            {{ t('changes.repos', { count: repoGroups.length }) }}
           </template>
           <template v-else-if="singleRepoContext">
             {{ singleRepoContext
-            }}<template v-if="singleRepo?.branch"> ({{ singleRepo.branch }})</template> ·
+            }}<template v-if="singleRepo?.branch"> ({{ singleRepo.branch }})</template>
           </template>
           {{ t('changes.files', { count: turn.total.files }) }}
           <span class="changes-added">+{{ turn.total.added }}</span>
           <span class="changes-removed">−{{ turn.total.removed }}</span>
         </DouText>
-        <DouText v-else-if="isMultiRepo" variant="tertiary" size="sm" class="changes-meta" truncate>
-          {{ t('changes.repos', { count: repoGroups.length }) }} ·
-          {{ t('changes.commits', { count: totalCommitsCount }) }} ·
+        <DouText
+          v-else-if="isMultiRepo"
+          variant="tertiary"
+          size="sm"
+          class="changes-meta"
+          :truncate="narrow ? 4 : true"
+        >
+          {{ t('changes.repos', { count: repoGroups.length }) }}
+          {{ t('changes.commits', { count: totalCommitsCount }) }}
           {{ t('changes.files', { count: totalFilesCount }) }}
           <span class="changes-added">+{{ totals.added }}</span>
           <span class="changes-removed">−{{ totals.removed }}</span>
@@ -818,16 +829,15 @@ const methodOptions = computed(() => [
           variant="tertiary"
           size="sm"
           class="changes-meta"
-          :truncate="compactHeader ? 4 : true"
+          :truncate="narrow ? 4 : true"
         >
-          <template v-if="singleRepoContext">{{ singleRepoContext }} · </template>
+          <template v-if="singleRepoContext">{{ singleRepoContext }} </template>
           <template v-if="singleRepo.base && singleRepo.base !== singleRepo.branch">
             {{ singleRepo.branch }} → {{ singleRepo.base }}
           </template>
           <template v-else>{{ singleRepo.branch }}</template>
-          <br v-if="compactHeader" />
-          <template v-else> · </template>
-          {{ t('changes.commits', { count: singleRepo.commits.length }) }} ·
+          <br v-if="narrow" />
+          {{ t('changes.commits', { count: singleRepo.commits.length }) }}
           {{ t('changes.files', { count: singleRepo.files.length }) }}
           <span class="changes-added">+{{ totals.added }}</span>
           <span class="changes-removed">−{{ totals.removed }}</span>
@@ -842,8 +852,8 @@ const methodOptions = computed(() => [
         @update:model-value="switchScope"
       />
       <ReviewMark v-if="thread && !turn" :thread="thread" />
-      <div v-if="!turn && (!compactHeader || hasUpdate)" class="changes-update-slot">
-        <DouPopover v-if="hasUpdate" :aria-label="t('changes.newChanges')" placement="bottom-end">
+      <div v-if="!turn && hasUpdate" class="changes-update-slot">
+        <DouPopover :aria-label="t('changes.newChanges')" placement="bottom-end">
           <DouButton
             size="sm"
             variant="ghost"
@@ -877,7 +887,7 @@ const methodOptions = computed(() => [
       >
         <DouButton size="sm" tone="primary" :disabled="hasUpdate" :aria-label="mergeLabel">
           <template #leading><GitMergeIcon /></template>
-          {{ compactHeader ? t('changes.mergeConfirm') : mergeLabel }}
+          {{ narrow ? t('changes.mergeConfirm') : mergeLabel }}
         </DouButton>
         <template #title>
           <span class="merge-target">{{ mergeLabel }}</span>
@@ -908,7 +918,7 @@ const methodOptions = computed(() => [
           {{ t('changes.skipMerge') }}
         </DouDropdownItem>
       </ThreadTools>
-      <ViewActions v-if="!compactHeader" :view="view" :place="place" />
+      <ViewActions v-if="!narrow" :view="view" :place="place" />
     </div>
 
     <DouAlert v-if="problem" tone="danger" class="changes-alert">
@@ -1032,7 +1042,7 @@ const methodOptions = computed(() => [
                 </div>
                 <DouText variant="tertiary" size="sm" class="repo-section-meta">
                   <template v-if="!turn && item.group.commits.length > 0">
-                    {{ t('changes.commits', { count: item.group.commits.length }) }} ·
+                    {{ t('changes.commits', { count: item.group.commits.length }) }}
                   </template>
                   {{ t('changes.files', { count: item.group.files.length }) }}
                   <span class="changes-added">+{{ item.group.totals.added }}</span>
@@ -1182,15 +1192,15 @@ const methodOptions = computed(() => [
 
 /* Reserve the first row for the title and navigation. Let the metadata share
    the next row with whichever review controls fit. */
-.is-full.is-narrow .changes-header {
+.is-narrow .changes-header {
   justify-content: flex-end;
 }
 
-.is-full.is-narrow .changes-title {
+.is-narrow .changes-title {
   display: contents;
 }
 
-.is-full.is-narrow .changes-title-row {
+.is-narrow .changes-title-row {
   flex: 0 0 100%;
 }
 
@@ -1198,19 +1208,19 @@ const methodOptions = computed(() => [
   margin-inline-start: auto;
 }
 
-.is-full.is-narrow .changes-meta {
+.is-narrow .changes-meta {
   flex: 1 0 min(100%, 12em);
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
 .changes-added {
-  color: var(--dou-color-success);
+  color: var(--dou-color-success-text);
   margin-left: 4px;
 }
 
 .changes-removed {
-  color: var(--dou-color-danger);
+  color: var(--dou-color-danger-text);
   margin-left: 4px;
 }
 

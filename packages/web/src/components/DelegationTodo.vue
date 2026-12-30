@@ -64,7 +64,9 @@ function prNumber(text?: string) {
             <DouLink v-if="prNumber(item.description)" external :href="item.description"
               >#{{ prNumber(item.description) }}</DouLink
             >
-            <template v-else-if="item.description"> · {{ item.description }}</template>
+            <span v-else-if="item.description" class="step-description">{{
+              item.description
+            }}</span>
           </DouText>
         </template>
       </DouChatPlan>
@@ -120,6 +122,9 @@ function prNumber(text?: string) {
 .summary[aria-hidden='true'] {
   grid-template-rows: 0fr;
   opacity: 0;
+}
+.step-description {
+  margin-inline-start: 6px;
 }
 .steps {
   margin: 4px 0 0 calc(-1 * var(--dou-collapse-gap));

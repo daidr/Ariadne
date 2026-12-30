@@ -10,6 +10,7 @@ import { ApiError } from '../api'
 import { codeEditorWorker } from '../highlighting/code-worker-pool'
 import { t, tm } from '../i18n'
 import { useReviewComments, type ReviewNote } from '../review/review-comments'
+import DiffPath from './DiffPath.vue'
 import { useCodeLanguage } from './languages'
 import { useLineComments } from './line-comments'
 
@@ -92,7 +93,7 @@ const { language } = useCodeLanguage(() => props.file.path)
 <template>
   <section class="file-diff" :aria-label="file.path">
     <header v-if="problem || !versions || versions.skipped" class="file-diff-header">
-      <DouText size="sm" weight="medium" truncate :title="file.path">{{ file.path }}</DouText>
+      <DiffPath class="current-path" :path="file.path" :title="file.path" />
       <DouText v-if="file.previousPath" variant="tertiary" size="sm" truncate>
         {{ t('changes.renamed', { path: file.previousPath }) }}
       </DouText>
@@ -130,7 +131,7 @@ const { language } = useCodeLanguage(() => props.file.path)
     >
       <template #title>
         <span class="file-diff-title">
-          <DouText size="sm" weight="medium" truncate :title="file.path">{{ file.path }}</DouText>
+          <DiffPath class="current-path" :path="file.path" :title="file.path" />
           <DouText v-if="file.previousPath" variant="tertiary" size="sm" truncate>
             {{ t('changes.renamed', { path: file.previousPath }) }}
           </DouText>
@@ -160,6 +161,11 @@ const { language } = useCodeLanguage(() => props.file.path)
   .file-diff-header {
     min-height: 44px;
   }
+}
+
+.current-path {
+  font-size: var(--dou-font-size-sm);
+  font-weight: var(--dou-font-weight-medium);
 }
 
 .file-diff-title {
