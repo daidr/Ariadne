@@ -11,6 +11,9 @@ import (
 
 type processTree struct{}
 
+// HideConsole is a no-op on Unix: starting a child does not open a console.
+func HideConsole(*exec.Cmd) {}
+
 func prepareTree(command *exec.Cmd) (*processTree, error) {
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	return &processTree{}, nil

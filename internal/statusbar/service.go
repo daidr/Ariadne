@@ -802,6 +802,9 @@ func (service *Service) renderAndPublish(
 	onlyProviderKind string,
 	force bool,
 ) (*Update, error) {
+	service.mu.Lock()
+	generation := service.cacheGen
+	service.mu.Unlock()
 	conv, err := service.options.Repository.GetConversation(ctx, conversationID)
 	if err != nil {
 		return nil, err
@@ -817,8 +820,7 @@ func (service *Service) renderAndPublish(
 			Items:          []ItemView{},
 			UpdatedAt:      nowMs,
 		}
-		service.publishUpdate(update, false)
-		return update, nil
+		return service.publishUpdate(update, false, generation), nil
 	}
 
 	sbCtx, err := service.buildContext(ctx, conv)
@@ -866,13 +868,19 @@ func (service *Service) renderAndPublish(
 		Items:          items,
 		UpdatedAt:      nowMs,
 	}
-	service.publishUpdate(update, true)
-	return update, nil
+	return service.publishUpdate(update, true, generation), nil
 }
 
-func (service *Service) publishUpdate(update *Update, retain bool) {
+func (service *Service) publishUpdate(update *Update, retain bool, generation uint64) *Update {
+	// Invalidation schedules a replacement. Never publish the older snapshot
+	// over it, even if the stale provider's own cache entry was discarded.
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	if generation != service.cacheGen {
+		return &Update{ProjectID: update.ProjectID, ConversationID: update.ConversationID, Items: []ItemView{}, Superseded: true}
+	}
 	if service.options.State == nil || update == nil {
-		return
+		return update
 	}
 	_ = service.options.State.Set(realtime.Update{
 		Kind:           "statusBar",
@@ -880,6 +888,7 @@ func (service *Service) publishUpdate(update *Update, retain bool) {
 		ConversationID: update.ConversationID,
 		Value:          update,
 	}, retain)
+	return update
 }
 
 func scopeMatches(scope, role string) bool {

@@ -56,6 +56,7 @@ import {
 const props = defineProps<{
   conversationId: string
   threadId?: string | null
+  previewItems?: StatusBarItemView[]
 }>()
 
 const openSettings = inject(openSettingsKey, () => {})
@@ -74,9 +75,11 @@ const savingQuick = shallowRef(false)
 const refreshing = shallowRef(false)
 
 const role = computed<'thread' | 'coordinator'>(() => (props.threadId ? 'thread' : 'coordinator'))
-const settingsEnabled = computed(() => state.statusBarSettings?.enabled ?? true)
+const settingsEnabled = computed(
+  () => props.previewItems !== undefined || (state.statusBarSettings?.enabled ?? true),
+)
 const items = computed<StatusBarItemView[]>(
-  () => state.statusBar[props.conversationId]?.items ?? [],
+  () => props.previewItems ?? state.statusBar[props.conversationId]?.items ?? [],
 )
 const visible = computed(() => settingsEnabled.value && items.value.length > 0)
 

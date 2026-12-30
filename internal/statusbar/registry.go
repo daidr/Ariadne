@@ -215,6 +215,17 @@ func (registry *Registry) Register(provider sdk.StatusBarProvider) (func(), erro
 	}, nil
 }
 
+// RefreshTitle keeps a live provider's identity, order and settings while
+// invalidating cached renders after its implementation has changed.
+func (registry *Registry) RefreshTitle(kind string, title sdk.LocalizedText) {
+	registry.mu.Lock()
+	if entry := registry.providers[kind]; entry != nil {
+		entry.Title = copyLocalizedText(title)
+	}
+	registry.mu.Unlock()
+	registry.notifyChanged()
+}
+
 func (registry *Registry) Get(kind string) (sdk.StatusBarProvider, bool) {
 	registry.mu.RLock()
 	defer registry.mu.RUnlock()

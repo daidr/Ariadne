@@ -626,7 +626,8 @@ export function fromProtoPluginRecord(record: ProtoPluginRecord): PluginRecord {
   return {
     id: record.id ?? null,
     name: record.name ? fromProtoLocalizedText(record.name) : null,
-    source: record.source === 'builtin' ? 'builtin' : 'path',
+    source: record.source === 'builtin' || record.source === 'web' ? record.source : 'path',
+    ...(record.revision ? { revision: record.revision } : {}),
     path: record.path ?? null,
     status:
       record.status === 'loaded' ? 'loaded' : record.status === 'disabled' ? 'disabled' : 'failed',

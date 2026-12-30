@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {
+  toast,
   DouAlert,
   DouButton,
   DouCard,
@@ -10,8 +11,9 @@ import {
   DouTag,
   DouText,
 } from 'dou-ui'
-import { TrashIcon } from '@dou-ui/icons'
-import { computed, onMounted, ref } from 'vue'
+import { PlusIcon, TrashIcon } from '@dou-ui/icons'
+import { computed, onMounted, ref, shallowRef } from 'vue'
+import { defineAsyncView } from './async-view'
 import { api, ApiError, type PluginRecord } from '../api'
 import { lt, t, tm } from '../i18n'
 import { openPluginSettings, pluginsChanged } from '../plugin-config'
@@ -29,6 +31,26 @@ const browseLocal = (typed: string) => api.browseLocal(typed).then((result) => r
 const emit = defineEmits<{ changed: [] }>()
 
 const plugins = ref<PluginRecord[]>([])
+const PluginStudio = defineAsyncView(() => import('./PluginStudio.vue'))
+const studio = shallowRef<Awaited<ReturnType<typeof api.openPluginDraft>>>()
+async function editDraft(id?: string) {
+  pending.value++
+  try {
+    studio.value = await api.openPluginDraft(id)
+  } catch (cause) {
+    toast.danger(message(cause))
+  } finally {
+    pending.value--
+  }
+}
+function published() {
+  pluginsChanged()
+  emit('changed')
+}
+function closeDraft() {
+  studio.value = undefined
+  void run(() => api.listPlugins(), false)
+}
 const path = ref('')
 const pending = ref(0)
 const busy = computed(() => pending.value > 0)
@@ -126,7 +148,7 @@ const nameOf = (plugin: PluginRecord) =>
 <template>
   <div class="plugins">
     <!-- The warning matters once code from elsewhere is loaded. -->
-    <DouText v-if="local.length" size="sm" variant="secondary">
+    <DouText v-if="local.some((p) => p.source === 'path')" size="sm" variant="secondary">
       {{ t('plugins.help') }}
     </DouText>
     <form class="plugins-add" @submit.prevent="add">
@@ -141,13 +163,20 @@ const nameOf = (plugin: PluginRecord) =>
       <DouButton size="sm" native-type="submit" :disabled="!path.trim()" :loading="busy">
         {{ t('plugins.add') }}
       </DouButton>
+      <DouButton size="sm" variant="outline" :disabled="busy" @click="editDraft()">
+        <template #leading><PlusIcon /></template>{{ t('plugins.create') }}
+      </DouButton>
     </form>
+    <PluginStudio v-if="studio" v-bind="studio" @close="closeDraft" @published="published" />
     <DouAlert v-if="error" tone="danger">{{ error }}</DouAlert>
     <DouCard v-for="plugin in local" :key="plugin.id ?? plugin.path ?? ''" padding="sm">
       <div class="plugins-row">
         <div class="plugins-main">
           <div class="plugins-title">
             <DouText weight="medium">{{ nameOf(plugin) }}</DouText>
+            <DouTag v-if="plugin.source === 'web' && plugin.status !== 'loaded'" size="sm">{{
+              t('plugins.draft')
+            }}</DouTag>
             <DouTag
               v-for="cap in pluginCapabilities(plugin)"
               :key="cap"
@@ -178,6 +207,21 @@ const nameOf = (plugin: PluginRecord) =>
           </DouText>
         </div>
         <div class="plugins-actions">
+          <template v-if="plugin.source === 'web' && plugin.id && plugin.revision">
+            <DouButton size="sm" variant="outline" :disabled="busy" @click="editDraft(plugin.id)">{{
+              t('plugins.edit')
+            }}</DouButton>
+            <DouPopconfirm
+              :title="removeQuestion(plugin)"
+              tone="danger"
+              :confirm-text="t('plugins.remove')"
+              @confirm="run(() => api.deletePluginDraft(plugin.id!, plugin.revision!))"
+            >
+              <DouButton size="sm" variant="ghost" tone="danger" :aria-label="t('plugins.remove')"
+                ><TrashIcon
+              /></DouButton>
+            </DouPopconfirm>
+          </template>
           <DouButton
             v-if="plugin.id && plugin.configurable && plugin.status === 'loaded'"
             size="sm"

@@ -218,6 +218,14 @@ func resolveModel(config Object, role, given, givenEffort string, overrides *pro
 func (store *Store) ResolveModel(role, given, givenEffort string, kinds []sdk.ModelProviderInfo) (*ResolvedModel, error) {
 	return store.ResolveModelForProject(role, given, givenEffort, nil, kinds)
 }
+
+// ResolveNamedModel never falls back to a different provider if the selected
+// model has disappeared since the user opened a plugin draft.
+func (store *Store) ResolveNamedModel(id string, kinds []sdk.ModelProviderInfo) (*ResolvedModel, error) {
+	config := store.snapshot()
+	chosen := findByID(list(object(config["models"])["models"]), id)
+	return resolveConfig(config, "thread", "", "", chosen, true, false, kinds)
+}
 func (store *Store) ResolveModelForProject(role, given, givenEffort string, overrides *projectsettings.Models, kinds []sdk.ModelProviderInfo) (*ResolvedModel, error) {
 	if !hasString(roles, role) {
 		return nil, bad("role")

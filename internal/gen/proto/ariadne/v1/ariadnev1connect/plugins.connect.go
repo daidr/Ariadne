@@ -50,6 +50,18 @@ const (
 	// PluginServiceDeletePluginProcedure is the fully-qualified name of the PluginService's
 	// DeletePlugin RPC.
 	PluginServiceDeletePluginProcedure = "/ariadne.v1.PluginService/DeletePlugin"
+	// PluginServiceOpenPluginDraftProcedure is the fully-qualified name of the PluginService's
+	// OpenPluginDraft RPC.
+	PluginServiceOpenPluginDraftProcedure = "/ariadne.v1.PluginService/OpenPluginDraft"
+	// PluginServiceUpdatePluginDraftProcedure is the fully-qualified name of the PluginService's
+	// UpdatePluginDraft RPC.
+	PluginServiceUpdatePluginDraftProcedure = "/ariadne.v1.PluginService/UpdatePluginDraft"
+	// PluginServicePreviewPluginDraftProcedure is the fully-qualified name of the PluginService's
+	// PreviewPluginDraft RPC.
+	PluginServicePreviewPluginDraftProcedure = "/ariadne.v1.PluginService/PreviewPluginDraft"
+	// PluginServiceChatPluginDraftProcedure is the fully-qualified name of the PluginService's
+	// ChatPluginDraft RPC.
+	PluginServiceChatPluginDraftProcedure = "/ariadne.v1.PluginService/ChatPluginDraft"
 )
 
 // PluginServiceClient is a client for the ariadne.v1.PluginService service.
@@ -60,6 +72,10 @@ type PluginServiceClient interface {
 	SetPluginEnabled(context.Context, *connect.Request[v1.SetPluginEnabledRequest]) (*connect.Response[v1.SetPluginEnabledResponse], error)
 	AddPlugin(context.Context, *connect.Request[v1.AddPluginRequest]) (*connect.Response[v1.AddPluginResponse], error)
 	DeletePlugin(context.Context, *connect.Request[v1.DeletePluginRequest]) (*connect.Response[v1.DeletePluginResponse], error)
+	OpenPluginDraft(context.Context, *connect.Request[v1.OpenPluginDraftRequest]) (*connect.Response[v1.OpenPluginDraftResponse], error)
+	UpdatePluginDraft(context.Context, *connect.Request[v1.UpdatePluginDraftRequest]) (*connect.Response[v1.UpdatePluginDraftResponse], error)
+	PreviewPluginDraft(context.Context, *connect.Request[v1.PreviewPluginDraftRequest]) (*connect.Response[v1.PreviewPluginDraftResponse], error)
+	ChatPluginDraft(context.Context, *connect.Request[v1.ChatPluginDraftRequest]) (*connect.Response[v1.ChatPluginDraftResponse], error)
 }
 
 // NewPluginServiceClient constructs a client for the ariadne.v1.PluginService service. By default,
@@ -109,17 +125,45 @@ func NewPluginServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(pluginServiceMethods.ByName("DeletePlugin")),
 			connect.WithClientOptions(opts...),
 		),
+		openPluginDraft: connect.NewClient[v1.OpenPluginDraftRequest, v1.OpenPluginDraftResponse](
+			httpClient,
+			baseURL+PluginServiceOpenPluginDraftProcedure,
+			connect.WithSchema(pluginServiceMethods.ByName("OpenPluginDraft")),
+			connect.WithClientOptions(opts...),
+		),
+		updatePluginDraft: connect.NewClient[v1.UpdatePluginDraftRequest, v1.UpdatePluginDraftResponse](
+			httpClient,
+			baseURL+PluginServiceUpdatePluginDraftProcedure,
+			connect.WithSchema(pluginServiceMethods.ByName("UpdatePluginDraft")),
+			connect.WithClientOptions(opts...),
+		),
+		previewPluginDraft: connect.NewClient[v1.PreviewPluginDraftRequest, v1.PreviewPluginDraftResponse](
+			httpClient,
+			baseURL+PluginServicePreviewPluginDraftProcedure,
+			connect.WithSchema(pluginServiceMethods.ByName("PreviewPluginDraft")),
+			connect.WithClientOptions(opts...),
+		),
+		chatPluginDraft: connect.NewClient[v1.ChatPluginDraftRequest, v1.ChatPluginDraftResponse](
+			httpClient,
+			baseURL+PluginServiceChatPluginDraftProcedure,
+			connect.WithSchema(pluginServiceMethods.ByName("ChatPluginDraft")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // pluginServiceClient implements PluginServiceClient.
 type pluginServiceClient struct {
-	listPlugins      *connect.Client[v1.ListPluginsRequest, v1.ListPluginsResponse]
-	getPluginConfig  *connect.Client[v1.GetPluginConfigRequest, v1.GetPluginConfigResponse]
-	savePluginConfig *connect.Client[v1.SavePluginConfigRequest, v1.SavePluginConfigResponse]
-	setPluginEnabled *connect.Client[v1.SetPluginEnabledRequest, v1.SetPluginEnabledResponse]
-	addPlugin        *connect.Client[v1.AddPluginRequest, v1.AddPluginResponse]
-	deletePlugin     *connect.Client[v1.DeletePluginRequest, v1.DeletePluginResponse]
+	listPlugins        *connect.Client[v1.ListPluginsRequest, v1.ListPluginsResponse]
+	getPluginConfig    *connect.Client[v1.GetPluginConfigRequest, v1.GetPluginConfigResponse]
+	savePluginConfig   *connect.Client[v1.SavePluginConfigRequest, v1.SavePluginConfigResponse]
+	setPluginEnabled   *connect.Client[v1.SetPluginEnabledRequest, v1.SetPluginEnabledResponse]
+	addPlugin          *connect.Client[v1.AddPluginRequest, v1.AddPluginResponse]
+	deletePlugin       *connect.Client[v1.DeletePluginRequest, v1.DeletePluginResponse]
+	openPluginDraft    *connect.Client[v1.OpenPluginDraftRequest, v1.OpenPluginDraftResponse]
+	updatePluginDraft  *connect.Client[v1.UpdatePluginDraftRequest, v1.UpdatePluginDraftResponse]
+	previewPluginDraft *connect.Client[v1.PreviewPluginDraftRequest, v1.PreviewPluginDraftResponse]
+	chatPluginDraft    *connect.Client[v1.ChatPluginDraftRequest, v1.ChatPluginDraftResponse]
 }
 
 // ListPlugins calls ariadne.v1.PluginService.ListPlugins.
@@ -152,6 +196,26 @@ func (c *pluginServiceClient) DeletePlugin(ctx context.Context, req *connect.Req
 	return c.deletePlugin.CallUnary(ctx, req)
 }
 
+// OpenPluginDraft calls ariadne.v1.PluginService.OpenPluginDraft.
+func (c *pluginServiceClient) OpenPluginDraft(ctx context.Context, req *connect.Request[v1.OpenPluginDraftRequest]) (*connect.Response[v1.OpenPluginDraftResponse], error) {
+	return c.openPluginDraft.CallUnary(ctx, req)
+}
+
+// UpdatePluginDraft calls ariadne.v1.PluginService.UpdatePluginDraft.
+func (c *pluginServiceClient) UpdatePluginDraft(ctx context.Context, req *connect.Request[v1.UpdatePluginDraftRequest]) (*connect.Response[v1.UpdatePluginDraftResponse], error) {
+	return c.updatePluginDraft.CallUnary(ctx, req)
+}
+
+// PreviewPluginDraft calls ariadne.v1.PluginService.PreviewPluginDraft.
+func (c *pluginServiceClient) PreviewPluginDraft(ctx context.Context, req *connect.Request[v1.PreviewPluginDraftRequest]) (*connect.Response[v1.PreviewPluginDraftResponse], error) {
+	return c.previewPluginDraft.CallUnary(ctx, req)
+}
+
+// ChatPluginDraft calls ariadne.v1.PluginService.ChatPluginDraft.
+func (c *pluginServiceClient) ChatPluginDraft(ctx context.Context, req *connect.Request[v1.ChatPluginDraftRequest]) (*connect.Response[v1.ChatPluginDraftResponse], error) {
+	return c.chatPluginDraft.CallUnary(ctx, req)
+}
+
 // PluginServiceHandler is an implementation of the ariadne.v1.PluginService service.
 type PluginServiceHandler interface {
 	ListPlugins(context.Context, *connect.Request[v1.ListPluginsRequest]) (*connect.Response[v1.ListPluginsResponse], error)
@@ -160,6 +224,10 @@ type PluginServiceHandler interface {
 	SetPluginEnabled(context.Context, *connect.Request[v1.SetPluginEnabledRequest]) (*connect.Response[v1.SetPluginEnabledResponse], error)
 	AddPlugin(context.Context, *connect.Request[v1.AddPluginRequest]) (*connect.Response[v1.AddPluginResponse], error)
 	DeletePlugin(context.Context, *connect.Request[v1.DeletePluginRequest]) (*connect.Response[v1.DeletePluginResponse], error)
+	OpenPluginDraft(context.Context, *connect.Request[v1.OpenPluginDraftRequest]) (*connect.Response[v1.OpenPluginDraftResponse], error)
+	UpdatePluginDraft(context.Context, *connect.Request[v1.UpdatePluginDraftRequest]) (*connect.Response[v1.UpdatePluginDraftResponse], error)
+	PreviewPluginDraft(context.Context, *connect.Request[v1.PreviewPluginDraftRequest]) (*connect.Response[v1.PreviewPluginDraftResponse], error)
+	ChatPluginDraft(context.Context, *connect.Request[v1.ChatPluginDraftRequest]) (*connect.Response[v1.ChatPluginDraftResponse], error)
 }
 
 // NewPluginServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -205,6 +273,30 @@ func NewPluginServiceHandler(svc PluginServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(pluginServiceMethods.ByName("DeletePlugin")),
 		connect.WithHandlerOptions(opts...),
 	)
+	pluginServiceOpenPluginDraftHandler := connect.NewUnaryHandler(
+		PluginServiceOpenPluginDraftProcedure,
+		svc.OpenPluginDraft,
+		connect.WithSchema(pluginServiceMethods.ByName("OpenPluginDraft")),
+		connect.WithHandlerOptions(opts...),
+	)
+	pluginServiceUpdatePluginDraftHandler := connect.NewUnaryHandler(
+		PluginServiceUpdatePluginDraftProcedure,
+		svc.UpdatePluginDraft,
+		connect.WithSchema(pluginServiceMethods.ByName("UpdatePluginDraft")),
+		connect.WithHandlerOptions(opts...),
+	)
+	pluginServicePreviewPluginDraftHandler := connect.NewUnaryHandler(
+		PluginServicePreviewPluginDraftProcedure,
+		svc.PreviewPluginDraft,
+		connect.WithSchema(pluginServiceMethods.ByName("PreviewPluginDraft")),
+		connect.WithHandlerOptions(opts...),
+	)
+	pluginServiceChatPluginDraftHandler := connect.NewUnaryHandler(
+		PluginServiceChatPluginDraftProcedure,
+		svc.ChatPluginDraft,
+		connect.WithSchema(pluginServiceMethods.ByName("ChatPluginDraft")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/ariadne.v1.PluginService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case PluginServiceListPluginsProcedure:
@@ -219,6 +311,14 @@ func NewPluginServiceHandler(svc PluginServiceHandler, opts ...connect.HandlerOp
 			pluginServiceAddPluginHandler.ServeHTTP(w, r)
 		case PluginServiceDeletePluginProcedure:
 			pluginServiceDeletePluginHandler.ServeHTTP(w, r)
+		case PluginServiceOpenPluginDraftProcedure:
+			pluginServiceOpenPluginDraftHandler.ServeHTTP(w, r)
+		case PluginServiceUpdatePluginDraftProcedure:
+			pluginServiceUpdatePluginDraftHandler.ServeHTTP(w, r)
+		case PluginServicePreviewPluginDraftProcedure:
+			pluginServicePreviewPluginDraftHandler.ServeHTTP(w, r)
+		case PluginServiceChatPluginDraftProcedure:
+			pluginServiceChatPluginDraftHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -250,4 +350,20 @@ func (UnimplementedPluginServiceHandler) AddPlugin(context.Context, *connect.Req
 
 func (UnimplementedPluginServiceHandler) DeletePlugin(context.Context, *connect.Request[v1.DeletePluginRequest]) (*connect.Response[v1.DeletePluginResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ariadne.v1.PluginService.DeletePlugin is not implemented"))
+}
+
+func (UnimplementedPluginServiceHandler) OpenPluginDraft(context.Context, *connect.Request[v1.OpenPluginDraftRequest]) (*connect.Response[v1.OpenPluginDraftResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ariadne.v1.PluginService.OpenPluginDraft is not implemented"))
+}
+
+func (UnimplementedPluginServiceHandler) UpdatePluginDraft(context.Context, *connect.Request[v1.UpdatePluginDraftRequest]) (*connect.Response[v1.UpdatePluginDraftResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ariadne.v1.PluginService.UpdatePluginDraft is not implemented"))
+}
+
+func (UnimplementedPluginServiceHandler) PreviewPluginDraft(context.Context, *connect.Request[v1.PreviewPluginDraftRequest]) (*connect.Response[v1.PreviewPluginDraftResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ariadne.v1.PluginService.PreviewPluginDraft is not implemented"))
+}
+
+func (UnimplementedPluginServiceHandler) ChatPluginDraft(context.Context, *connect.Request[v1.ChatPluginDraftRequest]) (*connect.Response[v1.ChatPluginDraftResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ariadne.v1.PluginService.ChatPluginDraft is not implemented"))
 }

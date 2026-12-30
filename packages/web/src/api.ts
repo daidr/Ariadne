@@ -448,7 +448,8 @@ export interface PluginUsage {
 export interface PluginRecord {
   id: string | null
   name: LocalizedText | null
-  source: 'builtin' | 'path'
+  source: 'builtin' | 'path' | 'web'
+  revision?: string
   path: string | null
   status: 'loaded' | 'failed' | 'disabled'
   error: string | null
@@ -1342,6 +1343,60 @@ export const api = {
       ok: response.ok,
       ...(response.update ? { update: fromProtoStatusBarUpdate(response.update) } : {}),
     }
+  },
+  openPluginDraft: async (id = '') => {
+    const { draft, models } = await pluginClient.openPluginDraft({ id })
+    if (!draft) throw new Error('Missing plugin draft')
+    return { draft, models }
+  },
+  savePluginDraft: async (id: string, revision: string, source: string) => {
+    const { draft } = await pluginClient.updatePluginDraft({
+      id,
+      revision,
+      change: { case: 'source', value: source },
+    })
+    if (!draft) throw new Error('Missing plugin draft')
+    return draft
+  },
+  publishPluginDraft: async (id: string, revision: string, action: 'apply' | 'restore') => {
+    const { draft, diagnostic } = await pluginClient.updatePluginDraft({
+      id,
+      revision,
+      change: { case: action, value: true },
+    })
+    if (!draft) throw new Error('Missing plugin draft')
+    return { draft, diagnostic }
+  },
+  deletePluginDraft: async (id: string, revision: string) => {
+    await pluginClient.updatePluginDraft({ id, revision, change: { case: 'delete', value: true } })
+    return api.listPlugins()
+  },
+  previewPluginDraft: async (
+    id: string,
+    revision: string,
+    speed: number,
+    active: boolean,
+    signal: AbortSignal,
+  ) => {
+    const { name, diagnostic, update } = await pluginClient.previewPluginDraft(
+      { id, revision, speed, active },
+      { signal },
+    )
+    return { name, diagnostic, items: update ? fromProtoStatusBarUpdate(update).items : [] }
+  },
+  chatPluginDraft: async (
+    id: string,
+    revision: string,
+    prompt: string,
+    model: string,
+    signal: AbortSignal,
+  ) => {
+    const { draft } = await pluginClient.chatPluginDraft(
+      { id, revision, prompt, model },
+      { signal },
+    )
+    if (!draft) throw new Error('Missing plugin draft')
+    return draft
   },
   listPlugins: async (): Promise<{ plugins: PluginRecord[] }> => {
     const response = await pluginClient.listPlugins({})

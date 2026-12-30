@@ -209,6 +209,7 @@ type PluginRecord struct {
 	Provides      *PluginProvides        `protobuf:"bytes,7,opt,name=provides,proto3" json:"provides,omitempty"`
 	Configurable  bool                   `protobuf:"varint,8,opt,name=configurable,proto3" json:"configurable,omitempty"`
 	Usage         *PluginUsage           `protobuf:"bytes,9,opt,name=usage,proto3" json:"usage,omitempty"`
+	Revision      string                 `protobuf:"bytes,10,opt,name=revision,proto3" json:"revision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -306,6 +307,760 @@ func (x *PluginRecord) GetUsage() *PluginUsage {
 	return nil
 }
 
+func (x *PluginRecord) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+type PluginDraftMessage struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Role          string                 `protobuf:"bytes,1,opt,name=role,proto3" json:"role,omitempty"`
+	Text          string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PluginDraftMessage) Reset() {
+	*x = PluginDraftMessage{}
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PluginDraftMessage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PluginDraftMessage) ProtoMessage() {}
+
+func (x *PluginDraftMessage) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PluginDraftMessage.ProtoReflect.Descriptor instead.
+func (*PluginDraftMessage) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *PluginDraftMessage) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *PluginDraftMessage) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+type PluginDraft struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Revision      string                 `protobuf:"bytes,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	Source        string                 `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
+	Active        string                 `protobuf:"bytes,5,opt,name=active,proto3" json:"active,omitempty"`
+	CanRestore    bool                   `protobuf:"varint,6,opt,name=can_restore,json=canRestore,proto3" json:"can_restore,omitempty"`
+	Messages      []*PluginDraftMessage  `protobuf:"bytes,7,rep,name=messages,proto3" json:"messages,omitempty"`
+	Visible       bool                   `protobuf:"varint,8,opt,name=visible,proto3" json:"visible,omitempty"`
+	Failure       string                 `protobuf:"bytes,9,opt,name=failure,proto3" json:"failure,omitempty"`
+	HasPrevious   bool                   `protobuf:"varint,10,opt,name=has_previous,json=hasPrevious,proto3" json:"has_previous,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PluginDraft) Reset() {
+	*x = PluginDraft{}
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PluginDraft) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PluginDraft) ProtoMessage() {}
+
+func (x *PluginDraft) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PluginDraft.ProtoReflect.Descriptor instead.
+func (*PluginDraft) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *PluginDraft) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *PluginDraft) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+func (x *PluginDraft) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *PluginDraft) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *PluginDraft) GetActive() string {
+	if x != nil {
+		return x.Active
+	}
+	return ""
+}
+
+func (x *PluginDraft) GetCanRestore() bool {
+	if x != nil {
+		return x.CanRestore
+	}
+	return false
+}
+
+func (x *PluginDraft) GetMessages() []*PluginDraftMessage {
+	if x != nil {
+		return x.Messages
+	}
+	return nil
+}
+
+func (x *PluginDraft) GetVisible() bool {
+	if x != nil {
+		return x.Visible
+	}
+	return false
+}
+
+func (x *PluginDraft) GetFailure() string {
+	if x != nil {
+		return x.Failure
+	}
+	return ""
+}
+
+func (x *PluginDraft) GetHasPrevious() bool {
+	if x != nil {
+		return x.HasPrevious
+	}
+	return false
+}
+
+type OpenPluginDraftRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Omitting the id creates a draft with a new, server-owned identity.
+	Id            string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenPluginDraftRequest) Reset() {
+	*x = OpenPluginDraftRequest{}
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenPluginDraftRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenPluginDraftRequest) ProtoMessage() {}
+
+func (x *OpenPluginDraftRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenPluginDraftRequest.ProtoReflect.Descriptor instead.
+func (*OpenPluginDraftRequest) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *OpenPluginDraftRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type OpenPluginDraftResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Draft         *PluginDraft           `protobuf:"bytes,1,opt,name=draft,proto3" json:"draft,omitempty"`
+	Models        []*PluginDraftModel    `protobuf:"bytes,2,rep,name=models,proto3" json:"models,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenPluginDraftResponse) Reset() {
+	*x = OpenPluginDraftResponse{}
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenPluginDraftResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenPluginDraftResponse) ProtoMessage() {}
+
+func (x *OpenPluginDraftResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenPluginDraftResponse.ProtoReflect.Descriptor instead.
+func (*OpenPluginDraftResponse) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *OpenPluginDraftResponse) GetDraft() *PluginDraft {
+	if x != nil {
+		return x.Draft
+	}
+	return nil
+}
+
+func (x *OpenPluginDraftResponse) GetModels() []*PluginDraftModel {
+	if x != nil {
+		return x.Models
+	}
+	return nil
+}
+
+type PluginDraftModel struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	Preferred     bool                   `protobuf:"varint,3,opt,name=preferred,proto3" json:"preferred,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PluginDraftModel) Reset() {
+	*x = PluginDraftModel{}
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PluginDraftModel) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PluginDraftModel) ProtoMessage() {}
+
+func (x *PluginDraftModel) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PluginDraftModel.ProtoReflect.Descriptor instead.
+func (*PluginDraftModel) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *PluginDraftModel) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *PluginDraftModel) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *PluginDraftModel) GetPreferred() bool {
+	if x != nil {
+		return x.Preferred
+	}
+	return false
+}
+
+type UpdatePluginDraftRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Id       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Revision string                 `protobuf:"bytes,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	// Types that are valid to be assigned to Change:
+	//
+	//	*UpdatePluginDraftRequest_Source
+	//	*UpdatePluginDraftRequest_Apply
+	//	*UpdatePluginDraftRequest_Restore
+	//	*UpdatePluginDraftRequest_Delete
+	Change        isUpdatePluginDraftRequest_Change `protobuf_oneof:"change"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdatePluginDraftRequest) Reset() {
+	*x = UpdatePluginDraftRequest{}
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdatePluginDraftRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdatePluginDraftRequest) ProtoMessage() {}
+
+func (x *UpdatePluginDraftRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdatePluginDraftRequest.ProtoReflect.Descriptor instead.
+func (*UpdatePluginDraftRequest) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *UpdatePluginDraftRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *UpdatePluginDraftRequest) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+func (x *UpdatePluginDraftRequest) GetChange() isUpdatePluginDraftRequest_Change {
+	if x != nil {
+		return x.Change
+	}
+	return nil
+}
+
+func (x *UpdatePluginDraftRequest) GetSource() string {
+	if x != nil {
+		if x, ok := x.Change.(*UpdatePluginDraftRequest_Source); ok {
+			return x.Source
+		}
+	}
+	return ""
+}
+
+func (x *UpdatePluginDraftRequest) GetApply() bool {
+	if x != nil {
+		if x, ok := x.Change.(*UpdatePluginDraftRequest_Apply); ok {
+			return x.Apply
+		}
+	}
+	return false
+}
+
+func (x *UpdatePluginDraftRequest) GetRestore() bool {
+	if x != nil {
+		if x, ok := x.Change.(*UpdatePluginDraftRequest_Restore); ok {
+			return x.Restore
+		}
+	}
+	return false
+}
+
+func (x *UpdatePluginDraftRequest) GetDelete() bool {
+	if x != nil {
+		if x, ok := x.Change.(*UpdatePluginDraftRequest_Delete); ok {
+			return x.Delete
+		}
+	}
+	return false
+}
+
+type isUpdatePluginDraftRequest_Change interface {
+	isUpdatePluginDraftRequest_Change()
+}
+
+type UpdatePluginDraftRequest_Source struct {
+	Source string `protobuf:"bytes,3,opt,name=source,proto3,oneof"`
+}
+
+type UpdatePluginDraftRequest_Apply struct {
+	Apply bool `protobuf:"varint,4,opt,name=apply,proto3,oneof"`
+}
+
+type UpdatePluginDraftRequest_Restore struct {
+	Restore bool `protobuf:"varint,5,opt,name=restore,proto3,oneof"`
+}
+
+type UpdatePluginDraftRequest_Delete struct {
+	Delete bool `protobuf:"varint,6,opt,name=delete,proto3,oneof"`
+}
+
+func (*UpdatePluginDraftRequest_Source) isUpdatePluginDraftRequest_Change() {}
+
+func (*UpdatePluginDraftRequest_Apply) isUpdatePluginDraftRequest_Change() {}
+
+func (*UpdatePluginDraftRequest_Restore) isUpdatePluginDraftRequest_Change() {}
+
+func (*UpdatePluginDraftRequest_Delete) isUpdatePluginDraftRequest_Change() {}
+
+type UpdatePluginDraftResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Draft         *PluginDraft           `protobuf:"bytes,1,opt,name=draft,proto3" json:"draft,omitempty"`
+	Diagnostic    string                 `protobuf:"bytes,2,opt,name=diagnostic,proto3" json:"diagnostic,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdatePluginDraftResponse) Reset() {
+	*x = UpdatePluginDraftResponse{}
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdatePluginDraftResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdatePluginDraftResponse) ProtoMessage() {}
+
+func (x *UpdatePluginDraftResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdatePluginDraftResponse.ProtoReflect.Descriptor instead.
+func (*UpdatePluginDraftResponse) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *UpdatePluginDraftResponse) GetDraft() *PluginDraft {
+	if x != nil {
+		return x.Draft
+	}
+	return nil
+}
+
+func (x *UpdatePluginDraftResponse) GetDiagnostic() string {
+	if x != nil {
+		return x.Diagnostic
+	}
+	return ""
+}
+
+type PreviewPluginDraftRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Revision      string                 `protobuf:"bytes,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	Speed         float64                `protobuf:"fixed64,3,opt,name=speed,proto3" json:"speed,omitempty"`
+	Active        bool                   `protobuf:"varint,4,opt,name=active,proto3" json:"active,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PreviewPluginDraftRequest) Reset() {
+	*x = PreviewPluginDraftRequest{}
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewPluginDraftRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewPluginDraftRequest) ProtoMessage() {}
+
+func (x *PreviewPluginDraftRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewPluginDraftRequest.ProtoReflect.Descriptor instead.
+func (*PreviewPluginDraftRequest) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *PreviewPluginDraftRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *PreviewPluginDraftRequest) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+func (x *PreviewPluginDraftRequest) GetSpeed() float64 {
+	if x != nil {
+		return x.Speed
+	}
+	return 0
+}
+
+func (x *PreviewPluginDraftRequest) GetActive() bool {
+	if x != nil {
+		return x.Active
+	}
+	return false
+}
+
+type PreviewPluginDraftResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Diagnostic    string                 `protobuf:"bytes,1,opt,name=diagnostic,proto3" json:"diagnostic,omitempty"`
+	Update        *StatusBarUpdate       `protobuf:"bytes,2,opt,name=update,proto3" json:"update,omitempty"`
+	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PreviewPluginDraftResponse) Reset() {
+	*x = PreviewPluginDraftResponse{}
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewPluginDraftResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewPluginDraftResponse) ProtoMessage() {}
+
+func (x *PreviewPluginDraftResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewPluginDraftResponse.ProtoReflect.Descriptor instead.
+func (*PreviewPluginDraftResponse) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *PreviewPluginDraftResponse) GetDiagnostic() string {
+	if x != nil {
+		return x.Diagnostic
+	}
+	return ""
+}
+
+func (x *PreviewPluginDraftResponse) GetUpdate() *StatusBarUpdate {
+	if x != nil {
+		return x.Update
+	}
+	return nil
+}
+
+func (x *PreviewPluginDraftResponse) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type ChatPluginDraftRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Revision      string                 `protobuf:"bytes,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	Prompt        string                 `protobuf:"bytes,3,opt,name=prompt,proto3" json:"prompt,omitempty"`
+	Model         string                 `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChatPluginDraftRequest) Reset() {
+	*x = ChatPluginDraftRequest{}
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChatPluginDraftRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChatPluginDraftRequest) ProtoMessage() {}
+
+func (x *ChatPluginDraftRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChatPluginDraftRequest.ProtoReflect.Descriptor instead.
+func (*ChatPluginDraftRequest) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ChatPluginDraftRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ChatPluginDraftRequest) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+func (x *ChatPluginDraftRequest) GetPrompt() string {
+	if x != nil {
+		return x.Prompt
+	}
+	return ""
+}
+
+func (x *ChatPluginDraftRequest) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+type ChatPluginDraftResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Draft         *PluginDraft           `protobuf:"bytes,1,opt,name=draft,proto3" json:"draft,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChatPluginDraftResponse) Reset() {
+	*x = ChatPluginDraftResponse{}
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChatPluginDraftResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChatPluginDraftResponse) ProtoMessage() {}
+
+func (x *ChatPluginDraftResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChatPluginDraftResponse.ProtoReflect.Descriptor instead.
+func (*ChatPluginDraftResponse) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *ChatPluginDraftResponse) GetDraft() *PluginDraft {
+	if x != nil {
+		return x.Draft
+	}
+	return nil
+}
+
 type PluginConfig struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          *LocalizedText         `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -320,7 +1075,7 @@ type PluginConfig struct {
 
 func (x *PluginConfig) Reset() {
 	*x = PluginConfig{}
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[3]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -332,7 +1087,7 @@ func (x *PluginConfig) String() string {
 func (*PluginConfig) ProtoMessage() {}
 
 func (x *PluginConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[3]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -345,7 +1100,7 @@ func (x *PluginConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginConfig.ProtoReflect.Descriptor instead.
 func (*PluginConfig) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{3}
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *PluginConfig) GetName() *LocalizedText {
@@ -398,7 +1153,7 @@ type ListPluginsRequest struct {
 
 func (x *ListPluginsRequest) Reset() {
 	*x = ListPluginsRequest{}
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[4]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -410,7 +1165,7 @@ func (x *ListPluginsRequest) String() string {
 func (*ListPluginsRequest) ProtoMessage() {}
 
 func (x *ListPluginsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[4]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -423,7 +1178,7 @@ func (x *ListPluginsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPluginsRequest.ProtoReflect.Descriptor instead.
 func (*ListPluginsRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{4}
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{15}
 }
 
 type ListPluginsResponse struct {
@@ -435,7 +1190,7 @@ type ListPluginsResponse struct {
 
 func (x *ListPluginsResponse) Reset() {
 	*x = ListPluginsResponse{}
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[5]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -447,7 +1202,7 @@ func (x *ListPluginsResponse) String() string {
 func (*ListPluginsResponse) ProtoMessage() {}
 
 func (x *ListPluginsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[5]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -460,7 +1215,7 @@ func (x *ListPluginsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPluginsResponse.ProtoReflect.Descriptor instead.
 func (*ListPluginsResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{5}
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ListPluginsResponse) GetPlugins() []*PluginRecord {
@@ -479,7 +1234,7 @@ type GetPluginConfigRequest struct {
 
 func (x *GetPluginConfigRequest) Reset() {
 	*x = GetPluginConfigRequest{}
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[6]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -491,7 +1246,7 @@ func (x *GetPluginConfigRequest) String() string {
 func (*GetPluginConfigRequest) ProtoMessage() {}
 
 func (x *GetPluginConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[6]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -504,7 +1259,7 @@ func (x *GetPluginConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPluginConfigRequest.ProtoReflect.Descriptor instead.
 func (*GetPluginConfigRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{6}
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *GetPluginConfigRequest) GetPluginId() string {
@@ -523,7 +1278,7 @@ type GetPluginConfigResponse struct {
 
 func (x *GetPluginConfigResponse) Reset() {
 	*x = GetPluginConfigResponse{}
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[7]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -535,7 +1290,7 @@ func (x *GetPluginConfigResponse) String() string {
 func (*GetPluginConfigResponse) ProtoMessage() {}
 
 func (x *GetPluginConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[7]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -548,7 +1303,7 @@ func (x *GetPluginConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPluginConfigResponse.ProtoReflect.Descriptor instead.
 func (*GetPluginConfigResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{7}
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GetPluginConfigResponse) GetConfig() *PluginConfig {
@@ -568,7 +1323,7 @@ type SavePluginConfigRequest struct {
 
 func (x *SavePluginConfigRequest) Reset() {
 	*x = SavePluginConfigRequest{}
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[8]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -580,7 +1335,7 @@ func (x *SavePluginConfigRequest) String() string {
 func (*SavePluginConfigRequest) ProtoMessage() {}
 
 func (x *SavePluginConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[8]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -593,7 +1348,7 @@ func (x *SavePluginConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SavePluginConfigRequest.ProtoReflect.Descriptor instead.
 func (*SavePluginConfigRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{8}
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *SavePluginConfigRequest) GetPluginId() string {
@@ -619,7 +1374,7 @@ type SavePluginConfigResponse struct {
 
 func (x *SavePluginConfigResponse) Reset() {
 	*x = SavePluginConfigResponse{}
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[9]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -631,7 +1386,7 @@ func (x *SavePluginConfigResponse) String() string {
 func (*SavePluginConfigResponse) ProtoMessage() {}
 
 func (x *SavePluginConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[9]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -644,7 +1399,7 @@ func (x *SavePluginConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SavePluginConfigResponse.ProtoReflect.Descriptor instead.
 func (*SavePluginConfigResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{9}
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *SavePluginConfigResponse) GetConfig() *PluginConfig {
@@ -664,7 +1419,7 @@ type SetPluginEnabledRequest struct {
 
 func (x *SetPluginEnabledRequest) Reset() {
 	*x = SetPluginEnabledRequest{}
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[10]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -676,7 +1431,7 @@ func (x *SetPluginEnabledRequest) String() string {
 func (*SetPluginEnabledRequest) ProtoMessage() {}
 
 func (x *SetPluginEnabledRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[10]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -689,7 +1444,7 @@ func (x *SetPluginEnabledRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetPluginEnabledRequest.ProtoReflect.Descriptor instead.
 func (*SetPluginEnabledRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{10}
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *SetPluginEnabledRequest) GetPluginId() string {
@@ -715,7 +1470,7 @@ type SetPluginEnabledResponse struct {
 
 func (x *SetPluginEnabledResponse) Reset() {
 	*x = SetPluginEnabledResponse{}
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[11]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -727,7 +1482,7 @@ func (x *SetPluginEnabledResponse) String() string {
 func (*SetPluginEnabledResponse) ProtoMessage() {}
 
 func (x *SetPluginEnabledResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[11]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -740,7 +1495,7 @@ func (x *SetPluginEnabledResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetPluginEnabledResponse.ProtoReflect.Descriptor instead.
 func (*SetPluginEnabledResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{11}
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *SetPluginEnabledResponse) GetPlugins() []*PluginRecord {
@@ -759,7 +1514,7 @@ type AddPluginRequest struct {
 
 func (x *AddPluginRequest) Reset() {
 	*x = AddPluginRequest{}
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[12]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -771,7 +1526,7 @@ func (x *AddPluginRequest) String() string {
 func (*AddPluginRequest) ProtoMessage() {}
 
 func (x *AddPluginRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[12]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -784,7 +1539,7 @@ func (x *AddPluginRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddPluginRequest.ProtoReflect.Descriptor instead.
 func (*AddPluginRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{12}
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *AddPluginRequest) GetPath() string {
@@ -803,7 +1558,7 @@ type AddPluginResponse struct {
 
 func (x *AddPluginResponse) Reset() {
 	*x = AddPluginResponse{}
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[13]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -815,7 +1570,7 @@ func (x *AddPluginResponse) String() string {
 func (*AddPluginResponse) ProtoMessage() {}
 
 func (x *AddPluginResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[13]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -828,7 +1583,7 @@ func (x *AddPluginResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddPluginResponse.ProtoReflect.Descriptor instead.
 func (*AddPluginResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{13}
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *AddPluginResponse) GetPlugins() []*PluginRecord {
@@ -847,7 +1602,7 @@ type DeletePluginRequest struct {
 
 func (x *DeletePluginRequest) Reset() {
 	*x = DeletePluginRequest{}
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[14]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -859,7 +1614,7 @@ func (x *DeletePluginRequest) String() string {
 func (*DeletePluginRequest) ProtoMessage() {}
 
 func (x *DeletePluginRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[14]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -872,7 +1627,7 @@ func (x *DeletePluginRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePluginRequest.ProtoReflect.Descriptor instead.
 func (*DeletePluginRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{14}
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *DeletePluginRequest) GetPath() string {
@@ -891,7 +1646,7 @@ type DeletePluginResponse struct {
 
 func (x *DeletePluginResponse) Reset() {
 	*x = DeletePluginResponse{}
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[15]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -903,7 +1658,7 @@ func (x *DeletePluginResponse) String() string {
 func (*DeletePluginResponse) ProtoMessage() {}
 
 func (x *DeletePluginResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_plugins_proto_msgTypes[15]
+	mi := &file_ariadne_v1_plugins_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -916,7 +1671,7 @@ func (x *DeletePluginResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePluginResponse.ProtoReflect.Descriptor instead.
 func (*DeletePluginResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{15}
+	return file_ariadne_v1_plugins_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *DeletePluginResponse) GetPlugins() []*PluginRecord {
@@ -931,7 +1686,7 @@ var File_ariadne_v1_plugins_proto protoreflect.FileDescriptor
 const file_ariadne_v1_plugins_proto_rawDesc = "" +
 	"\n" +
 	"\x18ariadne/v1/plugins.proto\x12\n" +
-	"ariadne.v1\x1a\x19ariadne/v1/settings.proto\x1a\x1cgoogle/protobuf/struct.proto\"\xd5\x01\n" +
+	"ariadne.v1\x1a\x19ariadne/v1/settings.proto\x1a\x1aariadne/v1/statusbar.proto\x1a\x1cgoogle/protobuf/struct.proto\"\xd5\x01\n" +
 	"\x0ePluginProvides\x12\x16\n" +
 	"\x06models\x18\x01 \x03(\tR\x06models\x12\x1a\n" +
 	"\bcontexts\x18\x02 \x03(\tR\bcontexts\x12\x1e\n" +
@@ -951,7 +1706,7 @@ const file_ariadne_v1_plugins_proto_rawDesc = "" +
 	"\bprojects\x18\x04 \x03(\tR\bprojects\x12\x1c\n" +
 	"\tnotifiers\x18\x05 \x03(\tR\tnotifiers\x12\x1f\n" +
 	"\vstatus_bars\x18\x06 \x03(\tR\n" +
-	"statusBars\"\xe9\x02\n" +
+	"statusBars\"\x85\x03\n" +
 	"\fPluginRecord\x12\x13\n" +
 	"\x02id\x18\x01 \x01(\tH\x00R\x02id\x88\x01\x01\x122\n" +
 	"\x04name\x18\x02 \x01(\v2\x19.ariadne.v1.LocalizedTextH\x01R\x04name\x88\x01\x01\x12\x16\n" +
@@ -961,11 +1716,69 @@ const file_ariadne_v1_plugins_proto_rawDesc = "" +
 	"\x05error\x18\x06 \x01(\tH\x03R\x05error\x88\x01\x01\x126\n" +
 	"\bprovides\x18\a \x01(\v2\x1a.ariadne.v1.PluginProvidesR\bprovides\x12\"\n" +
 	"\fconfigurable\x18\b \x01(\bR\fconfigurable\x12-\n" +
-	"\x05usage\x18\t \x01(\v2\x17.ariadne.v1.PluginUsageR\x05usageB\x05\n" +
+	"\x05usage\x18\t \x01(\v2\x17.ariadne.v1.PluginUsageR\x05usage\x12\x1a\n" +
+	"\brevision\x18\n" +
+	" \x01(\tR\brevisionB\x05\n" +
 	"\x03_idB\a\n" +
 	"\x05_nameB\a\n" +
 	"\x05_pathB\b\n" +
-	"\x06_error\"\xfa\x01\n" +
+	"\x06_error\"<\n" +
+	"\x12PluginDraftMessage\x12\x12\n" +
+	"\x04role\x18\x01 \x01(\tR\x04role\x12\x12\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\"\xb1\x02\n" +
+	"\vPluginDraft\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
+	"\brevision\x18\x02 \x01(\tR\brevision\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x16\n" +
+	"\x06source\x18\x04 \x01(\tR\x06source\x12\x16\n" +
+	"\x06active\x18\x05 \x01(\tR\x06active\x12\x1f\n" +
+	"\vcan_restore\x18\x06 \x01(\bR\n" +
+	"canRestore\x12:\n" +
+	"\bmessages\x18\a \x03(\v2\x1e.ariadne.v1.PluginDraftMessageR\bmessages\x12\x18\n" +
+	"\avisible\x18\b \x01(\bR\avisible\x12\x18\n" +
+	"\afailure\x18\t \x01(\tR\afailure\x12!\n" +
+	"\fhas_previous\x18\n" +
+	" \x01(\bR\vhasPrevious\"(\n" +
+	"\x16OpenPluginDraftRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"~\n" +
+	"\x17OpenPluginDraftResponse\x12-\n" +
+	"\x05draft\x18\x01 \x01(\v2\x17.ariadne.v1.PluginDraftR\x05draft\x124\n" +
+	"\x06models\x18\x02 \x03(\v2\x1c.ariadne.v1.PluginDraftModelR\x06models\"V\n" +
+	"\x10PluginDraftModel\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12\x1c\n" +
+	"\tpreferred\x18\x03 \x01(\bR\tpreferred\"\xb8\x01\n" +
+	"\x18UpdatePluginDraftRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
+	"\brevision\x18\x02 \x01(\tR\brevision\x12\x18\n" +
+	"\x06source\x18\x03 \x01(\tH\x00R\x06source\x12\x16\n" +
+	"\x05apply\x18\x04 \x01(\bH\x00R\x05apply\x12\x1a\n" +
+	"\arestore\x18\x05 \x01(\bH\x00R\arestore\x12\x18\n" +
+	"\x06delete\x18\x06 \x01(\bH\x00R\x06deleteB\b\n" +
+	"\x06change\"j\n" +
+	"\x19UpdatePluginDraftResponse\x12-\n" +
+	"\x05draft\x18\x01 \x01(\v2\x17.ariadne.v1.PluginDraftR\x05draft\x12\x1e\n" +
+	"\n" +
+	"diagnostic\x18\x02 \x01(\tR\n" +
+	"diagnostic\"u\n" +
+	"\x19PreviewPluginDraftRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
+	"\brevision\x18\x02 \x01(\tR\brevision\x12\x14\n" +
+	"\x05speed\x18\x03 \x01(\x01R\x05speed\x12\x16\n" +
+	"\x06active\x18\x04 \x01(\bR\x06active\"\x85\x01\n" +
+	"\x1aPreviewPluginDraftResponse\x12\x1e\n" +
+	"\n" +
+	"diagnostic\x18\x01 \x01(\tR\n" +
+	"diagnostic\x123\n" +
+	"\x06update\x18\x02 \x01(\v2\x1b.ariadne.v1.StatusBarUpdateR\x06update\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\"r\n" +
+	"\x16ChatPluginDraftRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
+	"\brevision\x18\x02 \x01(\tR\brevision\x12\x16\n" +
+	"\x06prompt\x18\x03 \x01(\tR\x06prompt\x12\x14\n" +
+	"\x05model\x18\x04 \x01(\tR\x05model\"H\n" +
+	"\x17ChatPluginDraftResponse\x12-\n" +
+	"\x05draft\x18\x01 \x01(\v2\x17.ariadne.v1.PluginDraftR\x05draft\"\xfa\x01\n" +
 	"\fPluginConfig\x12-\n" +
 	"\x04name\x18\x01 \x01(\v2\x19.ariadne.v1.LocalizedTextR\x04name\x122\n" +
 	"\x06schema\x18\x02 \x01(\v2\x1a.ariadne.v1.SettingsSchemaR\x06schema\x12\x1f\n" +
@@ -999,14 +1812,18 @@ const file_ariadne_v1_plugins_proto_rawDesc = "" +
 	"\x13DeletePluginRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\"J\n" +
 	"\x14DeletePluginResponse\x122\n" +
-	"\aplugins\x18\x01 \x03(\v2\x18.ariadne.v1.PluginRecordR\aplugins2\x96\x04\n" +
+	"\aplugins\x18\x01 \x03(\v2\x18.ariadne.v1.PluginRecordR\aplugins2\x95\a\n" +
 	"\rPluginService\x12N\n" +
 	"\vListPlugins\x12\x1e.ariadne.v1.ListPluginsRequest\x1a\x1f.ariadne.v1.ListPluginsResponse\x12Z\n" +
 	"\x0fGetPluginConfig\x12\".ariadne.v1.GetPluginConfigRequest\x1a#.ariadne.v1.GetPluginConfigResponse\x12]\n" +
 	"\x10SavePluginConfig\x12#.ariadne.v1.SavePluginConfigRequest\x1a$.ariadne.v1.SavePluginConfigResponse\x12]\n" +
 	"\x10SetPluginEnabled\x12#.ariadne.v1.SetPluginEnabledRequest\x1a$.ariadne.v1.SetPluginEnabledResponse\x12H\n" +
 	"\tAddPlugin\x12\x1c.ariadne.v1.AddPluginRequest\x1a\x1d.ariadne.v1.AddPluginResponse\x12Q\n" +
-	"\fDeletePlugin\x12\x1f.ariadne.v1.DeletePluginRequest\x1a .ariadne.v1.DeletePluginResponseB\xa9\x01\n" +
+	"\fDeletePlugin\x12\x1f.ariadne.v1.DeletePluginRequest\x1a .ariadne.v1.DeletePluginResponse\x12Z\n" +
+	"\x0fOpenPluginDraft\x12\".ariadne.v1.OpenPluginDraftRequest\x1a#.ariadne.v1.OpenPluginDraftResponse\x12`\n" +
+	"\x11UpdatePluginDraft\x12$.ariadne.v1.UpdatePluginDraftRequest\x1a%.ariadne.v1.UpdatePluginDraftResponse\x12c\n" +
+	"\x12PreviewPluginDraft\x12%.ariadne.v1.PreviewPluginDraftRequest\x1a&.ariadne.v1.PreviewPluginDraftResponse\x12Z\n" +
+	"\x0fChatPluginDraft\x12\".ariadne.v1.ChatPluginDraftRequest\x1a#.ariadne.v1.ChatPluginDraftResponseB\xa9\x01\n" +
 	"\x0ecom.ariadne.v1B\fPluginsProtoP\x01Z@github.com/daidr/Ariadne/internal/gen/proto/ariadne/v1;ariadnev1\xa2\x02\x03AXX\xaa\x02\n" +
 	"Ariadne.V1\xca\x02\n" +
 	"Ariadne\\V1\xe2\x02\x16Ariadne\\V1\\GPBMetadata\xea\x02\vAriadne::V1b\x06proto3"
@@ -1023,59 +1840,85 @@ func file_ariadne_v1_plugins_proto_rawDescGZIP() []byte {
 	return file_ariadne_v1_plugins_proto_rawDescData
 }
 
-var file_ariadne_v1_plugins_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_ariadne_v1_plugins_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_ariadne_v1_plugins_proto_goTypes = []any{
-	(*PluginProvides)(nil),           // 0: ariadne.v1.PluginProvides
-	(*PluginUsage)(nil),              // 1: ariadne.v1.PluginUsage
-	(*PluginRecord)(nil),             // 2: ariadne.v1.PluginRecord
-	(*PluginConfig)(nil),             // 3: ariadne.v1.PluginConfig
-	(*ListPluginsRequest)(nil),       // 4: ariadne.v1.ListPluginsRequest
-	(*ListPluginsResponse)(nil),      // 5: ariadne.v1.ListPluginsResponse
-	(*GetPluginConfigRequest)(nil),   // 6: ariadne.v1.GetPluginConfigRequest
-	(*GetPluginConfigResponse)(nil),  // 7: ariadne.v1.GetPluginConfigResponse
-	(*SavePluginConfigRequest)(nil),  // 8: ariadne.v1.SavePluginConfigRequest
-	(*SavePluginConfigResponse)(nil), // 9: ariadne.v1.SavePluginConfigResponse
-	(*SetPluginEnabledRequest)(nil),  // 10: ariadne.v1.SetPluginEnabledRequest
-	(*SetPluginEnabledResponse)(nil), // 11: ariadne.v1.SetPluginEnabledResponse
-	(*AddPluginRequest)(nil),         // 12: ariadne.v1.AddPluginRequest
-	(*AddPluginResponse)(nil),        // 13: ariadne.v1.AddPluginResponse
-	(*DeletePluginRequest)(nil),      // 14: ariadne.v1.DeletePluginRequest
-	(*DeletePluginResponse)(nil),     // 15: ariadne.v1.DeletePluginResponse
-	(*LocalizedText)(nil),            // 16: ariadne.v1.LocalizedText
-	(*SettingsSchema)(nil),           // 17: ariadne.v1.SettingsSchema
-	(*structpb.Struct)(nil),          // 18: google.protobuf.Struct
+	(*PluginProvides)(nil),             // 0: ariadne.v1.PluginProvides
+	(*PluginUsage)(nil),                // 1: ariadne.v1.PluginUsage
+	(*PluginRecord)(nil),               // 2: ariadne.v1.PluginRecord
+	(*PluginDraftMessage)(nil),         // 3: ariadne.v1.PluginDraftMessage
+	(*PluginDraft)(nil),                // 4: ariadne.v1.PluginDraft
+	(*OpenPluginDraftRequest)(nil),     // 5: ariadne.v1.OpenPluginDraftRequest
+	(*OpenPluginDraftResponse)(nil),    // 6: ariadne.v1.OpenPluginDraftResponse
+	(*PluginDraftModel)(nil),           // 7: ariadne.v1.PluginDraftModel
+	(*UpdatePluginDraftRequest)(nil),   // 8: ariadne.v1.UpdatePluginDraftRequest
+	(*UpdatePluginDraftResponse)(nil),  // 9: ariadne.v1.UpdatePluginDraftResponse
+	(*PreviewPluginDraftRequest)(nil),  // 10: ariadne.v1.PreviewPluginDraftRequest
+	(*PreviewPluginDraftResponse)(nil), // 11: ariadne.v1.PreviewPluginDraftResponse
+	(*ChatPluginDraftRequest)(nil),     // 12: ariadne.v1.ChatPluginDraftRequest
+	(*ChatPluginDraftResponse)(nil),    // 13: ariadne.v1.ChatPluginDraftResponse
+	(*PluginConfig)(nil),               // 14: ariadne.v1.PluginConfig
+	(*ListPluginsRequest)(nil),         // 15: ariadne.v1.ListPluginsRequest
+	(*ListPluginsResponse)(nil),        // 16: ariadne.v1.ListPluginsResponse
+	(*GetPluginConfigRequest)(nil),     // 17: ariadne.v1.GetPluginConfigRequest
+	(*GetPluginConfigResponse)(nil),    // 18: ariadne.v1.GetPluginConfigResponse
+	(*SavePluginConfigRequest)(nil),    // 19: ariadne.v1.SavePluginConfigRequest
+	(*SavePluginConfigResponse)(nil),   // 20: ariadne.v1.SavePluginConfigResponse
+	(*SetPluginEnabledRequest)(nil),    // 21: ariadne.v1.SetPluginEnabledRequest
+	(*SetPluginEnabledResponse)(nil),   // 22: ariadne.v1.SetPluginEnabledResponse
+	(*AddPluginRequest)(nil),           // 23: ariadne.v1.AddPluginRequest
+	(*AddPluginResponse)(nil),          // 24: ariadne.v1.AddPluginResponse
+	(*DeletePluginRequest)(nil),        // 25: ariadne.v1.DeletePluginRequest
+	(*DeletePluginResponse)(nil),       // 26: ariadne.v1.DeletePluginResponse
+	(*LocalizedText)(nil),              // 27: ariadne.v1.LocalizedText
+	(*StatusBarUpdate)(nil),            // 28: ariadne.v1.StatusBarUpdate
+	(*SettingsSchema)(nil),             // 29: ariadne.v1.SettingsSchema
+	(*structpb.Struct)(nil),            // 30: google.protobuf.Struct
 }
 var file_ariadne_v1_plugins_proto_depIdxs = []int32{
-	16, // 0: ariadne.v1.PluginRecord.name:type_name -> ariadne.v1.LocalizedText
+	27, // 0: ariadne.v1.PluginRecord.name:type_name -> ariadne.v1.LocalizedText
 	0,  // 1: ariadne.v1.PluginRecord.provides:type_name -> ariadne.v1.PluginProvides
 	1,  // 2: ariadne.v1.PluginRecord.usage:type_name -> ariadne.v1.PluginUsage
-	16, // 3: ariadne.v1.PluginConfig.name:type_name -> ariadne.v1.LocalizedText
-	17, // 4: ariadne.v1.PluginConfig.schema:type_name -> ariadne.v1.SettingsSchema
-	18, // 5: ariadne.v1.PluginConfig.values:type_name -> google.protobuf.Struct
-	2,  // 6: ariadne.v1.ListPluginsResponse.plugins:type_name -> ariadne.v1.PluginRecord
-	3,  // 7: ariadne.v1.GetPluginConfigResponse.config:type_name -> ariadne.v1.PluginConfig
-	18, // 8: ariadne.v1.SavePluginConfigRequest.values:type_name -> google.protobuf.Struct
-	3,  // 9: ariadne.v1.SavePluginConfigResponse.config:type_name -> ariadne.v1.PluginConfig
-	2,  // 10: ariadne.v1.SetPluginEnabledResponse.plugins:type_name -> ariadne.v1.PluginRecord
-	2,  // 11: ariadne.v1.AddPluginResponse.plugins:type_name -> ariadne.v1.PluginRecord
-	2,  // 12: ariadne.v1.DeletePluginResponse.plugins:type_name -> ariadne.v1.PluginRecord
-	4,  // 13: ariadne.v1.PluginService.ListPlugins:input_type -> ariadne.v1.ListPluginsRequest
-	6,  // 14: ariadne.v1.PluginService.GetPluginConfig:input_type -> ariadne.v1.GetPluginConfigRequest
-	8,  // 15: ariadne.v1.PluginService.SavePluginConfig:input_type -> ariadne.v1.SavePluginConfigRequest
-	10, // 16: ariadne.v1.PluginService.SetPluginEnabled:input_type -> ariadne.v1.SetPluginEnabledRequest
-	12, // 17: ariadne.v1.PluginService.AddPlugin:input_type -> ariadne.v1.AddPluginRequest
-	14, // 18: ariadne.v1.PluginService.DeletePlugin:input_type -> ariadne.v1.DeletePluginRequest
-	5,  // 19: ariadne.v1.PluginService.ListPlugins:output_type -> ariadne.v1.ListPluginsResponse
-	7,  // 20: ariadne.v1.PluginService.GetPluginConfig:output_type -> ariadne.v1.GetPluginConfigResponse
-	9,  // 21: ariadne.v1.PluginService.SavePluginConfig:output_type -> ariadne.v1.SavePluginConfigResponse
-	11, // 22: ariadne.v1.PluginService.SetPluginEnabled:output_type -> ariadne.v1.SetPluginEnabledResponse
-	13, // 23: ariadne.v1.PluginService.AddPlugin:output_type -> ariadne.v1.AddPluginResponse
-	15, // 24: ariadne.v1.PluginService.DeletePlugin:output_type -> ariadne.v1.DeletePluginResponse
-	19, // [19:25] is the sub-list for method output_type
-	13, // [13:19] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	3,  // 3: ariadne.v1.PluginDraft.messages:type_name -> ariadne.v1.PluginDraftMessage
+	4,  // 4: ariadne.v1.OpenPluginDraftResponse.draft:type_name -> ariadne.v1.PluginDraft
+	7,  // 5: ariadne.v1.OpenPluginDraftResponse.models:type_name -> ariadne.v1.PluginDraftModel
+	4,  // 6: ariadne.v1.UpdatePluginDraftResponse.draft:type_name -> ariadne.v1.PluginDraft
+	28, // 7: ariadne.v1.PreviewPluginDraftResponse.update:type_name -> ariadne.v1.StatusBarUpdate
+	4,  // 8: ariadne.v1.ChatPluginDraftResponse.draft:type_name -> ariadne.v1.PluginDraft
+	27, // 9: ariadne.v1.PluginConfig.name:type_name -> ariadne.v1.LocalizedText
+	29, // 10: ariadne.v1.PluginConfig.schema:type_name -> ariadne.v1.SettingsSchema
+	30, // 11: ariadne.v1.PluginConfig.values:type_name -> google.protobuf.Struct
+	2,  // 12: ariadne.v1.ListPluginsResponse.plugins:type_name -> ariadne.v1.PluginRecord
+	14, // 13: ariadne.v1.GetPluginConfigResponse.config:type_name -> ariadne.v1.PluginConfig
+	30, // 14: ariadne.v1.SavePluginConfigRequest.values:type_name -> google.protobuf.Struct
+	14, // 15: ariadne.v1.SavePluginConfigResponse.config:type_name -> ariadne.v1.PluginConfig
+	2,  // 16: ariadne.v1.SetPluginEnabledResponse.plugins:type_name -> ariadne.v1.PluginRecord
+	2,  // 17: ariadne.v1.AddPluginResponse.plugins:type_name -> ariadne.v1.PluginRecord
+	2,  // 18: ariadne.v1.DeletePluginResponse.plugins:type_name -> ariadne.v1.PluginRecord
+	15, // 19: ariadne.v1.PluginService.ListPlugins:input_type -> ariadne.v1.ListPluginsRequest
+	17, // 20: ariadne.v1.PluginService.GetPluginConfig:input_type -> ariadne.v1.GetPluginConfigRequest
+	19, // 21: ariadne.v1.PluginService.SavePluginConfig:input_type -> ariadne.v1.SavePluginConfigRequest
+	21, // 22: ariadne.v1.PluginService.SetPluginEnabled:input_type -> ariadne.v1.SetPluginEnabledRequest
+	23, // 23: ariadne.v1.PluginService.AddPlugin:input_type -> ariadne.v1.AddPluginRequest
+	25, // 24: ariadne.v1.PluginService.DeletePlugin:input_type -> ariadne.v1.DeletePluginRequest
+	5,  // 25: ariadne.v1.PluginService.OpenPluginDraft:input_type -> ariadne.v1.OpenPluginDraftRequest
+	8,  // 26: ariadne.v1.PluginService.UpdatePluginDraft:input_type -> ariadne.v1.UpdatePluginDraftRequest
+	10, // 27: ariadne.v1.PluginService.PreviewPluginDraft:input_type -> ariadne.v1.PreviewPluginDraftRequest
+	12, // 28: ariadne.v1.PluginService.ChatPluginDraft:input_type -> ariadne.v1.ChatPluginDraftRequest
+	16, // 29: ariadne.v1.PluginService.ListPlugins:output_type -> ariadne.v1.ListPluginsResponse
+	18, // 30: ariadne.v1.PluginService.GetPluginConfig:output_type -> ariadne.v1.GetPluginConfigResponse
+	20, // 31: ariadne.v1.PluginService.SavePluginConfig:output_type -> ariadne.v1.SavePluginConfigResponse
+	22, // 32: ariadne.v1.PluginService.SetPluginEnabled:output_type -> ariadne.v1.SetPluginEnabledResponse
+	24, // 33: ariadne.v1.PluginService.AddPlugin:output_type -> ariadne.v1.AddPluginResponse
+	26, // 34: ariadne.v1.PluginService.DeletePlugin:output_type -> ariadne.v1.DeletePluginResponse
+	6,  // 35: ariadne.v1.PluginService.OpenPluginDraft:output_type -> ariadne.v1.OpenPluginDraftResponse
+	9,  // 36: ariadne.v1.PluginService.UpdatePluginDraft:output_type -> ariadne.v1.UpdatePluginDraftResponse
+	11, // 37: ariadne.v1.PluginService.PreviewPluginDraft:output_type -> ariadne.v1.PreviewPluginDraftResponse
+	13, // 38: ariadne.v1.PluginService.ChatPluginDraft:output_type -> ariadne.v1.ChatPluginDraftResponse
+	29, // [29:39] is the sub-list for method output_type
+	19, // [19:29] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_ariadne_v1_plugins_proto_init() }
@@ -1084,14 +1927,21 @@ func file_ariadne_v1_plugins_proto_init() {
 		return
 	}
 	file_ariadne_v1_settings_proto_init()
+	file_ariadne_v1_statusbar_proto_init()
 	file_ariadne_v1_plugins_proto_msgTypes[2].OneofWrappers = []any{}
+	file_ariadne_v1_plugins_proto_msgTypes[8].OneofWrappers = []any{
+		(*UpdatePluginDraftRequest_Source)(nil),
+		(*UpdatePluginDraftRequest_Apply)(nil),
+		(*UpdatePluginDraftRequest_Restore)(nil),
+		(*UpdatePluginDraftRequest_Delete)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ariadne_v1_plugins_proto_rawDesc), len(file_ariadne_v1_plugins_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   16,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
