@@ -73,7 +73,7 @@ function commentKey(node: FileNode): string {
           class="file-name"
           :path="(node as FileNode).label"
         />
-        <span v-else class="file-name">{{ node.label }}</span>
+        <span v-else class="file-name folder-name">{{ node.label }}</span>
         <template v-if="(node as FileNode).repo">
           <DouText
             v-if="(node as FileNode).repo!.branch"
@@ -144,6 +144,9 @@ function commentKey(node: FileNode): string {
 .file-name {
   flex: 1;
   min-width: 0;
+}
+
+.folder-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
