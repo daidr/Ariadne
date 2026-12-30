@@ -60,7 +60,8 @@ export function observeThumbnailVisibility(element: Element, onVisible: () => vo
 
 export interface BoardPicture {
   url: string | null
-  frame: Rect | null
+  frame: (Rect & { centeredWidth: number; centeredHeight: number }) | null
+  imagesOnly: boolean
   images: string[]
   titles: string[]
 }
@@ -153,7 +154,7 @@ async function runWorker() {
 
 // The top-left corner of a branching diagram can be empty. Anchor the crop at
 // the first visible item in reading order, relative to the exported SVG bounds.
-function galleryFrame(svg: string, nodes: FlowNode[]): Rect | null {
+function galleryFrame(svg: string, nodes: FlowNode[]): BoardPicture['frame'] {
   const box = svg
     .match(/<svg\b[^>]*\bviewBox="([^"]+)"/)?.[1]
     ?.split(/\s+/)
@@ -162,10 +163,20 @@ function galleryFrame(svg: string, nodes: FlowNode[]): Rect | null {
   const [left, top, width, height] = box as [number, number, number, number]
   let first: FlowNode | undefined
   for (const node of nodes) {
-    if (node.type === 'group' || !Number.isFinite(node.x) || !Number.isFinite(node.y)) continue
+    // If linked screenshots fail, focus on content the SVG can actually paint.
+    if (node.type === 'group' || node.type === 'image') continue
+    if (!Number.isFinite(node.x) || !Number.isFinite(node.y)) continue
     if (!first || node.y < first.y || (node.y === first.y && node.x < first.x)) first = node
   }
-  return { x: (first?.x ?? left) - left, y: (first?.y ?? top) - top, width, height }
+  const centered = first?.type === 'shape' || first?.type === 'sticky'
+  return {
+    x: (first?.x ?? left) - left,
+    y: (first?.y ?? top) - top,
+    width,
+    height,
+    centeredWidth: centered ? (first?.width ?? 0) : 0,
+    centeredHeight: centered ? (first?.height ?? 0) : 0,
+  }
 }
 
 // SVGs displayed via <img> cannot load linked screenshots. Keep a bounded
@@ -198,7 +209,7 @@ function galleryMedia(nodes: FlowNode[]) {
     }
     if (images.length === 2 && titles.length === 2) break
   }
-  return { images, titles }
+  return { images, titles, imagesOnly: nodes.every((node) => node.type === 'image') }
 }
 
 async function draw(

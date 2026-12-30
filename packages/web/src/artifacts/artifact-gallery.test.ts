@@ -262,6 +262,48 @@ describe('ArtifactThumb prototype cover and minimap', () => {
     expect(wrapper.get('.thumb-board').attributes('style') ?? '').not.toContain('--board-')
   })
 
+  test('recovers the diagram and frames a drawable node after all linked images fail', async () => {
+    const artifact = mockBoard([
+      { type: 'image', x: -100, y: -80, data: { src: '/api/files/fil_missing' } },
+      { type: 'shape', x: 360, y: 420, width: 120, height: 60, data: { text: '提交' } },
+      { type: 'image', x: 480, y: 900, data: { src: '/api/files/fil_deleted' } },
+    ])
+    const { renderFlowSVG } = await import('@dou-ui/flow')
+    vi.mocked(renderFlowSVG).mockResolvedValueOnce('<svg viewBox="-100 -80 900 1200"></svg>')
+    const wrapper = mount(ArtifactThumb, { props: { artifact, gallery: true } })
+    wrappers.push(wrapper)
+    await vi.waitFor(() => expect(wrapper.findAll('.thumb-images img')).toHaveLength(2))
+    await wrapper.get('.thumb-images img').trigger('error')
+    expect(wrapper.find('.thumb-board').exists()).toBe(false)
+    await wrapper.get('.thumb-images img').trigger('error')
+    const style = wrapper.get('.thumb-board').attributes('style')
+    expect(style).toContain('--board-x: 460px')
+    expect(style).toContain('--board-y: 500px')
+    expect(wrapper.find('.thumb-minimap').exists()).toBe(false)
+    expect(api.getArtifact).toHaveBeenCalledTimes(1)
+  })
+
+  test.each([
+    ['sticky', 400, 400],
+    ['shape', 400, 400],
+    ['text', 0, 0],
+  ] as const)(
+    'accounts for the label alignment of an oversized %s',
+    async (type, width, height) => {
+      const artifact = mockBoard([
+        { type, x: 0, y: 0, width: 400, height: 400, data: { text: '第一行' } },
+      ])
+      const { renderFlowSVG } = await import('@dou-ui/flow')
+      vi.mocked(renderFlowSVG).mockResolvedValueOnce('<svg viewBox="0 0 400 400"></svg>')
+      const wrapper = mount(ArtifactThumb, { props: { artifact, gallery: true } })
+      wrappers.push(wrapper)
+      await vi.waitFor(() => expect(wrapper.find('.thumb-board').exists()).toBe(true))
+      const style = wrapper.get('.thumb-board').attributes('style')
+      expect(style).toContain(`--centered-width: ${width}px`)
+      expect(style).toContain(`--centered-height: ${height}px`)
+    },
+  )
+
   test('shows two distinct project images, falls back on error and retries after revision', async () => {
     const artifact = mockBoard(
       [

@@ -57,6 +57,8 @@ const boardStyle = computed(() => {
     '--board-height': `${frame.height}px`,
     '--board-x': `${frame.x}px`,
     '--board-y': `${frame.y}px`,
+    '--centered-width': `${frame.centeredWidth}px`,
+    '--centered-height': `${frame.centeredHeight}px`,
   }
 })
 const { resolved } = useColorMode({ storageKey: COLOR_MODE_KEY })
@@ -196,7 +198,7 @@ const rows = computed(() =>
 
       <img
         v-else-if="
-          preview.kind === 'whiteboard' && picture?.url && !(gallery && picture.images.length)
+          preview.kind === 'whiteboard' && picture?.url && !(gallery && picture.imagesOnly)
         "
         :src="picture.url"
         :style="boardStyle"
@@ -436,13 +438,24 @@ const rows = computed(() =>
   --zoom: var(--gallery-board-zoom, 0.7);
   --scaled-w: calc(var(--board-width, 0px) * var(--zoom));
   --scaled-h: calc(var(--board-height, 0px) * var(--zoom));
+  /* Only oversized shapes and stickies need extra panning to keep their label in view. */
+  --pan-x: max(0px, (var(--centered-width, 0px) * var(--zoom) - 100%) / 2);
+  --pan-y: max(0px, (var(--centered-height, 0px) * var(--zoom) - 100%) / 2);
   position: relative;
   width: max(100%, var(--scaled-w));
   height: max(100%, var(--scaled-h));
   max-width: none;
   object-position: center;
-  left: clamp(min(0px, 100% - var(--scaled-w)), -1 * var(--board-x, 0px) * var(--zoom), 0px);
-  top: clamp(min(0px, 100% - var(--scaled-h)), -1 * var(--board-y, 0px) * var(--zoom), 0px);
+  left: clamp(
+    min(0px, 100% - var(--scaled-w)),
+    -1 * var(--board-x, 0px) * var(--zoom) - var(--pan-x),
+    0px
+  );
+  top: clamp(
+    min(0px, 100% - var(--scaled-h)),
+    -1 * var(--board-y, 0px) * var(--zoom) - var(--pan-y),
+    0px
+  );
 }
 
 .thumb-gallery.thumb-size-compact .thumb-board {
