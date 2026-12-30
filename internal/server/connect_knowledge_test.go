@@ -131,7 +131,7 @@ func TestKnowledgeSubmittedFeedback(t *testing.T) {
 		}
 		if len(batch.Inputs) > 0 {
 			input := batch.Inputs[0]
-			if err := repo.FinishKnowledgeBatch(ctx, batch, []core.KnowledgeFact{{Body: input.Text, Evidence: []core.KnowledgeQuote{{Seq: input.Seq, Quote: input.Text}}}}, nil); err != nil {
+			if err := repo.FinishKnowledgeBatch(ctx, batch, []core.KnowledgeFact{{Body: input.Text, Evidence: []core.KnowledgeQuote{{Seq: input.Seq, Quote: input.Text}}}}); err != nil {
 				t.Fatal(err)
 			}
 		}

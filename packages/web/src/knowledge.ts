@@ -3,8 +3,21 @@ import type { api } from './api'
 import { t } from './i18n'
 
 export const knowledgeOpen = ref(false)
-export const knowledgeVersion = shallowRef<{ id: string; version: number } | null>(null)
+export const knowledgeVersion = shallowRef<{
+  id: string
+  version?: number
+  commentThread?: string
+} | null>(null)
 export type Entry = Awaited<ReturnType<typeof api.listKnowledge>>['items'][number]
+
+// Comments live on the current artifact even when the quoted version is old.
+export function knowledgeArtifactTarget(
+  e: Pick<Entry['evidence'][number], 'source' | 'sourceId' | 'version' | 'conversation'>,
+) {
+  return e.source === 'comment'
+    ? { id: e.sourceId, commentThread: e.conversation }
+    : { id: e.sourceId, version: e.version }
+}
 
 const topics = [
   'design',

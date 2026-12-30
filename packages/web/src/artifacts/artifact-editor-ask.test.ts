@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import type {
+  ArtifactCommentThreadView,
   ArtifactVersionView,
   ArtifactView,
   DocumentAskAnswerBaseline,
@@ -10,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { defineComponent, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue'
 import * as Y from 'yjs'
 import { api } from '../api'
-import { knowledgeVersion } from '../knowledge'
+import { knowledgeArtifactTarget, knowledgeVersion } from '../knowledge'
 import { setLocale } from '../i18n'
 import { state } from '../store'
 import type { AskBlockProps } from './document-block-data'
@@ -25,6 +26,7 @@ let currentSharedDoc: Y.Doc | null = null
 let currentSharedReady = ref(true)
 const sharedByArtifact = new Map<string, { doc: Y.Doc; ready: Ref<boolean> }>()
 const readonlyAsksByContent = new Map<string, AskBlockProps[]>()
+const revealComment = vi.fn()
 const fakeProvider = { awareness: null, destroy: () => {} }
 
 vi.mock('./shared', () => ({
@@ -85,6 +87,7 @@ vi.mock('./DocumentBody.vue', () => ({
       }
 
       expose({
+        revealComment,
         applyRecommendedPicks: () =>
           props.shared ? applyRecommendedDocumentAsks(props.shared.doc) : 0,
         currentAskSnapshot: () => snapshotDocumentAsks(readAsks()),
@@ -174,11 +177,17 @@ function docDetail(
   }
 }
 
-async function mountEditor(doc: Y.Doc, baseline: DocumentAskAnswerBaseline[], version = 1) {
+async function mountEditor(
+  doc: Y.Doc,
+  baseline: DocumentAskAnswerBaseline[],
+  version = 1,
+  comments: ArtifactCommentThreadView[] = [],
+) {
   currentSharedDoc = doc
-  const getArtifact = vi
-    .spyOn(api, 'getArtifact')
-    .mockResolvedValue(docDetail('art_doc_1', version, { version, asks: baseline }))
+  const getArtifact = vi.spyOn(api, 'getArtifact').mockResolvedValue({
+    ...docDetail('art_doc_1', version, { version, asks: baseline }),
+    comments,
+  })
   const sendFeedback = vi.spyOn(api, 'sendFeedback').mockResolvedValue({
     feedback: {
       artifactId: 'art_doc_1',
@@ -232,6 +241,37 @@ describe('ArtifactEditor inline ask submit button visibility', () => {
     readonlyAsksByContent.clear()
     clearPendingArtifactFeedback('art_doc_1')
     clearPendingArtifactFeedback('art_doc_2')
+  })
+
+  test('opens a v1 comment on the live v2 editor once the collaboration room is ready', async () => {
+    const { doc } = seedDoc([])
+    const source = { sourceId: 'art_doc_1', version: 1, conversation: 'comment-1' }
+    expect(knowledgeArtifactTarget({ ...source, source: 'artifact' })).toEqual({
+      id: 'art_doc_1',
+      version: 1,
+    })
+    knowledgeVersion.value = knowledgeArtifactTarget({ ...source, source: 'comment' })
+    currentSharedReady.value = false
+    const { wrapper, getArtifact } = await mountEditor(doc, [], 2, [
+      {
+        id: 'comment-1',
+        artifactId: 'art_doc_1',
+        quote: 'Decision',
+        anchor: null,
+        resolved: null,
+        createdAt: 1,
+        comments: [],
+      },
+    ])
+    expect(getArtifact).toHaveBeenCalledExactlyOnceWith('art_doc_1', {
+      version: undefined,
+      versions: false,
+    })
+    expect(revealComment).not.toHaveBeenCalled()
+    currentSharedReady.value = true
+    await flushPromises()
+    expect(revealComment).toHaveBeenCalledWith('comment-1')
+    wrapper.unmount()
   })
 
   test('keeps submitted document answers acknowledged when opened from the latest knowledge version', async () => {

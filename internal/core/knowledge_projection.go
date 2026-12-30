@@ -92,7 +92,7 @@ func knowledgeEvent(w *projectionWriter, e eventstore.Event, d, beforePR object)
 				k.SourceVersion = r.integer("version")
 				k.URL = r.text("url")
 			}
-			w.run(`INSERT OR IGNORE INTO knowledge_evidence VALUES (?,?,?,?)`, p, k.ID, r["seq"], ref["quote"])
+			w.run(`INSERT OR IGNORE INTO knowledge_evidence VALUES (?,?,?,?,?)`, p, k.ID, e.Seq, r["seq"], ref["quote"])
 		}
 		if k.Source == "" {
 			return

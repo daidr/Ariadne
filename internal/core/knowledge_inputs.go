@@ -8,13 +8,25 @@ import (
 	"github.com/daidr/Ariadne/internal/textutil"
 )
 
-// A correction or withdrawal invalidates any conclusion relying on that evidence,
-// including shares. A queued extraction for an old sequence cannot recreate it.
+// A single extraction can need several quotes together. Drop each affected
+// group atomically, preserving shares only if an independent group survives.
 func removeKnowledgeInput(w *projectionWriter, p, key string) {
-	for _, row := range w.all(`SELECT DISTINCT e.id FROM knowledge_evidence e JOIN knowledge_inputs i ON i.seq=e.seq WHERE i.project_id=? AND i.key=?`, p, key) {
-		discardKnowledge(w, p, row.text("id"), false)
+	source := w.one(`DELETE FROM knowledge_inputs WHERE project_id=? AND key=? RETURNING seq`, p, key)
+	if source == nil {
+		return
 	}
-	w.run(`DELETE FROM knowledge_inputs WHERE project_id=? AND key=?`, p, key)
+	groups := w.all(`SELECT DISTINCT id,group_seq FROM knowledge_evidence WHERE project_id=? AND seq=?`, p, source["seq"])
+	for _, group := range groups {
+		id := group.text("id")
+		w.run(`DELETE FROM knowledge_evidence WHERE project_id=? AND id=? AND group_seq=?`, p, id, group["group_seq"])
+		next := w.one(`SELECT i.source,i.source_id,i.version,i.url FROM knowledge_evidence e
+           JOIN knowledge_inputs i USING(project_id,seq) WHERE e.project_id=? AND e.id=? ORDER BY e.group_seq,e.seq LIMIT 1`, p, id)
+		if next == nil {
+			discardKnowledge(w, p, id, false)
+		} else {
+			w.run(`UPDATE knowledge SET source=?,source_id=?,source_version=?,url=? WHERE project_id=? AND id=?`, next["source"], next["source_id"], next["version"], next["url"], p, id)
+		}
+	}
 }
 
 func queueKnowledgeInput(w *projectionWriter, e eventstore.Event, d, beforePR object) {
@@ -44,6 +56,23 @@ func queueKnowledgeInput(w *projectionWriter, e eventstore.Event, d, beforePR ob
 		}
 	}
 	setting := w.one(`SELECT enabled_seq FROM knowledge_settings WHERE project_id=? AND enabled_seq<?`, p, e.Seq)
+	// An update invalidates the old evidence even if collection was disabled
+	// or a sibling conclusion from this PR was forgotten. Never reuse the
+	// cleared text, or enqueue an older link under a new opt-in window.
+	if e.Type == "pull_request.synced" && beforePR.str("url") == d.str("url") {
+		if beforePR.str("title") == d.str("title") && beforePR.str("state") == d.str("state") {
+			return
+		}
+		key := sourceKey("pr", d.str("url"))
+		old := w.one(`SELECT seq,content,EXISTS (SELECT 1 FROM knowledge_evidence e WHERE e.project_id=i.project_id AND e.seq=i.seq) AS supported FROM knowledge_inputs i WHERE project_id=? AND key=?`, p, key)
+		if old == nil {
+			return
+		}
+		removeKnowledgeInput(w, p, key)
+		if (old.text("content") == "" && !old.flag("supported")) || old.integer("seq") <= setting.integer("enabled_seq") {
+			return
+		}
+	}
 	if setting == nil {
 		return
 	}
@@ -79,11 +108,37 @@ func queueKnowledgeInput(w *projectionWriter, e eventstore.Event, d, beforePR ob
 			choice := choices[int(n)]
 			body = block.str("question") + "\n" + choice.str("label") + "\n" + choice.str("consequence")
 		case "form":
+			var lines []string
 			for _, field := range objects(block["fields"]) {
-				if value := answer.obj("values")[field.str("key")]; value != nil {
-					body += fmt.Sprint(field.str("label"), "：", value, "\n")
+				value := answer.obj("values")[field.str("key")]
+				if value == nil {
+					continue
+				}
+				label := fmt.Sprint(value)
+				if kind := field.str("kind"); kind == "select" || kind == "multiselect" {
+					selected := []any{value}
+					if kind == "multiselect" {
+						selected, _ = listValue(value)
+					}
+					var labels []string
+					for _, v := range selected {
+						for _, option := range fieldOptions(field) {
+							if option.str("value") == v {
+								labels = append(labels, option.str("label"))
+								break
+							}
+						}
+					}
+					label = strings.Join(labels, " / ")
+				}
+				if label != "" {
+					lines = append(lines, field.str("label")+"："+label)
 				}
 			}
+			if len(lines) == 0 {
+				return
+			}
+			body = strings.TrimSpace(block.str("title")+"\n"+block.str("description")) + "\n" + strings.Join(lines, "\n")
 		case "confirm":
 			if !answer.yes("approved") {
 				return
@@ -114,13 +169,6 @@ func queueKnowledgeInput(w *projectionWriter, e eventstore.Event, d, beforePR ob
 			return
 		}
 		key = sourceKey(kind, url)
-		if kind == "pr" && beforePR.str("url") == url {
-			old := w.one(`SELECT seq,content FROM knowledge_inputs WHERE project_id=? AND key=?`, p, key)
-			if old.text("content") == "" || old.integer("seq") <= setting.integer("enabled_seq") || beforePR.str("title") == target.str("title") && beforePR.str("state") == target.str("state") {
-				return
-			}
-			removeKnowledgeInput(w, p, key)
-		}
 		id = fmt.Sprint(target["number"])
 		title = "#" + id + " " + target.str("title")
 		body = target.str("title") + "\n" + target.str("state")
@@ -138,6 +186,10 @@ func queueKnowledgeInput(w *projectionWriter, e eventstore.Event, d, beforePR ob
 		case "knowledge.finalized":
 			kind = "artifact"
 			key = sourceKey(kind, fmt.Sprint(id, "/", version))
+			// A fresh explicit submission may replace a cancelled or exhausted
+			// attempt, never one in flight or already backing a conclusion.
+			w.run(`DELETE FROM knowledge_inputs WHERE project_id=? AND key=? AND pending=0 AND content!=''
+               AND NOT EXISTS (SELECT 1 FROM knowledge_evidence e WHERE e.project_id=knowledge_inputs.project_id AND e.seq=knowledge_inputs.seq)`, p, key)
 			body = searchText(a.text("kind"), a.text("content"))
 		case "artifact.feedback":
 			kind = "decision"

@@ -141,7 +141,7 @@ func (reader Reader) knowledge(ctx context.Context, caller, filter, query string
 				}
 			}
 			if v.ProjectID != "" && strings.HasPrefix(v.ID, "fact:") {
-				evidence, err := records(ctx, tx, `SELECT CASE WHEN i.source!='message' THEN i.source WHEN m.author='user' THEN 'user'
+				evidence, err := records(ctx, tx, `SELECT DISTINCT e.seq,CASE WHEN i.source!='message' THEN i.source WHEN m.author='user' THEN 'user'
      WHEN i.conversation=p.coordinator_id THEN 'coordinator' ELSE 'thread' END AS source,
      i.source_id,i.title,i.version,i.conversation,i.url,e.quote
      FROM knowledge_evidence e JOIN knowledge_inputs i ON i.seq=e.seq AND i.project_id=e.project_id

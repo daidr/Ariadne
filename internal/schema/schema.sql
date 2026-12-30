@@ -178,9 +178,12 @@ CREATE TABLE knowledge_inputs (
     );
 CREATE INDEX knowledge_pending ON knowledge_inputs (pending, retry_at, seq);
 CREATE INDEX knowledge_context ON knowledge_inputs (project_id, conversation, seq);
+-- All quotes in a single extraction support one another. A different
+-- extraction can independently support the same normalized conclusion.
 CREATE TABLE knowledge_evidence (
-      project_id TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, quote TEXT NOT NULL,
-      PRIMARY KEY (project_id, id, seq, quote)
+      project_id TEXT NOT NULL, id TEXT NOT NULL, group_seq INTEGER NOT NULL,
+      seq INTEGER NOT NULL, quote TEXT NOT NULL,
+      PRIMARY KEY (project_id, id, group_seq, seq, quote)
     );
 CREATE INDEX knowledge_by_source ON knowledge_evidence (project_id, seq);
 

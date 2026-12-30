@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/daidr/Ariadne/internal/core"
+	"github.com/daidr/Ariadne/internal/domainerr"
 	"github.com/daidr/Ariadne/internal/modelstep"
 	"github.com/daidr/Ariadne/internal/requestvars"
 	"github.com/daidr/Ariadne/internal/textutil"
@@ -48,7 +49,20 @@ func (r *Runner) RunKnowledge(ctx context.Context, onError func(error)) {
 
 var errKnowledgeCall = errors.New("knowledge extraction failed")
 
-func (r *Runner) extractKnowledge(parent context.Context, batch core.KnowledgeBatch) (err error) {
+type knowledgeSources interface {
+	Tracker(context.Context, string) (*sdk.TrackerCapability, error)
+	RepoForThread(context.Context, core.ThreadView) (*sdk.RepoCapability, error)
+}
+
+func (r *Runner) extractKnowledge(parent context.Context, batch core.KnowledgeBatch) error {
+	var sources knowledgeSources
+	if r.Workspaces != nil {
+		sources = r.Workspaces
+	}
+	return r.extractWithSources(parent, batch, sources)
+}
+
+func (r *Runner) extractWithSources(parent context.Context, batch core.KnowledgeBatch, sources knowledgeSources) (err error) {
 	attempted := false
 	defer func() {
 		if recover() != nil {
@@ -77,7 +91,7 @@ func (r *Runner) extractKnowledge(parent context.Context, batch core.KnowledgeBa
 	}
 	// Resolve through the project's own connected tracker, never arbitrary URLs.
 	for i, input := range batch.Inputs {
-		if (input.Source != "issue" && input.Source != "pr") || input.Context || r.Workspaces == nil {
+		if (input.Source != "issue" && input.Source != "pr") || input.Context || sources == nil {
 			continue
 		}
 		n, err := strconv.Atoi(input.ID)
@@ -90,14 +104,20 @@ func (r *Runner) extractKnowledge(parent context.Context, batch core.KnowledgeBa
 			if err != nil || thread.ProjectID != p.ID {
 				continue
 			}
-			repo, err := r.Workspaces.RepoForThread(ctx, thread)
-			if err != nil || repo == nil {
+			repo, err := sources.RepoForThread(ctx, thread)
+			if err != nil && !unsupportedKnowledgeSource(err) {
+				return errors.Join(errKnowledgeCall, err)
+			}
+			if repo == nil {
 				continue
 			}
 			read = repo.PullRequestDiscussion
 		} else {
-			tracker, err := r.Workspaces.Tracker(ctx, p.ID)
-			if err != nil || tracker == nil {
+			tracker, err := sources.Tracker(ctx, p.ID)
+			if err != nil && !unsupportedKnowledgeSource(err) {
+				return errors.Join(errKnowledgeCall, err)
+			}
+			if tracker == nil {
 				continue
 			}
 			read = tracker.Issue
@@ -106,7 +126,10 @@ func (r *Runner) extractKnowledge(parent context.Context, batch core.KnowledgeBa
 			continue
 		}
 		issue, err := read(ctx, n)
-		if err != nil || issue.URL != input.URL {
+		if err != nil {
+			return errors.Join(errKnowledgeCall, err)
+		}
+		if issue.URL != input.URL {
 			continue
 		}
 		text := input.Text + "\n" + issue.Body
@@ -117,6 +140,10 @@ func (r *Runner) extractKnowledge(parent context.Context, batch core.KnowledgeBa
 	}
 	session := fmt.Sprintf("%s-knowledge-%d", p.CoordinatorID, batch.Inputs[0].Seq)
 	req := requestFor(model, "", requestvars.Context{ProjectID: p.ID, Role: "summary", SessionID: session, ConversationID: session, TurnID: session})
+	valid, err := r.Repository.PrepareKnowledgeBatch(ctx, &batch)
+	if err != nil || !valid {
+		return err
+	}
 	payload, err := json.Marshal(batch)
 	if err != nil {
 		return err
@@ -130,6 +157,13 @@ func (r *Runner) extractKnowledge(parent context.Context, batch core.KnowledgeBa
 	if err != nil {
 		return err
 	}
+	// Account for a billed response even if the JSON is invalid or the
+	// underlying source has been withdrawn while the call was in flight.
+	if summary.Usage != nil || summary.OK {
+		if err := r.Repository.RecordKnowledgeUsage(parent, p.ID, req.Model, summary.Usage); err != nil {
+			return err
+		}
+	}
 	if !summary.OK {
 		return errors.New("knowledge: model did not complete extraction")
 	}
@@ -140,5 +174,10 @@ func (r *Runner) extractKnowledge(parent context.Context, batch core.KnowledgeBa
 	if json.Unmarshal([]byte(raw), &response) != nil || response.Facts == nil {
 		return errors.New("knowledge: invalid model response")
 	}
-	return r.Repository.FinishKnowledgeBatch(ctx, batch, response.Facts, summary.Usage)
+	return r.Repository.FinishKnowledgeBatch(ctx, batch, response.Facts)
+}
+
+func unsupportedKnowledgeSource(err error) bool {
+	var d *domainerr.Error
+	return errors.As(err, &d) && (d.Key == "error.noRepo" || d.Key == "error.noTracker")
 }

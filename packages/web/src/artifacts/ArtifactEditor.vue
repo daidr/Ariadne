@@ -113,9 +113,12 @@ const historyStatus = ref<'loading' | 'ready' | 'error'>('loading')
 const comments = ref<ArtifactCommentThreadView[]>([])
 /** The comment thread open in the text. */
 const activeComment = ref<string | null>(null)
+const pendingKnowledgeComment = ref<string>()
+const commentList = ref<InstanceType<typeof CommentList>>()
 const body = ref<{
   quotes?: () => Record<string, string>
   anchored?: () => Set<string>
+  commentReady?: boolean
   revealComment?: (id: string) => void
   markedPictures?: () => Promise<Blob[]>
   markHeard?: () => void
@@ -487,6 +490,7 @@ watch(
     renaming.value = false
     menu.value = null
     activeComment.value = null
+    pendingKnowledgeComment.value = undefined
     comments.value = []
     versions.value = []
     latest.value = 0
@@ -503,10 +507,17 @@ watch(
 )
 watch(
   [knowledgeVersion, () => props.id],
-  ([target, id]) => {
+  async ([target, id]) => {
     if (target?.id !== id) return
     knowledgeVersion.value = null
-    void switchVersion(undefined, target.version)
+    pendingKnowledgeComment.value = undefined
+    await switchVersion(undefined, target.version)
+    if (
+      props.id === id &&
+      target.commentThread &&
+      comments.value.some((c) => c.id === target.commentThread)
+    )
+      pendingKnowledgeComment.value = target.commentThread
   },
   { immediate: true },
 )
@@ -1470,6 +1481,23 @@ const commentProps = computed(() =>
     : {},
 )
 
+// Wait for both the lazy editor and the live collaborative document. A
+// resolved thread or a removed anchor can still be read in the comment list.
+watch(
+  [
+    pendingKnowledgeComment,
+    body,
+    () => shared.value?.ready.value && body.value?.commentReady !== false,
+  ],
+  ([id, editor, ready]) => {
+    if (!id || !editor || !ready || viewingOld.value) return
+    pendingKnowledgeComment.value = undefined
+    if (artifact.value?.kind === 'document' && commentList.value?.revealDetached?.(id)) return
+    openComment(id)
+  },
+  { flush: 'post' },
+)
+
 function openComment(id: string) {
   body.value?.revealComment?.(id)
   activeComment.value = id
@@ -1737,6 +1765,7 @@ async function rename() {
         </DouButton>
       </div>
       <CommentList
+        ref="commentList"
         v-if="artifact?.kind === 'document' && !viewingOld"
         :comments="comments"
         :kind="artifact.kind"

@@ -23,9 +23,10 @@ type KnowledgeInput struct {
 	ID           string `json:"-"`
 }
 type KnowledgeBatch struct {
-	Project string           `json:"-"`
-	Inputs  []KnowledgeInput `json:"inputs"`
-	Recent  []string         `json:"recent,omitempty"`
+	Project    string           `json:"-"`
+	EnabledSeq int64            `json:"-"`
+	Inputs     []KnowledgeInput `json:"inputs"`
+	Recent     []string         `json:"recent,omitempty"`
 }
 type KnowledgeQuote struct {
 	Seq   int64  `json:"seq"`
@@ -48,6 +49,7 @@ func (reader Reader) NextKnowledgeBatch(ctx context.Context) (batch KnowledgeBat
 			return w.err
 		}
 		batch.Project = first.text("project_id")
+		batch.EnabledSeq = first.integer("enabled_seq")
 		cost := 0
 		add := func(row record, contextOnly bool) bool {
 			text := row.text("content")
@@ -64,7 +66,7 @@ func (reader Reader) NextKnowledgeBatch(ctx context.Context) (batch KnowledgeBat
 		}
 		add(first, false)
 		conversation := first.text("conversation")
-		if conversation != "" {
+		if conversation != "" && first.text("source") != "pr" {
 			for _, r := range w.all(`SELECT * FROM knowledge_inputs WHERE project_id=? AND conversation=? AND content!='' AND seq>? AND seq<? ORDER BY seq DESC LIMIT 4`, batch.Project, conversation, first["enabled_seq"], first["seq"]) {
 				if !add(r, true) {
 					break
@@ -75,6 +77,36 @@ func (reader Reader) NextKnowledgeBatch(ctx context.Context) (batch KnowledgeBat
 					break
 				}
 			}
+		}
+		return w.err
+	})
+	return
+}
+
+// Sequence numbers identify immutable inputs. Edits and withdrawals delete
+// or invalidate the old row. Re-enabling starts a new window.
+func validKnowledgeBatch(w *projectionWriter, batch KnowledgeBatch) bool {
+	if len(batch.Inputs) == 0 || w.one(`SELECT 1 FROM knowledge_settings WHERE project_id=? AND enabled_seq=?`, batch.Project, batch.EnabledSeq) == nil {
+		return false
+	}
+	for _, input := range batch.Inputs {
+		row := w.one(`SELECT pending FROM knowledge_inputs WHERE project_id=? AND seq=? AND content!='' AND seq>?`, batch.Project, input.Seq, batch.EnabledSeq)
+		if row == nil || (!input.Context && !row.flag("pending")) {
+			return false
+		}
+	}
+	return true
+}
+
+// Refresh after any remote lookups, immediately before constructing the model
+// request. Never send a cached list of facts that may since have been forgotten.
+func (reader Reader) PrepareKnowledgeBatch(ctx context.Context, batch *KnowledgeBatch) (valid bool, err error) {
+	batch.Recent = nil
+	err = reader.snapshot(ctx, func(tx *sql.Tx) error {
+		w := &projectionWriter{ctx: ctx, tx: tx}
+		valid = validKnowledgeBatch(w, *batch)
+		if !valid {
+			return w.err
 		}
 		for _, r := range w.all(`SELECT body FROM knowledge WHERE project_id=? AND id LIKE 'fact:%' AND forgotten=0 ORDER BY revision DESC LIMIT 12`, batch.Project) {
 			batch.Recent = append(batch.Recent, r.text("body"))
@@ -109,16 +141,15 @@ func (repo *Repository) DelayKnowledgeBatch(ctx context.Context, batch Knowledge
 
 // Recheck the project switch and all inputs after inference. No stale result
 // survives withdrawal, editing, a project deletion or a disable/re-enable.
-func (repo *Repository) FinishKnowledgeBatch(ctx context.Context, batch KnowledgeBatch, facts []KnowledgeFact, usage *TokenUsage) error {
+func (repo *Repository) FinishKnowledgeBatch(ctx context.Context, batch KnowledgeBatch, facts []KnowledgeFact) error {
 	return repo.Store.Within(ctx, func(tx *eventstore.Transaction) error {
 		w := &projectionWriter{ctx: ctx, tx: tx.SQL()}
+		if !validKnowledgeBatch(w, batch) {
+			return w.err
+		}
 		var pending []int64
 		inputs := map[int64]KnowledgeInput{}
 		for _, input := range batch.Inputs {
-			row := w.one(`SELECT i.pending FROM knowledge_inputs i JOIN knowledge_settings s USING(project_id) WHERE project_id=? AND seq=? AND content!='' AND seq>s.enabled_seq`, batch.Project, input.Seq)
-			if row == nil || (!input.Context && !row.flag("pending")) {
-				return w.err
-			}
 			inputs[input.Seq] = input
 			if !input.Context {
 				pending = append(pending, input.Seq)
@@ -159,7 +190,19 @@ func (repo *Repository) FinishKnowledgeBatch(ctx context.Context, batch Knowledg
 				break
 			}
 		}
-		changes = append(changes, change{"knowledge.processed", object{"inputs": pending, "usage": usage}})
+		changes = append(changes, change{"knowledge.processed", object{"inputs": pending}})
 		return appendChanges(tx, batch.Project, changes)
+	})
+}
+
+// Knowledge runs use the project coordinator model outside any conversation turn.
+func (repo *Repository) RecordKnowledgeUsage(ctx context.Context, project, model string, usage *TokenUsage) error {
+	return repo.Store.Within(ctx, func(tx *eventstore.Transaction) error {
+		w := &projectionWriter{ctx: ctx, tx: tx.SQL()}
+		p := w.one(`SELECT coordinator_id FROM projects WHERE id=?`, project)
+		if p == nil {
+			return w.err
+		}
+		return appendChanges(tx, project, []change{{"knowledge.usage", object{"conversationId": p.text("coordinator_id"), "modelId": model, "usage": usage}}})
 	})
 }

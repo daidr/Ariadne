@@ -51,7 +51,7 @@ func (f knowledgeFixture) extract() {
 		return
 	}
 	input := batch.Inputs[0]
-	if err := f.FinishKnowledgeBatch(f.Context(), batch, []KnowledgeFact{{Title: input.Title, Body: input.Text, Evidence: []KnowledgeQuote{{Seq: input.Seq, Quote: input.Text}}}}, nil); err != nil {
+	if err := f.FinishKnowledgeBatch(f.Context(), batch, []KnowledgeFact{{Title: input.Title, Body: input.Text, Evidence: []KnowledgeQuote{{Seq: input.Seq, Quote: input.Text}}}}); err != nil {
 		f.Fatal(err)
 	}
 }
@@ -260,7 +260,7 @@ func TestKnowledgeDeduplicatesAndChecksWithdrawalDuringExtraction(t *testing.T) 
 			f.change(KnowledgeChange{Action: "configure", Enabled: true})
 		}
 		facts := []KnowledgeFact{{Body: body, Evidence: []KnowledgeQuote{{Seq: batch.Inputs[0].Seq, Quote: text}}}, {Body: "invalid", Evidence: []KnowledgeQuote{{Seq: -1, Quote: text}}}}
-		if err := f.FinishKnowledgeBatch(t.Context(), batch, facts, nil); err != nil {
+		if err := f.FinishKnowledgeBatch(t.Context(), batch, facts); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -310,4 +310,132 @@ func TestKnowledgeFailedExtractionDoesNotRetryForever(t *testing.T) {
 		t.Fatal(next, err)
 	}
 	f.list(0)
+}
+
+func (f knowledgeFixture) batch() KnowledgeBatch {
+	f.Helper()
+	batch, err := f.NextKnowledgeBatch(f.Context())
+	if err != nil || len(batch.Inputs) == 0 {
+		f.Fatal(batch, err)
+	}
+	return batch
+}
+func (f knowledgeFixture) finish(b KnowledgeBatch, facts ...KnowledgeFact) {
+	f.Helper()
+	if err := f.FinishKnowledgeBatch(f.Context(), b, facts); err != nil {
+		f.Fatal(err)
+	}
+}
+func TestKnowledgeIndependentEvidenceGroups(t *testing.T) {
+	f := newKnowledgeFixture(t)
+	f.change(KnowledgeChange{Action: "configure", Enabled: true})
+	f.event("plan.issue_linked", `{"nodeId":"n","by":"user","issue":{"tracker":"github","title":"SQLite","number":2,"url":"https://example.org/i/2"}}`)
+	issue := f.batch()
+	const body = "Offline storage uses SQLite."
+	f.finish(issue, KnowledgeFact{Body: body, Evidence: []KnowledgeQuote{{Seq: issue.Inputs[0].Seq, Quote: "SQLite"}}})
+	f.share(f.list(1)[0], true)
+	first, err := f.PostMessage(t.Context(), "p1", MessageInput{Author: "coordinator", ConversationID: "c1", Content: "SQLite"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.PostMessage(t.Context(), "p1", MessageInput{Author: "user", ConversationID: "c1", Content: "Confirmed"}); err != nil {
+		t.Fatal(err)
+	}
+	chat := f.batch()
+	f.finish(chat, KnowledgeFact{Body: body, Evidence: []KnowledgeQuote{{Seq: chat.Inputs[0].Seq, Quote: "Confirmed"}, {Seq: chat.Inputs[1].Seq, Quote: "SQLite"}}})
+	if len(f.list(1)[0].Evidence) != 3 {
+		t.Fatal("missing combined evidence")
+	}
+	f.event("plan.issue_unlinked", `{"nodeId":"n","by":"user","tracker":"github","number":2}`)
+	if err := f.Rebuild(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if k := f.list(1)[0]; k.SourceID != first.ID || k.URL != "" || len(k.Evidence) != 2 {
+		t.Fatal(k)
+	}
+	f.search("SQLite", 1)
+	f.event("message.edited", `{"messageId":"`+first.ID+`","content":"Other","reason":"change"}`)
+	f.list(0)
+	f.search("SQLite", 0)
+}
+func TestKnowledgeForgetOneOfTwoPRFacts(t *testing.T) {
+	f := newKnowledgeFixture(t)
+	f.event("thread.created", `{"threadId":"thr","title":"Demo"}`)
+	f.change(KnowledgeChange{Action: "configure", Enabled: true})
+	f.event("pull_request.synced", `{"threadId":"thr","url":"https://example.org/2","number":2,"state":"open","title":"Alpha Beta"}`)
+	batch := f.batch()
+	fact := func(body string) KnowledgeFact {
+		return KnowledgeFact{Body: body, Evidence: []KnowledgeQuote{{Seq: batch.Inputs[0].Seq, Quote: body}}}
+	}
+	f.finish(batch, fact("Alpha"), fact("Beta"))
+	for _, k := range f.list(2) {
+		if k.Body == "Alpha" {
+			f.change(KnowledgeChange{Action: "forget", ID: k.ID, Revision: k.Revision})
+		} else {
+			f.share(k, true)
+		}
+	}
+	f.search("Beta", 1)
+	f.event("pull_request.synced", `{"threadId":"thr","url":"https://example.org/2","number":2,"state":"merged","title":"Alpha Gamma"}`)
+	f.list(0)
+	f.search("Beta", 0)
+	batch = f.batch()
+	f.finish(batch, fact("Alpha"), fact("Gamma"))
+	if k := f.list(1)[0]; k.Body != "Gamma" || len(k.Recipients) > 0 {
+		t.Fatal(k)
+	}
+}
+func TestKnowledgeResubmitSameFinalVersion(t *testing.T) {
+	f := newKnowledgeFixture(t)
+	f.event("artifact.created", `{"artifactId":"art","kind":"document","title":"设计","author":"user","content":"Original"}`)
+	enable := KnowledgeChange{Action: "configure", Enabled: true}
+	finalize := KnowledgeChange{Action: "finalize", ID: "art", Revision: 1}
+	f.change(enable)
+	f.change(finalize)
+	cancelled := f.batch()
+	f.change(KnowledgeChange{Action: "configure"})
+	f.change(enable)
+	f.change(finalize)
+	retried := f.batch()
+	if retried.Inputs[0].Seq == cancelled.Inputs[0].Seq {
+		t.Fatal("stale attempt")
+	}
+	f.change(finalize)
+	if f.batch().Inputs[0].Seq != retried.Inputs[0].Seq {
+		t.Fatal("duplicate in flight")
+	}
+	for range 2 {
+		if err := f.DelayKnowledgeBatch(t.Context(), retried, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.change(finalize)
+	f.extract()
+	f.list(1)
+	f.change(finalize)
+	if next, err := f.NextKnowledgeBatch(t.Context()); err != nil || len(next.Inputs) != 0 {
+		t.Fatal(next, err)
+	}
+}
+func TestKnowledgeFormUsesSelectedLabels(t *testing.T) {
+	f := newKnowledgeFixture(t)
+	f.change(KnowledgeChange{Action: "configure", Enabled: true})
+	msg, err := f.PostMessage(t.Context(), "p1", MessageInput{Author: "coordinator", ConversationID: "c1", Content: "选择"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var block map[string]any
+	if err := json.Unmarshal([]byte(`{"type":"form","title":"离线模式","fields":[{"key":"db","label":"存储方案","kind":"select","options":[{"label":"本地 SQLite","value":"b"},"Other"]},{"key":"clients","label":"客户端","kind":"multiselect","options":[{"label":"桌面","value":"d"},{"label":"手机","value":"m"}]}]}`), &block); err != nil {
+		t.Fatal(err)
+	}
+	att, err := f.OpenAttention(t.Context(), "p1", AttentionInput{MessageID: &msg.ID, Block: block})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.AnswerAttention(t.Context(), att.ID, map[string]any{"type": "form", "values": map[string]any{"db": "b", "clients": []any{"d", "m"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.batch().Inputs[0].Text; got != "离线模式\n存储方案：本地 SQLite\n客户端：桌面 / 手机" {
+		t.Fatal(got)
+	}
 }

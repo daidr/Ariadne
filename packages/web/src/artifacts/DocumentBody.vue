@@ -521,7 +521,14 @@ function revealComment(id: string) {
   editor.value?.scrollToComment(id)
 }
 
-defineExpose({ quotes, anchored, revealComment, applyRecommendedPicks, currentAskSnapshot })
+defineExpose({
+  commentReady: computed(() => !!editor.value),
+  quotes,
+  anchored,
+  revealComment,
+  applyRecommendedPicks,
+  currentAskSnapshot,
+})
 </script>
 
 <template>

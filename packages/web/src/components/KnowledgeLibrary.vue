@@ -29,6 +29,7 @@ import { t } from '../i18n'
 import {
   entryKey,
   knowledgeOpen,
+  knowledgeArtifactTarget,
   knowledgeVersion,
   knowledgeTree,
   sourceName,
@@ -266,8 +267,8 @@ function update(
 async function source(projectId: string, e: Entry['evidence'][number]) {
   knowledgeOpen.value = false
   try {
-    if (e.version) {
-      knowledgeVersion.value = { id: e.sourceId, version: e.version }
+    if (e.source === 'comment' || e.version) {
+      knowledgeVersion.value = knowledgeArtifactTarget(e)
       await openProjectArtifact(projectId, e.sourceId)
     } else if (e.source === 'review') await openProjectThread(projectId, e.sourceId)
     else await openProjectMessage(projectId, e.conversation, e.sourceId)
@@ -438,9 +439,11 @@ async function source(projectId: string, e: Entry['evidence'][number]) {
                           tone="primary"
                           @click="source(active.projectId, e)"
                           >{{
-                            e.version
-                              ? t('knowledge.version', { version: e.version })
-                              : e.title || t('knowledge.open')
+                            e.source === 'comment'
+                              ? t('knowledge.openComment')
+                              : e.version
+                                ? t('knowledge.version', { version: e.version })
+                                : e.title || t('knowledge.open')
                           }}</DouButton
                         >
                       </div>

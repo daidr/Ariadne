@@ -23,7 +23,7 @@ func backfillUsage(ctx context.Context, tx *sql.Tx) error {
 		return w.err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT seq, project_id, type, at, data FROM events NOT INDEXED
- WHERE type IN ('turn.started','turn.finished','turn.step','research.step','search.answered',
+ WHERE type IN ('turn.started','turn.finished','turn.step','research.step','search.answered','knowledge.usage',
  'conversation.compacted','conversation.model_retry','conversation.model_failed','tool.finished') ORDER BY seq`)
 	if err != nil {
 		return err
@@ -75,6 +75,8 @@ func usageEvent(w *projectionWriter, e eventstore.Event, d object) {
 		kind = "step"
 	case "research.step":
 		kind = "research"
+	case "knowledge.usage":
+		kind = "knowledge"
 	case "search.answered":
 		kind = "search"
 	case "conversation.compacted":
@@ -92,7 +94,7 @@ func usageEvent(w *projectionWriter, e eventstore.Event, d object) {
 	// the open turn of this conversation at this point in the log.
 	turn := w.one(`SELECT seq, turn_id, end_seq FROM usage_turns WHERE project_id=? AND conversation_id=? ORDER BY seq DESC LIMIT 1`, e.ProjectID, id)
 	var start any
-	if !turn.present("end_seq") && (d.str("turnId") == "" || d.str("turnId") == turn.text("turn_id")) {
+	if kind != "knowledge" && !turn.present("end_seq") && (d.str("turnId") == "" || d.str("turnId") == turn.text("turn_id")) {
 		start = turn["seq"]
 	}
 	var key, tool, failed, ms any
@@ -113,6 +115,8 @@ func usageEvent(w *projectionWriter, e eventstore.Event, d object) {
 		u = nil
 		// Retry trace items carry their original timestamp but no sequence.
 		key = "retry:" + strconv.FormatInt(e.At, 10)
+	case "knowledge":
+		model = d.str("modelId")
 	case "search":
 		model = d.str("modelId") // Search has no separate trace row.
 		if _, current := d["modelId"]; !current {
