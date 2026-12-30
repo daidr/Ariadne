@@ -40,6 +40,6 @@
     "vue-tsc": "3.3.14"
   },
   "patchedDependencies": {
-    "dou-ui@0.1.0-alpha.39": "patches/dou-ui@0.1.0-alpha.39.patch"
+    "dou-ui@0.1.0-alpha.41": "patches/dou-ui@0.1.0-alpha.41.patch"
   }
 }
