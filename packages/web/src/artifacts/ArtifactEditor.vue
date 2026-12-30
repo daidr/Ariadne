@@ -1023,7 +1023,7 @@ async function sendFeedback(options: SendFeedbackOptions = {}): Promise<boolean>
   // Both entry points send the whole board. Capture the user's view before the
   // prototype write, image uploads or a concurrent change in another tab.
   const selection = prototypeTweaks ? decisionSummary.value : decision
-  const expected = selection && {
+  const expectedBoard = selection && {
     optionIds: [...selection.selectedOptionIds],
     baseline: decision ? whiteboardBaseline.value : undefined,
   }
@@ -1111,6 +1111,12 @@ async function sendFeedback(options: SendFeedbackOptions = {}): Promise<boolean>
     } else if (explicit && isDocument && hasPendingDocumentAsks.value) {
       applied = runSilently(() => body.value?.applyRecommendedPicks?.() ?? 0)
     }
+    // Freeze the submitted answers before waiting for collaboration updates.
+    // Later edits belong to the next submission, including during a retry.
+    const asksAtSend = isDocument
+      ? (body.value?.currentAskSnapshot?.() ?? snapshotDocumentAsks(documentAsks.value))
+      : undefined
+    const expected = explicit && asksAtSend ? { answers: asksAtSend } : expectedBoard
     if (tweaksApplied || applied > 0) {
       await nextTick()
       await new Promise((resolve) => setTimeout(resolve, 120))
@@ -1119,10 +1125,6 @@ async function sendFeedback(options: SendFeedbackOptions = {}): Promise<boolean>
     const liveBeforeSend = isCurrentLiveArtifact()
     const previousHeard = activeBeforeSend ? body.value?.getHeard?.() : undefined
     const boardAtSend = activeBeforeSend ? body.value?.currentSnapshot?.() : undefined
-    const asksAtSend =
-      isDocument && activeBeforeSend
-        ? (body.value?.currentAskSnapshot?.() ?? snapshotDocumentAsks(documentAsks.value))
-        : undefined
     const mutationRoom = liveBeforeSend ? room : sendRoom
     const sentMutationSeq = mutationRoom?.mutations ?? 0
     if (liveBeforeSend) {

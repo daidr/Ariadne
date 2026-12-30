@@ -102,7 +102,7 @@ import {
   type IssueDetailView,
   type IssueSummaryView,
   type UpdateProjectPatch,
-  type WhiteboardSelection,
+  type FeedbackSnapshot,
 } from './rpc-domain2'
 import {
   fromProtoConcurrency,
@@ -1905,7 +1905,7 @@ export const api = {
     id: string,
     images: string[],
     leaving = false,
-    expectedSelection?: WhiteboardSelection,
+    expected?: FeedbackSnapshot,
     explicitSubmission = false,
   ) =>
     leaving
@@ -1913,9 +1913,13 @@ export const api = {
           method: 'POST',
           keepalive: true,
           headers: { authorization: authorizationHeader(), 'content-type': 'application/json' },
-          body: JSON.stringify({ artifactId: id, images: [], expectedSelection }),
+          body: JSON.stringify({
+            artifactId: id,
+            images: [],
+            expectedSelection: expected && 'optionIds' in expected ? expected : undefined,
+          }),
         }).catch(() => {})
-      : domain2Api.sendArtifactFeedback(id, images, expectedSelection, explicitSubmission),
+      : domain2Api.sendArtifactFeedback(id, images, expected, explicitSubmission),
   withdrawFeedback: (id: string, round: number) => domain2Api.withdrawArtifactFeedback(id, round),
   /** Where a page joins an artifact's room, and the query that lets it in. */
   sharedRoom: (id: string) => ({

@@ -325,6 +325,8 @@ message SendArtifactFeedbackRequest {
   optional WhiteboardSelection expected_selection = 3;
   // Only the user's submit action confirms structured answers for knowledge.
   bool explicit_submission = 4;
+  // Complete document snapshot at submit time, including unanswered asks.
+  repeated DocumentAskAnswerBaseline expected_answers = 5;
 }
 
 message SendArtifactFeedbackResponse {

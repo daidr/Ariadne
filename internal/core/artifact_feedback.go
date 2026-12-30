@@ -255,9 +255,30 @@ func HasPendingDocumentAsks(content string) bool {
 	return CountPendingDocumentAsks(content) > 0
 }
 
-func describeDocumentAskChanges(previous, current string) ([]object, string, string) {
-	prevAsks, prevNorm := parseDocumentAsks(previous)
-	currAsks, currNorm := parseDocumentAsks(current)
+func sameAskSelection(a, b []string) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
+}
+
+// Yjs map iteration order need not match the order of blocks in Markdown.
+func matchesDocumentAnswers(current []parsedDocumentAsk, expected []DocumentAskBaselineEntry) bool {
+	if len(current) != len(expected) {
+		return false
+	}
+	byID := make(map[string]DocumentAskBaselineEntry, len(expected))
+	for _, answer := range expected {
+		byID[answer.ID] = answer
+	}
+	for _, ask := range current {
+		answer, ok := byID[ask.id]
+		if !ok || ask.note != strings.TrimSpace(answer.Note) || !sameAskSelection(ask.selected, answer.Selected) {
+			return false
+		}
+		delete(byID, ask.id)
+	}
+	return true
+}
+
+func describeDocumentAskChanges(prevAsks, currAsks []parsedDocumentAsk) []object {
 	byID := make(map[string]parsedDocumentAsk, len(prevAsks))
 	for _, ask := range prevAsks {
 		byID[ask.id] = ask
@@ -265,11 +286,7 @@ func describeDocumentAskChanges(previous, current string) ([]object, string, str
 	answers := []object{}
 	for _, ask := range currAsks {
 		prev, existed := byID[ask.id]
-		prevSel := slices.Clone(prev.selected)
-		currSel := slices.Clone(ask.selected)
-		slices.Sort(prevSel)
-		slices.Sort(currSel)
-		if existed && slices.Equal(prevSel, currSel) && prev.note == ask.note {
+		if existed && sameAskSelection(prev.selected, ask.selected) && prev.note == ask.note {
 			continue
 		}
 		if !existed && len(ask.selected) == 0 && ask.note == "" {
@@ -293,7 +310,7 @@ func describeDocumentAskChanges(previous, current string) ([]object, string, str
 		}
 		answers = append(answers, entry)
 	}
-	return answers, prevNorm, currNorm
+	return answers
 }
 
 type DocumentAskBaselineEntry struct {
@@ -364,7 +381,7 @@ func documentAskBaseline(ctx context.Context, tx *sql.Tx, artifact ArtifactView)
 // Document edits start from the latest known version. Comments use content
 // fingerprints so edited comments and user-reopened threads trigger feedback
 // idempotently while user-resolved threads stay quiet.
-func pendingArtifactFeedback(w *projectionWriter, artifact ArtifactView, expectedSelection *WhiteboardSelection) ([]any, []string, error) {
+func pendingArtifactFeedback(w *projectionWriter, artifact ArtifactView, submission FeedbackSubmission) ([]any, []string, error) {
 	if artifact.Kind != "document" && artifact.Kind != "whiteboard" {
 		return nil, nil, nil
 	}
@@ -373,6 +390,7 @@ func pendingArtifactFeedback(w *projectionWriter, artifact ArtifactView, expecte
 		return nil, nil, err
 	}
 	var expectedBaseline *WhiteboardFeedbackBaseline
+	expectedSelection := submission.Selection
 	if artifact.Kind == "whiteboard" && expectedSelection != nil {
 		expectedBaseline = expectedSelection.Baseline
 		if expectedBaseline != nil && expectedBaseline.Version != version {
@@ -386,7 +404,12 @@ func pendingArtifactFeedback(w *projectionWriter, artifact ArtifactView, expecte
 	items := []any{}
 	var board []object
 	if artifact.Kind == "document" {
-		answers, baseNorm, currentNorm := describeDocumentAskChanges(base.Content, artifact.Content)
+		current, currentNorm := parseDocumentAsks(artifact.Content)
+		if submission.Explicit && !matchesDocumentAnswers(current, submission.Answers) {
+			return nil, nil, nil
+		}
+		previous, baseNorm := parseDocumentAsks(base.Content)
+		answers := describeDocumentAskChanges(previous, current)
 		if len(answers) > 0 {
 			items = append(items, object{"kind": "answer", "answers": answers})
 		}

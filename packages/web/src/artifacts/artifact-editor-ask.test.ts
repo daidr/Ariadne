@@ -253,7 +253,51 @@ describe('ArtifactEditor inline ask submit button visibility', () => {
     await flushPromises()
     await wrapper.get('.artifact-feedback-bar button').trigger('click')
     await flushPromises()
-    expect(sendFeedback).toHaveBeenCalledWith('art_doc_1', [], false, undefined, true)
+    expect(sendFeedback).toHaveBeenCalledWith(
+      'art_doc_1',
+      [],
+      false,
+      {
+        answers: [{ id: 'ask-1', selected: [], note: 'Postgres' }],
+      },
+      true,
+    )
+    wrapper.unmount()
+  })
+
+  test('retries with the clicked choice and note when the last edit arrives late', async () => {
+    const { doc, propsById } = seedDoc([
+      {
+        key: 'b1',
+        id: 'ask-1',
+        question: 'Store?',
+        selected: ['sql'],
+        options: [
+          { id: 'sql', label: 'SQLite' },
+          { id: 'pg', label: 'Postgres' },
+        ],
+      },
+    ])
+    const { wrapper, sendFeedback } = await mountEditor(doc, [
+      { id: 'ask-1', selected: [], note: '' },
+    ])
+    sendFeedback.mockResolvedValueOnce({ feedback: null })
+    const ask = propsById.get('ask-1')!
+    ask.set('selected', ['pg'])
+    ask.set('note', 'primary')
+    await wrapper.get('.artifact-feedback-bar button').trigger('click')
+    await flushPromises()
+    expect(sendFeedback).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).not.toContain('第 1 轮')
+    ask.set('note', 'next edit')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    const expected = { answers: [{ id: 'ask-1', selected: ['pg'], note: 'primary' }] }
+    expect(sendFeedback.mock.calls).toEqual([
+      ['art_doc_1', [], false, expected, true],
+      ['art_doc_1', [], false, expected, true],
+    ])
+    expect(wrapper.get('.artifact-feedback-bar').text()).toContain('提交回答')
     wrapper.unmount()
   })
 

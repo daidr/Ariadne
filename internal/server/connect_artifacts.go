@@ -291,14 +291,17 @@ func (s *artifactService) SendArtifactFeedback(
 	if images == nil {
 		images = []string{}
 	}
-	var expected *core.WhiteboardSelection
+	submission := core.FeedbackSubmission{Explicit: req.Msg.ExplicitSubmission}
 	if selection := req.Msg.ExpectedSelection; selection != nil {
-		expected = &core.WhiteboardSelection{OptionIDs: selection.OptionIds}
+		submission.Selection = &core.WhiteboardSelection{OptionIDs: selection.OptionIds}
 		if base := selection.Baseline; base != nil {
-			expected.Baseline = &core.WhiteboardFeedbackBaseline{Version: base.Version, PendingComments: int(base.PendingComments)}
+			submission.Selection.Baseline = &core.WhiteboardFeedbackBaseline{Version: base.Version, PendingComments: int(base.PendingComments)}
 		}
 	}
-	feedback, err := repo.SendPendingArtifactFeedbackForSelection(ctx, id, images, expected, req.Msg.ExplicitSubmission)
+	for _, answer := range req.Msg.ExpectedAnswers {
+		submission.Answers = append(submission.Answers, core.DocumentAskBaselineEntry{ID: answer.Id, Selected: answer.Selected, Note: answer.Note})
+	}
+	feedback, err := repo.SubmitArtifactFeedback(ctx, id, images, submission)
 	if errors.Is(err, core.ErrWhiteboardBaselineChanged) {
 		return connect.NewResponse(&ariadnev1.SendArtifactFeedbackResponse{BaselineChanged: true}), nil
 	}

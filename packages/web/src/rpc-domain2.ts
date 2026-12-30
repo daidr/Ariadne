@@ -180,10 +180,9 @@ export interface PaginatedArtifactVersionsResult {
   hasMore?: boolean
 }
 
-export interface WhiteboardSelection {
-  optionIds: string[]
-  baseline?: ArtifactDetailResult['whiteboardBaseline']
-}
+export type FeedbackSnapshot =
+  | { optionIds: string[]; baseline?: ArtifactDetailResult['whiteboardBaseline'] }
+  | { answers: DocumentAskBaseline['asks'] }
 
 export interface ArtifactDetailResult {
   artifact: ArtifactView
@@ -1988,12 +1987,14 @@ export function createDomain2Api(transport: Transport = rpcTransport) {
     async sendArtifactFeedback(
       id: string,
       images: string[],
-      expectedSelection: WhiteboardSelection | undefined,
+      expected: FeedbackSnapshot | undefined,
       explicitSubmission: boolean,
     ): Promise<{ feedback: ArtifactFeedbackView | null; baselineChanged?: boolean }> {
+      const expectedSelection = expected && 'optionIds' in expected ? expected : undefined
       const response = await clients.artifacts.sendArtifactFeedback({
         artifactId: id,
         explicitSubmission,
+        expectedAnswers: expected && 'answers' in expected ? expected.answers : [],
         expectedSelection: expectedSelection && {
           optionIds: expectedSelection.optionIds,
           baseline: expectedSelection.baseline && {

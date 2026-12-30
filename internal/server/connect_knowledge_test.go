@@ -151,7 +151,7 @@ func TestKnowledgeSubmittedFeedback(t *testing.T) {
 	if err := repo.ChangeKnowledge(ctx, project.ID, core.KnowledgeChange{Action: "configure", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	const document = "```ask\n{\"id\":\"ask-1\",\"question\":\"Store?\",\"pick\":\"one\",\"options\":[{\"id\":\"sql\",\"label\":\"SQLite\"}]}\n```\n"
+	const document = "```ask\n" + `{"id":"ask-1","question":"Store?","pick":"one","options":[{"id":"sql","label":"SQLite"},{"id":"pg","label":"Postgres"}]}` + "\n```\n"
 	answer := strings.Replace(document, `"pick":"one"`, `"pick":"one","selected":["sql"]`, 1)
 	draft := revise(create("document", document), answer)
 	if _, err := api.rooms.Edit(ctx, draft.ID, core.ArtifactRevision{Author: project.CoordinatorID, Reason: "edit"}, nil, func(content string) (string, error) { return content + "\nA change\n", nil }); err != nil {
@@ -163,18 +163,44 @@ func TestKnowledgeSubmittedFeedback(t *testing.T) {
 	check()
 	submit(revise(create("document", document), answer), false)
 	check()
-	submit(revise(create("document", document), answer), true)
-	check("Store?：SQLite")
+	// The request overtakes the switch from SQLite to Postgres. A mismatch
+	// in either the selection or the note must not start a feedback round.
+	withNote := func(s string) string { return strings.Replace(s, `"pick":"one"`, `"pick":"one","note":"primary"`, 1) }
+	doc := revise(create("document", document), withNote(answer))
+	snapshot := &v1.SendArtifactFeedbackRequest{ArtifactId: doc.ID, ExplicitSubmission: true,
+		ExpectedAnswers: []*v1.DocumentAskAnswerBaseline{{Id: "ask-1", Selected: []string{"pg"}, Note: "primary"}}}
+	assertPending := func() {
+		t.Helper()
+		r, err := service.SendArtifactFeedback(ctx, connect.NewRequest(snapshot))
+		if err != nil || r.Msg.Feedback != nil {
+			t.Fatal(r, err)
+		}
+		if rounds, err := repo.ListArtifactFeedback(ctx, doc.ID); err != nil || len(rounds) != 0 {
+			t.Fatal(rounds, err)
+		}
+		check()
+	}
+	assertPending()
+	changed := strings.Replace(answer, `"selected":["sql"]`, `"selected":["pg"]`, 1)
+	doc = revise(doc, changed)
+	assertPending()
+	doc = revise(doc, withNote(changed))
+	r, err := service.SendArtifactFeedback(ctx, connect.NewRequest(snapshot))
+	if err != nil || r.Msg.Feedback == nil || r.Msg.Feedback.Round != 1 || r.Msg.Feedback.Version != doc.Version {
+		t.Fatal(r, err)
+	}
+	const decision = "Store?：Postgres / primary"
+	check(decision)
 	a = revise(a, pick(initial, "One"))
 	submit(a, true)
-	check("B：One", "Store?：SQLite")
+	check("B：One", decision)
 	a = revise(a, pick(pick(initial, "One"), "Two"))
 	submit(a, true)
-	check("B：One\nB：Two", "B：One", "Store?：SQLite")
+	check("B：One\nB：Two", "B：One", decision)
 	a = revise(a, pick(initial, "Two"))
 	submit(a, true)
 	if err := repo.Rebuild(ctx); err != nil {
 		t.Fatal(err)
 	}
-	check("B：Two", "B：One\nB：Two", "B：One", "Store?：SQLite")
+	check("B：Two", "B：One\nB：Two", "B：One", decision)
 }

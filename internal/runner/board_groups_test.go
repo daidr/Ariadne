@@ -94,11 +94,13 @@ func TestWhiteboardFeedbackModelInput(t *testing.T) {
 			if len(tc.picks) == 0 {
 				mismatch = []string{"files"}
 			}
-			if fb, err := repo.SendPendingArtifactFeedbackForSelection(ctx, a.ID, nil, &core.WhiteboardSelection{OptionIDs: mismatch}, true); err != nil || fb != nil {
+			submission := core.FeedbackSubmission{Explicit: true, Selection: &core.WhiteboardSelection{OptionIDs: mismatch}}
+			if fb, err := repo.SubmitArtifactFeedback(ctx, a.ID, nil, submission); err != nil || fb != nil {
 				t.Fatalf("out-of-sync send: %v, %v", fb, err)
 			}
 			checkBaseline(a.Version, 1)
-			if fb, err := repo.SendPendingArtifactFeedbackForSelection(ctx, a.ID, nil, &core.WhiteboardSelection{OptionIDs: tc.picks, Baseline: &core.WhiteboardFeedbackBaseline{Version: a.Version, PendingComments: 1}}, true); err != nil || fb == nil {
+			submission.Selection = &core.WhiteboardSelection{OptionIDs: tc.picks, Baseline: &core.WhiteboardFeedbackBaseline{Version: a.Version, PendingComments: 1}}
+			if fb, err := repo.SubmitArtifactFeedback(ctx, a.ID, nil, submission); err != nil || fb == nil {
 				t.Fatalf("explicit send: %v, %v", fb, err)
 			}
 			checkBaseline(updated.Version, 0)

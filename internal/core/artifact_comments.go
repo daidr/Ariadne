@@ -228,7 +228,7 @@ func (repo *Repository) SendArtifactFeedback(ctx context.Context, artifactID str
 }
 
 func (repo *Repository) SendPendingArtifactFeedback(ctx context.Context, artifactID string, images []string) (object, error) {
-	return repo.SendPendingArtifactFeedbackForSelection(ctx, artifactID, images, nil, false)
+	return repo.SubmitArtifactFeedback(ctx, artifactID, images, FeedbackSubmission{})
 }
 
 // A different feedback baseline can change a comment-only submission into an
@@ -240,12 +240,17 @@ type WhiteboardSelection struct {
 	Baseline  *WhiteboardFeedbackBaseline
 }
 
-// SendPendingArtifactFeedbackForSelection checks the shared board against what
-// the user saw at submit time. A nil selection skips the check; an empty one checks
-// that no answer is selected. On mismatch nothing is sent, so the client can retry.
-func (repo *Repository) SendPendingArtifactFeedbackForSelection(ctx context.Context, artifactID string, images []string, selected *WhiteboardSelection, explicit bool) (object, error) {
-	return repo.sendArtifactFeedback(ctx, artifactID, images, explicit, func(w *projectionWriter, artifact ArtifactView) ([]any, []string, error) {
-		return pendingArtifactFeedback(w, artifact, selected)
+type FeedbackSubmission struct {
+	Explicit  bool
+	Selection *WhiteboardSelection
+	Answers   []DocumentAskBaselineEntry
+}
+
+// SubmitArtifactFeedback checks the shared artifact against the user's snapshot
+// in the transaction that emits feedback. On mismatch the client can retry.
+func (repo *Repository) SubmitArtifactFeedback(ctx context.Context, artifactID string, images []string, submission FeedbackSubmission) (object, error) {
+	return repo.sendArtifactFeedback(ctx, artifactID, images, submission.Explicit, func(w *projectionWriter, artifact ArtifactView) ([]any, []string, error) {
+		return pendingArtifactFeedback(w, artifact, submission)
 	})
 }
 
@@ -260,7 +265,7 @@ func (repo *Repository) SendAutoPendingArtifactFeedback(ctx context.Context, art
 		if artifact.Kind == "document" && HasPendingDocumentAsks(artifact.Content) {
 			return nil, nil, nil
 		}
-		return pendingArtifactFeedback(w, artifact, nil)
+		return pendingArtifactFeedback(w, artifact, FeedbackSubmission{})
 	})
 }
 
