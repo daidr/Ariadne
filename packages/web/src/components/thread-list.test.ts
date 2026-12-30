@@ -3,7 +3,7 @@ import type { ProjectView, ThreadView } from '@ariadne/core'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { nextTick } from 'vue'
-import { locale, t } from '../i18n'
+import { dayText, locale, t } from '../i18n'
 import * as store from '../store'
 import { state } from '../store'
 import RecapNotice from './RecapNotice.vue'
@@ -166,6 +166,57 @@ test('compact rows keep title, time, activity, progress and review details with 
   await wrapper.get('.review-toggle').trigger('click')
   expect(wrapper.find('.row-nested').exists()).toBe(false)
   expect(open).toHaveBeenCalledTimes(2)
+})
+
+test('a reminder keeps totals and progress out of the title and can wrap above PR actions', async () => {
+  const aside = {
+    until: new Date(2030, 10, 14).getTime(),
+    reason: '等待发布',
+    by: 'user',
+    due: false,
+  }
+  const thread = makeThread({
+    id: 'author',
+    title: '检查布局',
+    stage: 'idle',
+    aside,
+    progress: { done: 11, total: 12 },
+    changes: { added: 1234, removed: 1234, files: 12 },
+  })
+  openGroups.value = ['aside', 'idle']
+  setThreads([thread])
+  const wrapper = mount(ThreadList)
+  wrappers.push(wrapper)
+  expect(wrapper.get('.row-compact .row-head .row-title').text()).toBe(thread.title)
+  expect(wrapper.get('.row-foot .row-progress').text()).toContain('11/12')
+  expect(wrapper.get('.row-meta .row-reminder').text()).toBe(
+    t('aside.until', { date: dayText(aside.until) }),
+  )
+  expect(wrapper.get('.row-details .totals-added').text()).toBe('+1234')
+  setThreads([
+    {
+      ...thread,
+      review: { reviewerId: 'reviewer', rounds: 2, reviewing: false },
+      pullRequest: {
+        number: 1355,
+        url: 'https://github.com/daidr/Ariadne/pull/1355',
+        title: thread.title,
+        state: 'open',
+        headSha: 'abc123',
+        checks: { state: 'success', failed: [] },
+      },
+    },
+    makeThread({ id: 'reviewer', title: '审阅', stage: 'done', reviewOf: 'author' }),
+  ])
+  await nextTick()
+  expect(wrapper.get('.row-reminder + .row-details .totals-removed').text()).toBe('−1234')
+  expect(wrapper.get('.thread-actions a').text()).toContain('#1355')
+  await wrapper.get('.review-toggle').trigger('click')
+  expect(wrapper.find('.row-nested').exists()).toBe(true)
+  setThreads([{ ...thread, aside: { ...aside, due: true } }])
+  await nextTick()
+  expect(wrapper.find('.row-reminder').exists()).toBe(false)
+  expect(wrapper.get('.row-title').text()).toBe(thread.title)
 })
 
 test('a PR without change totals reserves its line only while the link is present', async () => {

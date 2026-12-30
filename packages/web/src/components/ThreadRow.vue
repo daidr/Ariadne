@@ -37,6 +37,10 @@ const title = computed(() => {
 const changes = computed(() => !props.nested && branchChanges(props.thread))
 const now = useServerNow()
 const hasActions = computed(() => !!props.thread.pullRequest || props.hasReviewer)
+const reminder = computed(() => {
+  const aside = props.thread.aside
+  return aside && !aside.due ? t('aside.until', { date: dayText(aside.until) }) : ''
+})
 const unfinished = computed(() => (props.nested ? null : unfinishedProgress(props.thread)))
 </script>
 
@@ -45,7 +49,7 @@ const unfinished = computed(() => (props.nested ? null : unfinishedProgress(prop
     class="row"
     :class="{
       'row-nested': nested,
-      'row-compact': compact || hasActions,
+      'row-compact': compact || hasActions || reminder,
       'row-has-actions': hasActions,
     }"
   >
@@ -91,26 +95,27 @@ const unfinished = computed(() => (props.nested ? null : unfinishedProgress(prop
         <span class="row-trim">{{ unfinished.done }}/{{ unfinished.total }}</span>
       </DouText>
     </span>
-    <span class="row-details">
-      <ReviewMark v-if="!hasReviewer" :thread="thread" />
-      <ChangeTotals
-        v-if="changes"
-        :totals="changes"
-        :title="`${t('changes.files', { count: changes.files })} +${changes.added} −${changes.removed}`"
-        :thread-id="thread.id"
-        class="row-mark row-trim"
-      />
-      <DouTooltip
-        v-if="thread.aside && !thread.aside.due"
-        :content="thread.aside.reason || undefined"
-      >
-        <DouText size="sm" variant="tertiary" class="row-mark">
+    <span class="row-meta" :class="{ 'with-reminder': reminder }">
+      <DouTooltip v-if="reminder">
+        <template #content>
+          {{ reminder }}
+          <template v-if="thread.aside?.reason"><br />{{ thread.aside.reason }}</template>
+        </template>
+        <DouText size="sm" variant="tertiary" class="row-mark row-reminder">
           <AlarmClockIcon aria-hidden="true" />
-          <span class="row-trim">{{
-            t('aside.until', { date: dayText(thread.aside.until) })
-          }}</span>
+          <DouText truncate variant="tertiary" class="row-trim">{{ reminder }}</DouText>
         </DouText>
       </DouTooltip>
+      <span class="row-details">
+        <ReviewMark v-if="!hasReviewer" :thread="thread" />
+        <ChangeTotals
+          v-if="changes"
+          :totals="changes"
+          :title="`${t('changes.files', { count: changes.files })} +${changes.added} −${changes.removed}`"
+          :thread-id="thread.id"
+          class="row-mark row-trim"
+        />
+      </span>
     </span>
   </span>
 </template>
@@ -127,6 +132,7 @@ const unfinished = computed(() => (props.nested ? null : unfinishedProgress(prop
 
 .row-head,
 .row-foot,
+.row-meta.with-reminder,
 .row-details {
   display: flex;
   align-items: center;
@@ -169,6 +175,7 @@ const unfinished = computed(() => (props.nested ? null : unfinishedProgress(prop
 }
 
 .row-foot,
+.row-meta.with-reminder,
 .row-details {
   padding-inline-start: 24px;
 }
@@ -177,6 +184,23 @@ const unfinished = computed(() => (props.nested ? null : unfinishedProgress(prop
   justify-content: flex-end;
   min-height: 18px;
   line-height: 18px;
+}
+
+/* Let the date take its own line when it cannot fit beside the totals and actions. */
+.row-meta:not(.with-reminder) {
+  display: contents;
+}
+.row-meta.with-reminder {
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+.row-reminder {
+  min-height: 18px;
+  max-width: 100%;
+}
+.with-reminder .row-details {
+  max-width: 100%;
+  padding-inline-start: 0;
 }
 
 /* Only this line shares its space with the review toggle and PR link. */
@@ -232,6 +256,7 @@ const unfinished = computed(() => (props.nested ? null : unfinishedProgress(prop
 }
 
 @container thread-menu (max-width: 240px) {
+  .row-meta.with-reminder,
   .row-details {
     padding-inline-start: 0;
   }
