@@ -419,6 +419,10 @@ func sequenceOrders(fields *crdt.YMap, next []string, order string) {
 }
 
 func UpdateDocument(doc *crdt.Doc, markdown string, origin any) error {
+	return updateDocument(doc, markdown, origin, nil)
+}
+
+func updateDocument(doc *crdt.Doc, markdown string, origin any, validate func(before, next []documentBlock) error) error {
 	next, err := parseMarkdown(markdown)
 	if err != nil {
 		return err
@@ -427,6 +431,11 @@ func UpdateDocument(doc *crdt.Doc, markdown string, origin any) error {
 	before, err := readDocumentBlocks(root)
 	if err != nil {
 		return err
+	}
+	if validate != nil {
+		if err := validate(before, next); err != nil {
+			return err
+		}
 	}
 	doc.Transact(func(*crdt.Transaction) {
 		updateDocumentChildren(root, "", before, next)
@@ -452,14 +461,25 @@ func blockKey(block documentBlock) string {
 	return block.kind + "\x00" + renderDocumentBlock(block, 1)
 }
 
+func pendingImage(block documentBlock) bool {
+	src, _ := block.props["src"].(string)
+	return block.kind == "image" && src == ""
+}
+
 func blockMatches(before, next []documentBlock) []int {
 	byKey := make(map[string][]int, len(before))
+	used := make([]bool, len(before))
 	for i, block := range before {
+		// DouEditor completes an upload by ID. Neither exact nor type-only
+		// matches may consume that ID for an image supplied by the agent.
+		if pendingImage(block) {
+			used[i] = true
+			continue
+		}
 		key := blockKey(block)
 		byKey[key] = append(byKey[key], i)
 	}
 	matches := make([]int, len(next))
-	used := make([]bool, len(before))
 	for i, block := range next {
 		key := blockKey(block)
 		options := byKey[key]
@@ -487,12 +507,8 @@ func blockMatches(before, next []documentBlock) []int {
 
 func updateDocumentChildren(root *crdt.YMap, parent string, before, next []documentBlock) {
 	matches := blockMatches(before, next)
-	oldIDs := make([]string, len(before))
 	nextIDs := make([]string, len(next))
 	remain := map[string]bool{}
-	for i, block := range before {
-		oldIDs[i] = block.id
-	}
 	for i, block := range next {
 		var old documentBlock
 		if matches[i] >= 0 {
@@ -514,16 +530,40 @@ func updateDocumentChildren(root *crdt.YMap, parent string, before, next []docum
 		writeDocumentBlock(node, old, block)
 		updateDocumentChildren(root, id, old.children, block.children)
 	}
+	// Uploads have no Markdown yet. Keep their existing maps untouched and
+	// place them after the nearest surviving sibling when assigning order keys.
+	var after map[string][]string
+	previous := ""
 	for _, block := range before {
-		if !remain[block.id] {
+		switch {
+		case remain[block.id]:
+			previous = block.id
+		case pendingImage(block):
+			if after == nil {
+				after = map[string][]string{}
+			}
+			after[previous] = append(after[previous], block.id)
+		default:
 			removeDocumentBlock(root, block)
 		}
 	}
-	setSequence(root, oldIDs, nextIDs, "order")
+	if after != nil {
+		ordered := after[""]
+		for _, id := range nextIDs {
+			ordered = append(ordered, id)
+			ordered = append(ordered, after[id]...)
+		}
+		nextIDs = ordered
+	}
+	sequenceOrders(root, nextIDs, "order")
 }
 
 func removeDocumentBlock(root *crdt.YMap, block documentBlock) {
 	for _, child := range block.children {
+		if pendingImage(child) {
+			ensureMap(root, child.id).Set("parent", crdt.NullType{})
+			continue
+		}
 		removeDocumentBlock(root, child)
 	}
 	root.Delete(block.id)

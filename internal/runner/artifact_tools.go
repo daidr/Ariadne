@@ -146,43 +146,8 @@ func (turn *turn) documentContent(ctx context.Context, view, base string, live b
 	if err != nil {
 		return "", err
 	}
-	if base != "" && !strings.ContainsAny(content, "!<") {
-		return content, nil
-	}
-	sources, err := collab.ValidateDocument(content)
-	if err != nil {
-		return "", err
-	}
-	var existing map[string]bool
-	var ids []string
-	for src := range sources {
-		if id, ok := strings.CutPrefix(src, "/api/files/"); ok {
-			ids = append(ids, id)
-			continue
-		}
-		if existing == nil {
-			existing, err = collab.ValidateDocument(base)
-			if err != nil {
-				return "", err
-			}
-		}
-		if !existing[src] {
-			return "", errors.New("embed project images as ![alt](/api/files/fil_...) in their own paragraph")
-		}
-	}
-	if len(ids) > 0 {
-		store := files.Store{Events: turn.Repository.Store}
-		metadata, err := store.AttachmentMetadata(ctx, turn.conversation.ProjectID, ids)
-		if err != nil {
-			return "", err
-		}
-		for _, id := range ids {
-			if info := metadata[id]; !files.IsImage(info.MIME) || info.Size > files.MaxImageBytes {
-				return "", errors.New("the file must be an image of this project")
-			}
-		}
-	}
-	return content, nil
+	store := files.Store{Events: turn.Repository.Store}
+	return content, collab.ValidateAgentDocument(ctx, store, turn.conversation.ProjectID, base, content)
 }
 
 func (turn *turn) createDocument(ctx context.Context, input args) (string, error) {

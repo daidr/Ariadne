@@ -276,6 +276,10 @@ func renderInlines(parts []documentInline, asHTML bool) string {
 			out.WriteString(html.EscapeString(words))
 		case words != "" && part.marks["code"] == true:
 			out.WriteString(codeSpan(words))
+		case strings.HasSuffix(words, "!") && len(next) > 0 && next[0].name == "link" && !slices.Contains(keys, next[0]):
+			// A literal bang before a new Markdown link must not turn it into an image.
+			out.WriteString(escapeDocumentText(strings.TrimSuffix(words, "!")))
+			out.WriteString(`\!`)
 		default:
 			out.WriteString(escapeDocumentText(words))
 		}

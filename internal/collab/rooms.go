@@ -746,7 +746,7 @@ func (rooms *Rooms) EditWithCurrent(ctx context.Context, id string, input core.A
 					return domainerr.New("error.artifactConflict", map[string]any{"version": active.artifact.Version})
 				}
 			}
-			return UpdateDocument(active.doc, content, input.Author)
+			return active.updateAgentDocument(ctx, active.doc, content, input.Author)
 		case "whiteboard":
 			return UpdateWhiteboard(active.doc, content, &base, input.Author)
 		default:
