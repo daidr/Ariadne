@@ -1,97 +1,96 @@
 <script setup lang="ts">
 import ChangeTotals from './ChangeTotals.vue'
 import type { ThreadView } from '@ariadne/core'
-import { DouProgress, DouRelativeTime, DouShimmer, DouText, DouTooltip } from 'dou-ui'
-import { AlarmClockIcon, ScanSearchIcon } from '@dou-ui/icons'
+import { DouShimmer, DouText, DouTooltip } from 'dou-ui'
+import { AlarmClockIcon, CornerDownRightIcon } from '@dou-ui/icons'
 import { computed } from 'vue'
 import { dayText, t } from '../i18n'
-import { questionOf, statusLine } from '../stage'
+import { questionOf, statusLine, threadStageLabel } from '../stage'
 import { state } from '../store'
 import ReviewMark from '../review/ReviewMark.vue'
 import { branchChanges } from '../review/merge-offered'
-import { useServerNow } from '../server-clock'
 import StageIcon from './StageIcon.vue'
+import { unfinishedProgress } from './thread-list'
+import ThreadIndicators from './ThreadIndicators.vue'
 
 /**
  * One thread in the thread list: its status, title, todos and last word.
  * `nested`: a reviewing thread, under its author's row.
  */
-const props = defineProps<{ thread: ThreadView; nested?: boolean }>()
-const now = useServerNow()
+const props = defineProps<{
+  thread: ThreadView
+  nested?: boolean
+  compact?: boolean
+  hasReviewer?: boolean
+}>()
 
-const line = computed(() => {
-  if (!props.nested) {
-    return statusLine(props.thread, questionOf(props.thread.id, state.detail?.needsMe))
-  }
-  if (props.thread.review?.reviewing) return statusLine(props.thread, null)
-  return props.thread.stage === 'done' && props.thread.lastHeadline
-    ? { text: props.thread.lastHeadline, live: false }
-    : null
+const line = computed(() =>
+  statusLine(props.thread, questionOf(props.thread.id, state.detail?.needsMe)),
+)
+const title = computed(() => {
+  if (!props.nested) return props.thread.title
+  return (
+    line.value?.text ||
+    (props.thread.stage === 'done' ? t('review.ended') : threadStageLabel(props.thread.stage))
+  )
 })
-// Todos all ticked have nothing left to say in a row.
-const unfinished = computed(() => {
-  const progress = props.thread.progress
-  if (!progress || props.thread.stage === 'done' || progress.done >= progress.total) return null
-  return progress
-})
+const endColumn = computed(() => props.compact && (!!props.thread.pullRequest || props.hasReviewer))
+const unfinished = computed(() => !props.nested && unfinishedProgress(props.thread))
 </script>
 
 <template>
-  <span class="row" :class="{ 'row-nested': nested }">
+  <span
+    class="row"
+    :class="{
+      'row-nested': nested,
+      'row-compact': compact,
+      'row-pair': !compact && hasReviewer && thread.pullRequest,
+    }"
+  >
     <span class="row-head">
-      <!-- A review that ended says nothing of its verdict: no green check for it. -->
-      <DouTooltip v-if="nested && thread.stage === 'done'" :content="t('review.ended')">
-        <DouText variant="tertiary" class="row-reviewed" role="img" :aria-label="t('review.ended')">
-          <ScanSearchIcon aria-hidden="true" />
+      <span class="row-stage">
+        <DouText v-if="nested" variant="tertiary" class="row-reviewed" aria-hidden="true">
+          <CornerDownRightIcon />
         </DouText>
-      </DouTooltip>
-      <StageIcon v-else :stage="thread.stage" :pull-request-state="thread.pullRequest?.state" />
+        <StageIcon v-else :stage="thread.stage" :pull-request-state="thread.pullRequest?.state" />
+      </span>
       <DouText
-        truncate
-        class="row-title row-trim"
+        :truncate="nested ? 2 : compact ? 3 : true"
+        :title="title"
+        class="row-title"
+        :class="{ 'row-trim': !compact && !nested }"
         :size="nested ? 'sm' : undefined"
         :variant="nested ? 'secondary' : undefined"
       >
-        {{ nested ? t('review.row') : thread.title }}
+        {{ title }}
       </DouText>
       <span class="row-meta">
-        <ReviewMark :thread="thread" />
-        <ChangeTotals
-          v-if="branchChanges(thread) && !nested"
-          :totals="branchChanges(thread)!"
-          :thread-id="thread.id"
-          class="row-mark row-trim"
-        />
-        <DouText v-if="unfinished && !nested" size="sm" variant="tertiary" class="row-mark">
-          <DouProgress
-            type="circle"
-            :value="unfinished.done"
-            :max="unfinished.total"
-            :width="12"
-            :stroke-width="2"
-            color="var(--dou-color-text-tertiary)"
-            :label="t('threads.progress')"
+        <span class="row-details" :class="{ 'row-has-actions': endColumn }">
+          <ReviewMark v-if="!hasReviewer" :thread="thread" />
+          <ChangeTotals
+            v-if="branchChanges(thread) && !nested"
+            :totals="branchChanges(thread)!"
+            :thread-id="thread.id"
+            class="row-mark row-trim"
           />
-          <span class="row-trim">{{ unfinished.done }}/{{ unfinished.total }}</span>
-        </DouText>
-        <DouTooltip
-          v-if="thread.aside && !thread.aside.due"
-          :content="thread.aside.reason || undefined"
-        >
-          <DouText size="sm" variant="tertiary" class="row-mark">
-            <AlarmClockIcon aria-hidden="true" />
-            <span class="row-trim">{{
-              t('aside.until', { date: dayText(thread.aside.until) })
-            }}</span>
-          </DouText>
-        </DouTooltip>
-        <DouText size="sm" variant="tertiary" class="row-time row-trim">
-          <DouRelativeTime :value="Math.min(thread.activeAt, now)" :now="now" short />
-        </DouText>
+          <DouTooltip
+            v-if="thread.aside && !thread.aside.due"
+            :content="thread.aside.reason || undefined"
+          >
+            <DouText size="sm" variant="tertiary" class="row-mark">
+              <AlarmClockIcon aria-hidden="true" />
+              <span class="row-trim">{{
+                t('aside.until', { date: dayText(thread.aside.until) })
+              }}</span>
+            </DouText>
+          </DouTooltip>
+        </span>
+        <ThreadIndicators v-if="!endColumn" :thread="thread" :nested="nested" :compact="compact" />
       </span>
     </span>
-    <span v-if="line" class="row-foot">
+    <span v-if="!nested && (line || (endColumn && unfinished))" class="row-foot">
       <DouText
+        v-if="line"
         size="sm"
         :variant="line.live ? 'tertiary' : 'secondary'"
         truncate
@@ -123,6 +122,12 @@ const unfinished = computed(() => {
   .row {
     padding-block: 8px;
   }
+}
+
+/* Reserve both action targets even for a thread without an activity line. */
+.row-pair {
+  box-sizing: border-box;
+  min-height: 54px;
 }
 
 /* A reviewing thread sits under its author, past the author's status icon. */
@@ -169,6 +174,19 @@ const unfinished = computed(() => {
   min-width: 0;
 }
 
+.row-nested .row-title {
+  line-height: 20px;
+}
+.row-nested:not(.row-compact) .row-head {
+  align-items: flex-start;
+}
+.row-nested:not(.row-compact) .row-meta {
+  min-height: 20px;
+}
+.row-nested:not(.row-compact) .row-reviewed {
+  margin-top: 2px;
+}
+
 .row-meta {
   display: flex;
   align-items: center;
@@ -179,15 +197,20 @@ const unfinished = computed(() => {
   justify-content: flex-end;
 }
 
+.row-stage,
+.row-details {
+  display: contents;
+}
+
 /* A dock split can leave less than 180px for a row, even on desktop. */
 @container (max-width: 300px) {
-  .row-head {
+  .row:not(.row-nested, .row-compact) .row-head {
     display: grid;
     grid-template-columns: 16px minmax(0, 1fr);
     row-gap: 4px;
   }
 
-  .row-meta {
+  .row:not(.row-nested, .row-compact) .row-meta {
     grid-column: 2;
     max-width: none;
     min-height: 18px;
@@ -200,12 +223,6 @@ const unfinished = computed(() => {
   flex: none;
   align-items: center;
   gap: 3px;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.row-time {
-  flex: none;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -224,5 +241,82 @@ const unfinished = computed(() => {
 .row-line {
   flex: 1;
   min-width: 0;
+}
+
+/* The action slot shares the last line with review and change totals. */
+.row-compact {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  grid-template-areas:
+    'stage title time'
+    '. activity progress'
+    '. details details';
+  align-items: center;
+  gap: 0 8px;
+  padding-block: var(--thread-row-padding);
+}
+
+.row-compact.row-nested:not(:has(.row-has-actions)) {
+  padding-block: 5px;
+}
+
+.row-compact .row-head,
+.row-compact .row-meta {
+  display: contents;
+}
+
+.row-compact .row-title {
+  grid-area: title;
+  text-wrap: pretty;
+  line-height: 20px;
+}
+
+.row-compact:not(:has(.row-time)) .row-title {
+  grid-column-end: -1;
+}
+
+.row-compact :deep(.row-time) {
+  grid-area: time;
+  justify-self: end;
+  align-self: start;
+}
+
+.row-compact .row-foot {
+  grid-area: activity;
+  grid-column-end: -1;
+  padding-inline-start: 0;
+  margin-top: 3px;
+}
+
+.row-compact:has(.row-progress) .row-foot {
+  grid-column-end: 3;
+}
+
+.row-compact :deep(.row-progress) {
+  grid-area: progress;
+  justify-self: end;
+  min-height: 18px;
+  margin-top: 3px;
+}
+
+.row-compact .row-stage {
+  grid-area: stage;
+  align-self: start;
+  display: flex;
+  margin-top: 2px;
+}
+
+.row-compact .row-details {
+  grid-area: details;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  min-height: var(--thread-status-height);
+  margin-top: 3px;
+}
+
+.row-compact .row-details:empty:not(.row-has-actions) {
+  display: none;
 }
 </style>

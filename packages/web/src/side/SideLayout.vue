@@ -216,7 +216,7 @@ function bring(group: DockGroup, key: side.ListKey) {
           :class="{ 'pane-flush': side.listOf(value) === 'plan' }"
         >
           <PlanPanel v-if="side.listOf(value) === 'plan'" />
-          <ThreadList v-else-if="side.listOf(value) === 'threads'" />
+          <ThreadList v-else-if="side.listOf(value) === 'threads'" :compact="compact" />
           <ArtifactList v-else />
         </div>
         <ConversationPanel

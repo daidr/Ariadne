@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import type { ProjectView, ThreadView } from '@ariadne/core'
 import { mount, type VueWrapper } from '@vue/test-utils'
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { nextTick } from 'vue'
-import { locale } from '../i18n'
+import { locale, t } from '../i18n'
+import * as store from '../store'
 import { state } from '../store'
 import ThreadList from './ThreadList.vue'
 import { openGroups } from './thread-list'
@@ -68,6 +69,7 @@ beforeEach(() => {
 
 afterEach(() => {
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  vi.restoreAllMocks()
   state.detail = null
 })
 
@@ -86,10 +88,118 @@ test.each([false, true])('shows the exact count above 99, archived: %s', async (
   wrappers.push(wrapper)
   const button = wrapper.get('.group-toggle')
   expect(button.attributes('aria-expanded')).toBe('false')
-  expect(button.text()).toContain('127')
+  const label = `${t(archived ? 'threads.group.archived' : 'threads.group.done')} 127`
+  expect(button.text()).toBe(label)
+  expect(button.find('.dou-badge, .dou-tag').exists()).toBe(false)
   await button.trigger('click')
   expect(button.attributes('aria-expanded')).toBe('true')
-  expect(button.text()).toContain('127')
+  expect(button.text()).toBe(label)
+})
+
+test('compact rows keep title, time, activity, progress and review details with a separate PR link', async () => {
+  const title = '研读 Persona，设计自动整理的全局知识库与知识导图'
+  const url = 'https://github.com/daidr/Ariadne/pull/353'
+  setThreads([
+    makeThread({
+      id: 'author',
+      title,
+      stage: 'review',
+      lastHeadline: '修复文档提交时误收录旧答案的问题',
+      changes: { files: 26, added: 3509, removed: 2450 },
+      progress: { done: 11, total: 12 },
+      review: { reviewerId: 'reviewer', rounds: 2, reviewing: false },
+      pullRequest: {
+        number: 353,
+        url,
+        title,
+        state: 'open',
+        headSha: 'abc123',
+        checks: { state: 'success', failed: [] },
+      },
+    }),
+    makeThread({
+      id: 'reviewer',
+      title: '审阅',
+      stage: 'done',
+      reviewOf: 'author',
+      lastHeadline: '复审通过',
+    }),
+  ])
+  const wrapper = mount(ThreadList, { props: { compact: true } })
+  wrappers.push(wrapper)
+  const row = wrapper.get('.row-compact')
+  expect(row.get('.row-title').text()).toBe(title)
+  expect(row.get('.row-title').classes()).toContain('is-clamp')
+  expect(wrapper.get('.thread-end .row-time').text()).not.toBe('')
+  expect(row.get('.row-foot').text()).toBe('修复文档提交时误收录旧答案的问题')
+  expect(wrapper.get('.thread-end .row-progress').text()).toContain('11/12')
+  expect(row.get('.row-stage').find('[role="img"]').exists()).toBe(true)
+  expect(wrapper.get('.review-toggle').text()).toBe('2')
+  expect(row.get('.row-details .totals-added').text()).toBe('+3509')
+  expect(row.get('.row-details .totals-removed').text()).toBe('−2450')
+  expect(wrapper.get(`a[href="${url}"]`).element.closest('button')).toBeNull()
+  const open = vi.spyOn(store, 'openThread').mockResolvedValue(undefined)
+  expect(wrapper.find('.row-nested').exists()).toBe(false)
+  await wrapper.get('.review-toggle').trigger('click')
+  expect(wrapper.get('.review-toggle').attributes('aria-expanded')).toBe('true')
+  expect(wrapper.get('.row-nested .row-title').text()).toBe('复审通过')
+  expect(wrapper.find('.row-nested .row-foot').exists()).toBe(false)
+  expect(wrapper.find('.row-nested .row-reviewed svg').exists()).toBe(true)
+  expect(open).not.toHaveBeenCalled()
+  await wrapper.get('.row-nested .row-title').trigger('click')
+  expect(open).toHaveBeenCalledWith('reviewer', {})
+  await wrapper.get('.thread-end .row-time').trigger('click')
+  expect(open).toHaveBeenLastCalledWith('author', {})
+  await wrapper.setProps({ compact: false })
+  expect(wrapper.find('.row-compact').exists()).toBe(false)
+  expect(wrapper.get('.row-title').classes()).toContain('is-truncate')
+  await wrapper.get('.review-toggle').trigger('click')
+  expect(wrapper.find('.row-nested').exists()).toBe(false)
+  expect(open).toHaveBeenCalledTimes(2)
+})
+
+test.each([false, true])(
+  'review toggles work independently without a PR, compact: %s',
+  async (compact) => {
+    setThreads(
+      ['1', '2'].flatMap((id) => [
+        makeThread({
+          id,
+          title: `任务 ${id}`,
+          review: { reviewerId: `r${id}`, reviewing: true, rounds: 1 },
+        }),
+        makeThread({ id: `r${id}`, title: `审阅 ${id}`, reviewOf: id, doing: `检查 ${id}` }),
+      ]),
+    )
+    const wrapper = mount(ThreadList, { props: { compact } })
+    wrappers.push(wrapper)
+    const toggles = () => wrapper.findAll('.review-toggle')
+    expect(toggles()).toHaveLength(2)
+    expect(wrapper.find('.row-nested').exists()).toBe(false)
+    await toggles()[0]!.trigger('click')
+    expect(wrapper.findAll('.row-nested')).toHaveLength(1)
+    await toggles()[1]!.trigger('click')
+    expect(wrapper.findAll('.row-nested')).toHaveLength(2)
+    await toggles()[0]!.trigger('click')
+    expect(wrapper.findAll('.row-nested')).toHaveLength(1)
+    expect(toggles()[0]!.attributes('aria-expanded')).toBe('false')
+    expect(toggles()[1]!.attributes('aria-expanded')).toBe('true')
+  },
+)
+
+test('no empty activity or completed progress in compact rows', () => {
+  setThreads([
+    makeThread({
+      id: 'empty',
+      title: '空闲讨论串',
+      stage: 'idle',
+      progress: { done: 4, total: 4 },
+    }),
+  ])
+  const wrapper = mount(ThreadList, { props: { compact: true } })
+  wrappers.push(wrapper)
+  expect(wrapper.find('.row-foot, .row-progress').exists()).toBe(false)
+  expect(wrapper.get('.row-stage').find('[role="img"]').exists()).toBe(true)
 })
 
 describe('ThreadList stability under concurrent updates', () => {
