@@ -27,14 +27,23 @@ const styleBlock = sfcSource.match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] ?? ''
 
 describe('Diff paths', () => {
   test.each([
+    ['a.test.ts', '.test.ts'],
+    ['x.json', '.json'],
+    ['assets/图标  副本.svg', '.svg'],
     ['src/WorkspaceRegression.mobile.test.ts', '.mobile.test.ts'],
     ['src/WorkspaceRegression.test.ts', '.test.ts'],
     ['WorkspaceRegression.test.ts', '.test.ts'],
     ['src/.env', ''],
     ['Makefile', ''],
   ])('keeps the suffix of %s separate without changing the path', (path, suffix) => {
-    const wrapper = mount(DiffPath, { props: { path } })
-    expect(wrapper.element.textContent).toBe(path)
+    const wrapper = mount(DiffPath, { props: { path }, attachTo: document.body })
+    const range = document.createRange()
+    range.selectNodeContents(wrapper.element)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+    expect(selection.toString()).toBe(path)
+    selection.removeAllRanges()
     expect(wrapper.find('.suffix').exists()).toBe(Boolean(suffix))
     if (suffix) expect(wrapper.get('.suffix').text()).toBe(suffix)
     wrapper.unmount()

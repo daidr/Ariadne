@@ -71,6 +71,27 @@ afterEach(() => {
   state.detail = null
 })
 
+test.each([false, true])('shows the exact count above 99, archived: %s', async (archived) => {
+  setThreads(
+    Array.from({ length: 127 }, (_, i) =>
+      makeThread({
+        id: `thr_${i}`,
+        title: `任务 ${i}`,
+        stage: 'done',
+        archived,
+      }),
+    ),
+  )
+  const wrapper = mount(ThreadList)
+  wrappers.push(wrapper)
+  const button = wrapper.get('.group-toggle')
+  expect(button.attributes('aria-expanded')).toBe('false')
+  expect(button.text()).toContain('127')
+  await button.trigger('click')
+  expect(button.attributes('aria-expanded')).toBe('true')
+  expect(button.text()).toContain('127')
+})
+
 describe('ThreadList stability under concurrent updates', () => {
   test('keeps row order and status-line structure stable while concurrent working threads update', async () => {
     setThreads([

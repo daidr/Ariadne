@@ -110,7 +110,7 @@ const noteBeside = (event: MouseEvent | KeyboardEvent) => (beside = event.altKey
         :aria-controls="`thread-group-${group}`"
         @click="toggle(group)"
       >
-        {{ t(`threads.group.${group}`) }} <DouBadge :value="list.length" tone="neutral" />
+        {{ t(`threads.group.${group}`) }} <DouBadge :value="String(list.length)" tone="neutral" />
         <template #trailing>
           <ChevronDownIcon v-if="isOpen(group)" />
           <ChevronRightIcon v-else />
