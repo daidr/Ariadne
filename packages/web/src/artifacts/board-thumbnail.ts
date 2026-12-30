@@ -1,5 +1,7 @@
 import { ExpiringCache } from '@ariadne/core/cache'
+import type { FlowNode, Rect } from '@dou-ui/flow'
 import { api } from '../api'
+import { isValidPrototypeSrc } from './prototype-tweaks'
 
 export const THUMBNAIL_LIMIT = 128
 export const THUMBNAIL_TTL_MS = 10 * 60_000
@@ -55,11 +57,19 @@ export function observeThumbnailVisibility(element: Element, onVisible: () => vo
     }
   }
 }
+
+export interface BoardPicture {
+  url: string | null
+  frame: Rect | null
+  images: string[]
+  titles: string[]
+}
+
 interface Thumbnail {
   key: string
   colorMode: 'light' | 'dark'
-  picture: Promise<string | null>
-  resolve(value: string | null): void
+  picture: Promise<BoardPicture | null>
+  resolve(value: BoardPicture | null): void
   controller: AbortController
 }
 
@@ -81,12 +91,12 @@ export function boardThumbnail(
   id: string,
   updatedAt: number,
   colorMode: 'light' | 'dark',
-): Promise<string | null> {
+): Promise<BoardPicture | null> {
   const key = `${updatedAt}:${colorMode}`
   const kept = drawn.get(id)
   if (kept?.key === key) return kept.picture
   let resolve!: Thumbnail['resolve']
-  const picture = new Promise<string | null>((done) => {
+  const picture = new Promise<BoardPicture | null>((done) => {
     resolve = done
   })
   const entry = { key, colorMode, picture, resolve, controller: new AbortController() }
@@ -141,11 +151,61 @@ async function runWorker() {
   }
 }
 
+// The top-left corner of a branching diagram can be empty. Anchor the crop at
+// the first visible item in reading order, relative to the exported SVG bounds.
+function galleryFrame(svg: string, nodes: FlowNode[]): Rect | null {
+  const box = svg
+    .match(/<svg\b[^>]*\bviewBox="([^"]+)"/)?.[1]
+    ?.split(/\s+/)
+    .map(Number)
+  if (!box || box.length !== 4 || !box.every(Number.isFinite)) return null
+  const [left, top, width, height] = box as [number, number, number, number]
+  let first: FlowNode | undefined
+  for (const node of nodes) {
+    if (node.type === 'group' || !Number.isFinite(node.x) || !Number.isFinite(node.y)) continue
+    if (!first || node.y < first.y || (node.y === first.y && node.x < first.x)) first = node
+  }
+  return { x: (first?.x ?? left) - left, y: (first?.y ?? top) - top, width, height }
+}
+
+// SVGs displayed via <img> cannot load linked screenshots. Keep a bounded
+// selection alongside the shared SVG, never the board or its prototype HTML.
+function galleryMedia(nodes: FlowNode[]) {
+  const images: string[] = []
+  const titles: string[] = []
+  let optionTitles: Map<string, unknown> | undefined
+  for (const { type, data, parent } of nodes) {
+    if (
+      type === 'image' &&
+      images.length < 2 &&
+      isValidPrototypeSrc(data?.src) &&
+      data.src.length <= 256 &&
+      !images.includes(data.src)
+    ) {
+      images.push(data.src)
+    }
+    if (type === 'prototype' && titles.length < 2) {
+      let title = typeof data?.title === 'string' ? data.title.trim() : ''
+      if (!title && parent) {
+        optionTitles ??= new Map(
+          nodes.filter((n) => n.type === 'option').map((n) => [n.id, n.data?.title]),
+        )
+        const option = optionTitles.get(parent)
+        if (typeof option === 'string') title = option.trim()
+      }
+      title = title.slice(0, 160)
+      if (title && !titles.includes(title)) titles.push(title)
+    }
+    if (images.length === 2 && titles.length === 2) break
+  }
+  return { images, titles }
+}
+
 async function draw(
   id: string,
   colorMode: 'light' | 'dark',
   signal: AbortSignal,
-): Promise<string | null> {
+): Promise<BoardPicture | null> {
   const [{ artifact }, { renderFlowSVG }, { whiteboardExtensions }] = await Promise.all([
     api.getArtifact(id, { signal, versions: false, lightweight: true }),
     import('@dou-ui/flow'),
@@ -155,13 +215,18 @@ async function draw(
   if (signal.aborted) return null
   const board = JSON.parse(artifact.content) as Parameters<typeof renderFlowSVG>[0]
   if (!board.nodes.length) return null
+  const media = galleryMedia(board.nodes)
   const svg = await renderFlowSVG(board, {
     extensions: whiteboardExtensions(),
     colorMode,
     padding: 0,
     background: false,
-  })
-  if (signal.aborted || svg.length > MAX_THUMBNAIL_CHARS) return null
-  const picture = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
-  return picture.length <= MAX_THUMBNAIL_CHARS ? picture : null
+  }).catch(() => null)
+  if (signal.aborted) return null
+  if (svg && svg.length <= MAX_THUMBNAIL_CHARS) {
+    const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+    if (url.length <= MAX_THUMBNAIL_CHARS)
+      return { url, frame: galleryFrame(svg, board.nodes), ...media }
+  }
+  return media.images.length || media.titles.length ? { url: null, frame: null, ...media } : null
 }

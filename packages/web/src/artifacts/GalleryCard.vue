@@ -134,6 +134,7 @@ function onProjectClick(event: MouseEvent) {
       <template v-if="viewMode === 'grid'">
         <div class="card-media">
           <ArtifactThumb
+            gallery
             :artifact="artifact"
             :size="density === 'compact' ? 'compact' : 'default'"
           />
@@ -464,6 +465,7 @@ function onProjectClick(event: MouseEvent) {
 }
 
 .gallery-card-grid.gallery-card-narrow :deep(.thumb) {
+  --gallery-board-zoom: 0.62;
   height: 132px;
 }
 
