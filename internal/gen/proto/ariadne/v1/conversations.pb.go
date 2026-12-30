@@ -10486,6 +10486,98 @@ func (x *ListKnowledgeRequest) GetSettingsOnly() bool {
 	return false
 }
 
+type KnowledgeEvidence struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Source        string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	SourceId      string                 `protobuf:"bytes,2,opt,name=source_id,json=sourceId,proto3" json:"source_id,omitempty"`
+	Version       int64                  `protobuf:"varint,3,opt,name=version,proto3" json:"version,omitempty"`
+	Conversation  string                 `protobuf:"bytes,4,opt,name=conversation,proto3" json:"conversation,omitempty"`
+	Title         string                 `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
+	Url           string                 `protobuf:"bytes,6,opt,name=url,proto3" json:"url,omitempty"`
+	Quote         string                 `protobuf:"bytes,7,opt,name=quote,proto3" json:"quote,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KnowledgeEvidence) Reset() {
+	*x = KnowledgeEvidence{}
+	mi := &file_ariadne_v1_conversations_proto_msgTypes[150]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KnowledgeEvidence) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KnowledgeEvidence) ProtoMessage() {}
+
+func (x *KnowledgeEvidence) ProtoReflect() protoreflect.Message {
+	mi := &file_ariadne_v1_conversations_proto_msgTypes[150]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KnowledgeEvidence.ProtoReflect.Descriptor instead.
+func (*KnowledgeEvidence) Descriptor() ([]byte, []int) {
+	return file_ariadne_v1_conversations_proto_rawDescGZIP(), []int{150}
+}
+
+func (x *KnowledgeEvidence) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *KnowledgeEvidence) GetSourceId() string {
+	if x != nil {
+		return x.SourceId
+	}
+	return ""
+}
+
+func (x *KnowledgeEvidence) GetVersion() int64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *KnowledgeEvidence) GetConversation() string {
+	if x != nil {
+		return x.Conversation
+	}
+	return ""
+}
+
+func (x *KnowledgeEvidence) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *KnowledgeEvidence) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *KnowledgeEvidence) GetQuote() string {
+	if x != nil {
+		return x.Quote
+	}
+	return ""
+}
+
 type KnowledgeEntry struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
@@ -10500,13 +10592,14 @@ type KnowledgeEntry struct {
 	Revision      int64                  `protobuf:"varint,10,opt,name=revision,proto3" json:"revision,omitempty"`
 	UpdatedAt     int64                  `protobuf:"varint,11,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
 	Recipients    []string               `protobuf:"bytes,12,rep,name=recipients,proto3" json:"recipients,omitempty"`
+	Evidence      []*KnowledgeEvidence   `protobuf:"bytes,13,rep,name=evidence,proto3" json:"evidence,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *KnowledgeEntry) Reset() {
 	*x = KnowledgeEntry{}
-	mi := &file_ariadne_v1_conversations_proto_msgTypes[150]
+	mi := &file_ariadne_v1_conversations_proto_msgTypes[151]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10518,7 +10611,7 @@ func (x *KnowledgeEntry) String() string {
 func (*KnowledgeEntry) ProtoMessage() {}
 
 func (x *KnowledgeEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_conversations_proto_msgTypes[150]
+	mi := &file_ariadne_v1_conversations_proto_msgTypes[151]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10531,7 +10624,7 @@ func (x *KnowledgeEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KnowledgeEntry.ProtoReflect.Descriptor instead.
 func (*KnowledgeEntry) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_conversations_proto_rawDescGZIP(), []int{150}
+	return file_ariadne_v1_conversations_proto_rawDescGZIP(), []int{151}
 }
 
 func (x *KnowledgeEntry) GetProjectId() string {
@@ -10618,6 +10711,13 @@ func (x *KnowledgeEntry) GetRecipients() []string {
 	return nil
 }
 
+func (x *KnowledgeEntry) GetEvidence() []*KnowledgeEvidence {
+	if x != nil {
+		return x.Evidence
+	}
+	return nil
+}
+
 type ListKnowledgeResponse struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	Items           []*KnowledgeEntry      `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
@@ -10628,7 +10728,7 @@ type ListKnowledgeResponse struct {
 
 func (x *ListKnowledgeResponse) Reset() {
 	*x = ListKnowledgeResponse{}
-	mi := &file_ariadne_v1_conversations_proto_msgTypes[151]
+	mi := &file_ariadne_v1_conversations_proto_msgTypes[152]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10640,7 +10740,7 @@ func (x *ListKnowledgeResponse) String() string {
 func (*ListKnowledgeResponse) ProtoMessage() {}
 
 func (x *ListKnowledgeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_conversations_proto_msgTypes[151]
+	mi := &file_ariadne_v1_conversations_proto_msgTypes[152]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10653,7 +10753,7 @@ func (x *ListKnowledgeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListKnowledgeResponse.ProtoReflect.Descriptor instead.
 func (*ListKnowledgeResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_conversations_proto_rawDescGZIP(), []int{151}
+	return file_ariadne_v1_conversations_proto_rawDescGZIP(), []int{152}
 }
 
 func (x *ListKnowledgeResponse) GetItems() []*KnowledgeEntry {
@@ -10686,7 +10786,7 @@ type ChangeKnowledgeRequest struct {
 
 func (x *ChangeKnowledgeRequest) Reset() {
 	*x = ChangeKnowledgeRequest{}
-	mi := &file_ariadne_v1_conversations_proto_msgTypes[152]
+	mi := &file_ariadne_v1_conversations_proto_msgTypes[153]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10698,7 +10798,7 @@ func (x *ChangeKnowledgeRequest) String() string {
 func (*ChangeKnowledgeRequest) ProtoMessage() {}
 
 func (x *ChangeKnowledgeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_conversations_proto_msgTypes[152]
+	mi := &file_ariadne_v1_conversations_proto_msgTypes[153]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10711,7 +10811,7 @@ func (x *ChangeKnowledgeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeKnowledgeRequest.ProtoReflect.Descriptor instead.
 func (*ChangeKnowledgeRequest) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_conversations_proto_rawDescGZIP(), []int{152}
+	return file_ariadne_v1_conversations_proto_rawDescGZIP(), []int{153}
 }
 
 func (x *ChangeKnowledgeRequest) GetProjectId() string {
@@ -10778,7 +10878,7 @@ type ChangeKnowledgeResponse struct {
 
 func (x *ChangeKnowledgeResponse) Reset() {
 	*x = ChangeKnowledgeResponse{}
-	mi := &file_ariadne_v1_conversations_proto_msgTypes[153]
+	mi := &file_ariadne_v1_conversations_proto_msgTypes[154]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10790,7 +10890,7 @@ func (x *ChangeKnowledgeResponse) String() string {
 func (*ChangeKnowledgeResponse) ProtoMessage() {}
 
 func (x *ChangeKnowledgeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_conversations_proto_msgTypes[153]
+	mi := &file_ariadne_v1_conversations_proto_msgTypes[154]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10803,7 +10903,7 @@ func (x *ChangeKnowledgeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeKnowledgeResponse.ProtoReflect.Descriptor instead.
 func (*ChangeKnowledgeResponse) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_conversations_proto_rawDescGZIP(), []int{153}
+	return file_ariadne_v1_conversations_proto_rawDescGZIP(), []int{154}
 }
 
 // Text selected from one earlier message, with an optional user annotation.
@@ -10830,7 +10930,7 @@ type MessageExcerpt struct {
 
 func (x *MessageExcerpt) Reset() {
 	*x = MessageExcerpt{}
-	mi := &file_ariadne_v1_conversations_proto_msgTypes[154]
+	mi := &file_ariadne_v1_conversations_proto_msgTypes[155]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10842,7 +10942,7 @@ func (x *MessageExcerpt) String() string {
 func (*MessageExcerpt) ProtoMessage() {}
 
 func (x *MessageExcerpt) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_conversations_proto_msgTypes[154]
+	mi := &file_ariadne_v1_conversations_proto_msgTypes[155]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10855,7 +10955,7 @@ func (x *MessageExcerpt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MessageExcerpt.ProtoReflect.Descriptor instead.
 func (*MessageExcerpt) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_conversations_proto_rawDescGZIP(), []int{154}
+	return file_ariadne_v1_conversations_proto_rawDescGZIP(), []int{155}
 }
 
 func (x *MessageExcerpt) GetMessageId() string {
@@ -10942,7 +11042,7 @@ type BrowserNote struct {
 
 func (x *BrowserNote) Reset() {
 	*x = BrowserNote{}
-	mi := &file_ariadne_v1_conversations_proto_msgTypes[155]
+	mi := &file_ariadne_v1_conversations_proto_msgTypes[156]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10954,7 +11054,7 @@ func (x *BrowserNote) String() string {
 func (*BrowserNote) ProtoMessage() {}
 
 func (x *BrowserNote) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_conversations_proto_msgTypes[155]
+	mi := &file_ariadne_v1_conversations_proto_msgTypes[156]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10967,7 +11067,7 @@ func (x *BrowserNote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BrowserNote.ProtoReflect.Descriptor instead.
 func (*BrowserNote) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_conversations_proto_rawDescGZIP(), []int{155}
+	return file_ariadne_v1_conversations_proto_rawDescGZIP(), []int{156}
 }
 
 func (x *BrowserNote) GetUrl() string {
@@ -11018,7 +11118,7 @@ type BrowserNote_Rect struct {
 
 func (x *BrowserNote_Rect) Reset() {
 	*x = BrowserNote_Rect{}
-	mi := &file_ariadne_v1_conversations_proto_msgTypes[161]
+	mi := &file_ariadne_v1_conversations_proto_msgTypes[162]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11030,7 +11130,7 @@ func (x *BrowserNote_Rect) String() string {
 func (*BrowserNote_Rect) ProtoMessage() {}
 
 func (x *BrowserNote_Rect) ProtoReflect() protoreflect.Message {
-	mi := &file_ariadne_v1_conversations_proto_msgTypes[161]
+	mi := &file_ariadne_v1_conversations_proto_msgTypes[162]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11043,7 +11143,7 @@ func (x *BrowserNote_Rect) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BrowserNote_Rect.ProtoReflect.Descriptor instead.
 func (*BrowserNote_Rect) Descriptor() ([]byte, []int) {
-	return file_ariadne_v1_conversations_proto_rawDescGZIP(), []int{155, 0}
+	return file_ariadne_v1_conversations_proto_rawDescGZIP(), []int{156, 0}
 }
 
 func (x *BrowserNote_Rect) GetX() float64 {
@@ -11990,7 +12090,15 @@ const file_ariadne_v1_conversations_proto_rawDesc = "" +
 	"\x05query\x18\x02 \x01(\tR\x05query\x12\x1a\n" +
 	"\x06before\x18\x03 \x01(\x03B\x020\x02R\x06before\x12\x18\n" +
 	"\apreview\x18\x04 \x01(\bR\apreview\x12#\n" +
-	"\rsettings_only\x18\x05 \x01(\bR\fsettingsOnly\"\xd4\x02\n" +
+	"\rsettings_only\x18\x05 \x01(\bR\fsettingsOnly\"\xc8\x01\n" +
+	"\x11KnowledgeEvidence\x12\x16\n" +
+	"\x06source\x18\x01 \x01(\tR\x06source\x12\x1b\n" +
+	"\tsource_id\x18\x02 \x01(\tR\bsourceId\x12\x1c\n" +
+	"\aversion\x18\x03 \x01(\x03B\x020\x02R\aversion\x12\"\n" +
+	"\fconversation\x18\x04 \x01(\tR\fconversation\x12\x14\n" +
+	"\x05title\x18\x05 \x01(\tR\x05title\x12\x10\n" +
+	"\x03url\x18\x06 \x01(\tR\x03url\x12\x14\n" +
+	"\x05quote\x18\a \x01(\tR\x05quote\"\x8f\x03\n" +
 	"\x0eKnowledgeEntry\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x0e\n" +
@@ -12008,7 +12116,8 @@ const file_ariadne_v1_conversations_proto_rawDesc = "" +
 	"updated_at\x18\v \x01(\x03B\x020\x02R\tupdatedAt\x12\x1e\n" +
 	"\n" +
 	"recipients\x18\f \x03(\tR\n" +
-	"recipients\"t\n" +
+	"recipients\x129\n" +
+	"\bevidence\x18\r \x03(\v2\x1d.ariadne.v1.KnowledgeEvidenceR\bevidence\"t\n" +
 	"\x15ListKnowledgeResponse\x120\n" +
 	"\x05items\x18\x01 \x03(\v2\x1a.ariadne.v1.KnowledgeEntryR\x05items\x12)\n" +
 	"\x10enabled_projects\x18\x02 \x03(\tR\x0fenabledProjects\"\xe1\x01\n" +
@@ -12094,7 +12203,7 @@ func file_ariadne_v1_conversations_proto_rawDescGZIP() []byte {
 	return file_ariadne_v1_conversations_proto_rawDescData
 }
 
-var file_ariadne_v1_conversations_proto_msgTypes = make([]protoimpl.MessageInfo, 162)
+var file_ariadne_v1_conversations_proto_msgTypes = make([]protoimpl.MessageInfo, 163)
 var file_ariadne_v1_conversations_proto_goTypes = []any{
 	(*ConversationTurn)(nil),              // 0: ariadne.v1.ConversationTurn
 	(*ConversationWait)(nil),              // 1: ariadne.v1.ConversationWait
@@ -12246,29 +12355,30 @@ var file_ariadne_v1_conversations_proto_goTypes = []any{
 	(*DeleteMemoryRequest)(nil),           // 147: ariadne.v1.DeleteMemoryRequest
 	(*DeleteMemoryResponse)(nil),          // 148: ariadne.v1.DeleteMemoryResponse
 	(*ListKnowledgeRequest)(nil),          // 149: ariadne.v1.ListKnowledgeRequest
-	(*KnowledgeEntry)(nil),                // 150: ariadne.v1.KnowledgeEntry
-	(*ListKnowledgeResponse)(nil),         // 151: ariadne.v1.ListKnowledgeResponse
-	(*ChangeKnowledgeRequest)(nil),        // 152: ariadne.v1.ChangeKnowledgeRequest
-	(*ChangeKnowledgeResponse)(nil),       // 153: ariadne.v1.ChangeKnowledgeResponse
-	(*MessageExcerpt)(nil),                // 154: ariadne.v1.MessageExcerpt
-	(*BrowserNote)(nil),                   // 155: ariadne.v1.BrowserNote
-	nil,                                   // 156: ariadne.v1.FormAnswer.ValuesEntry
-	nil,                                   // 157: ariadne.v1.TableRow.CellsEntry
-	nil,                                   // 158: ariadne.v1.ChartRow.CellsEntry
-	nil,                                   // 159: ariadne.v1.ChartBlock.LabelsEntry
-	nil,                                   // 160: ariadne.v1.MessageExcerpt.LinkLabelsEntry
-	(*BrowserNote_Rect)(nil),              // 161: ariadne.v1.BrowserNote.Rect
-	(*LocalizedError)(nil),                // 162: ariadne.v1.LocalizedError
-	(*TokenUsageTotals)(nil),              // 163: ariadne.v1.TokenUsageTotals
-	(*LineComment)(nil),                   // 164: ariadne.v1.LineComment
-	(*ThreadChangeTotals)(nil),            // 165: ariadne.v1.ThreadChangeTotals
-	(*structpb.Struct)(nil),               // 166: google.protobuf.Struct
-	(*structpb.Value)(nil),                // 167: google.protobuf.Value
+	(*KnowledgeEvidence)(nil),             // 150: ariadne.v1.KnowledgeEvidence
+	(*KnowledgeEntry)(nil),                // 151: ariadne.v1.KnowledgeEntry
+	(*ListKnowledgeResponse)(nil),         // 152: ariadne.v1.ListKnowledgeResponse
+	(*ChangeKnowledgeRequest)(nil),        // 153: ariadne.v1.ChangeKnowledgeRequest
+	(*ChangeKnowledgeResponse)(nil),       // 154: ariadne.v1.ChangeKnowledgeResponse
+	(*MessageExcerpt)(nil),                // 155: ariadne.v1.MessageExcerpt
+	(*BrowserNote)(nil),                   // 156: ariadne.v1.BrowserNote
+	nil,                                   // 157: ariadne.v1.FormAnswer.ValuesEntry
+	nil,                                   // 158: ariadne.v1.TableRow.CellsEntry
+	nil,                                   // 159: ariadne.v1.ChartRow.CellsEntry
+	nil,                                   // 160: ariadne.v1.ChartBlock.LabelsEntry
+	nil,                                   // 161: ariadne.v1.MessageExcerpt.LinkLabelsEntry
+	(*BrowserNote_Rect)(nil),              // 162: ariadne.v1.BrowserNote.Rect
+	(*LocalizedError)(nil),                // 163: ariadne.v1.LocalizedError
+	(*TokenUsageTotals)(nil),              // 164: ariadne.v1.TokenUsageTotals
+	(*LineComment)(nil),                   // 165: ariadne.v1.LineComment
+	(*ThreadChangeTotals)(nil),            // 166: ariadne.v1.ThreadChangeTotals
+	(*structpb.Struct)(nil),               // 167: google.protobuf.Struct
+	(*structpb.Value)(nil),                // 168: google.protobuf.Value
 }
 var file_ariadne_v1_conversations_proto_depIdxs = []int32{
 	0,   // 0: ariadne.v1.ConversationView.turn:type_name -> ariadne.v1.ConversationTurn
-	162, // 1: ariadne.v1.ConversationView.last_error:type_name -> ariadne.v1.LocalizedError
-	163, // 2: ariadne.v1.ConversationView.usage:type_name -> ariadne.v1.TokenUsageTotals
+	163, // 1: ariadne.v1.ConversationView.last_error:type_name -> ariadne.v1.LocalizedError
+	164, // 2: ariadne.v1.ConversationView.usage:type_name -> ariadne.v1.TokenUsageTotals
 	1,   // 3: ariadne.v1.ConversationView.wait:type_name -> ariadne.v1.ConversationWait
 	4,   // 4: ariadne.v1.TodoView.items:type_name -> ariadne.v1.TodoItem
 	5,   // 5: ariadne.v1.TodoView.position:type_name -> ariadne.v1.TodoPosition
@@ -12281,15 +12391,15 @@ var file_ariadne_v1_conversations_proto_depIdxs = []int32{
 	8,   // 12: ariadne.v1.AskBlock.choice:type_name -> ariadne.v1.ChoiceBlock
 	9,   // 13: ariadne.v1.AskBlock.confirm:type_name -> ariadne.v1.ConfirmBlock
 	14,  // 14: ariadne.v1.AskBlock.form:type_name -> ariadne.v1.FormBlock
-	156, // 15: ariadne.v1.FormAnswer.values:type_name -> ariadne.v1.FormAnswer.ValuesEntry
+	157, // 15: ariadne.v1.FormAnswer.values:type_name -> ariadne.v1.FormAnswer.ValuesEntry
 	16,  // 16: ariadne.v1.BlockAnswer.choice:type_name -> ariadne.v1.ChoiceAnswer
 	17,  // 17: ariadne.v1.BlockAnswer.confirm:type_name -> ariadne.v1.ConfirmAnswer
 	18,  // 18: ariadne.v1.BlockAnswer.form:type_name -> ariadne.v1.FormAnswer
-	157, // 19: ariadne.v1.TableRow.cells:type_name -> ariadne.v1.TableRow.CellsEntry
+	158, // 19: ariadne.v1.TableRow.cells:type_name -> ariadne.v1.TableRow.CellsEntry
 	20,  // 20: ariadne.v1.TableBlock.columns:type_name -> ariadne.v1.TableColumn
 	22,  // 21: ariadne.v1.TableBlock.rows:type_name -> ariadne.v1.TableRow
-	158, // 22: ariadne.v1.ChartRow.cells:type_name -> ariadne.v1.ChartRow.CellsEntry
-	159, // 23: ariadne.v1.ChartBlock.labels:type_name -> ariadne.v1.ChartBlock.LabelsEntry
+	159, // 22: ariadne.v1.ChartRow.cells:type_name -> ariadne.v1.ChartRow.CellsEntry
+	160, // 23: ariadne.v1.ChartBlock.labels:type_name -> ariadne.v1.ChartBlock.LabelsEntry
 	25,  // 24: ariadne.v1.ChartBlock.rows:type_name -> ariadne.v1.ChartRow
 	27,  // 25: ariadne.v1.StepsBlock.items:type_name -> ariadne.v1.StepItem
 	23,  // 26: ariadne.v1.ShowBlock.table:type_name -> ariadne.v1.TableBlock
@@ -12297,27 +12407,27 @@ var file_ariadne_v1_conversations_proto_depIdxs = []int32{
 	28,  // 28: ariadne.v1.ShowBlock.steps:type_name -> ariadne.v1.StepsBlock
 	29,  // 29: ariadne.v1.ShowBlock.thread:type_name -> ariadne.v1.ThreadBlock
 	30,  // 30: ariadne.v1.ShowBlock.connector:type_name -> ariadne.v1.ConnectorBlock
-	155, // 31: ariadne.v1.MessageAttachment.browser_note:type_name -> ariadne.v1.BrowserNote
-	155, // 32: ariadne.v1.AttachmentInput.browser_note:type_name -> ariadne.v1.BrowserNote
+	156, // 31: ariadne.v1.MessageAttachment.browser_note:type_name -> ariadne.v1.BrowserNote
+	156, // 32: ariadne.v1.AttachmentInput.browser_note:type_name -> ariadne.v1.BrowserNote
 	34,  // 33: ariadne.v1.MessageMention.thread:type_name -> ariadne.v1.ThreadMention
 	35,  // 34: ariadne.v1.MessageMention.artifact:type_name -> ariadne.v1.ArtifactMention
 	36,  // 35: ariadne.v1.MessageMention.file:type_name -> ariadne.v1.FileMention
 	37,  // 36: ariadne.v1.MessageMention.skill:type_name -> ariadne.v1.SkillMention
 	32,  // 37: ariadne.v1.CitedMessage.attachments:type_name -> ariadne.v1.MessageAttachment
 	38,  // 38: ariadne.v1.CitedMessage.mentions:type_name -> ariadne.v1.MessageMention
-	154, // 39: ariadne.v1.CitedMessage.excerpts:type_name -> ariadne.v1.MessageExcerpt
+	155, // 39: ariadne.v1.CitedMessage.excerpts:type_name -> ariadne.v1.MessageExcerpt
 	15,  // 40: ariadne.v1.MessageAsk.block:type_name -> ariadne.v1.AskBlock
 	19,  // 41: ariadne.v1.MessageAsk.answer:type_name -> ariadne.v1.BlockAnswer
 	31,  // 42: ariadne.v1.MessageView.blocks:type_name -> ariadne.v1.ShowBlock
 	44,  // 43: ariadne.v1.MessageView.ask:type_name -> ariadne.v1.MessageAsk
 	32,  // 44: ariadne.v1.MessageView.attachments:type_name -> ariadne.v1.MessageAttachment
 	38,  // 45: ariadne.v1.MessageView.mentions:type_name -> ariadne.v1.MessageMention
-	164, // 46: ariadne.v1.MessageView.comments:type_name -> ariadne.v1.LineComment
+	165, // 46: ariadne.v1.MessageView.comments:type_name -> ariadne.v1.LineComment
 	40,  // 47: ariadne.v1.MessageView.cites:type_name -> ariadne.v1.CitedMessage
 	41,  // 48: ariadne.v1.MessageView.relayed_to:type_name -> ariadne.v1.MessageRelay
 	42,  // 49: ariadne.v1.MessageView.reply_to:type_name -> ariadne.v1.QuotedMessage
 	43,  // 50: ariadne.v1.MessageView.reactions:type_name -> ariadne.v1.MessageReaction
-	154, // 51: ariadne.v1.MessageView.excerpts:type_name -> ariadne.v1.MessageExcerpt
+	155, // 51: ariadne.v1.MessageView.excerpts:type_name -> ariadne.v1.MessageExcerpt
 	15,  // 52: ariadne.v1.ApprovalNotice.block:type_name -> ariadne.v1.AskBlock
 	19,  // 53: ariadne.v1.ApprovalNotice.answer:type_name -> ariadne.v1.BlockAnswer
 	62,  // 54: ariadne.v1.ArtifactFeedbackChoiceItem.chosen:type_name -> ariadne.v1.ArtifactFeedbackChoiceOption
@@ -12333,9 +12443,9 @@ var file_ariadne_v1_conversations_proto_depIdxs = []int32{
 	71,  // 64: ariadne.v1.ArtifactFeedbackItem.tweak:type_name -> ariadne.v1.ArtifactFeedbackTweakItem
 	72,  // 65: ariadne.v1.ArtifactFeedbackNotice.items:type_name -> ariadne.v1.ArtifactFeedbackItem
 	80,  // 66: ariadne.v1.TurnRepoChanges.files:type_name -> ariadne.v1.TurnFile
-	165, // 67: ariadne.v1.TurnRepoChanges.total:type_name -> ariadne.v1.ThreadChangeTotals
+	166, // 67: ariadne.v1.TurnRepoChanges.total:type_name -> ariadne.v1.ThreadChangeTotals
 	80,  // 68: ariadne.v1.TurnChangesNotice.files:type_name -> ariadne.v1.TurnFile
-	165, // 69: ariadne.v1.TurnChangesNotice.total:type_name -> ariadne.v1.ThreadChangeTotals
+	166, // 69: ariadne.v1.TurnChangesNotice.total:type_name -> ariadne.v1.ThreadChangeTotals
 	81,  // 70: ariadne.v1.TurnChangesNotice.repos:type_name -> ariadne.v1.TurnRepoChanges
 	46,  // 71: ariadne.v1.NoticeView.approval:type_name -> ariadne.v1.ApprovalNotice
 	47,  // 72: ariadne.v1.NoticeView.memory:type_name -> ariadne.v1.MemoryNotice
@@ -12375,7 +12485,7 @@ var file_ariadne_v1_conversations_proto_depIdxs = []int32{
 	96,  // 106: ariadne.v1.TraceItem.compaction_failed:type_name -> ariadne.v1.TraceCompactionFailed
 	97,  // 107: ariadne.v1.TraceItem.results_cleared:type_name -> ariadne.v1.TraceResultsCleared
 	98,  // 108: ariadne.v1.TraceItem.instructions:type_name -> ariadne.v1.TraceInstructions
-	162, // 109: ariadne.v1.TraceTurn.error:type_name -> ariadne.v1.LocalizedError
+	163, // 109: ariadne.v1.TraceTurn.error:type_name -> ariadne.v1.LocalizedError
 	87,  // 110: ariadne.v1.TraceTurn.usage:type_name -> ariadne.v1.TraceTokenUsage
 	99,  // 111: ariadne.v1.TraceTurn.items:type_name -> ariadne.v1.TraceItem
 	32,  // 112: ariadne.v1.TraceUserMessage.images:type_name -> ariadne.v1.MessageAttachment
@@ -12386,12 +12496,12 @@ var file_ariadne_v1_conversations_proto_depIdxs = []int32{
 	104, // 117: ariadne.v1.TraceMessage.user:type_name -> ariadne.v1.TraceUserMessage
 	105, // 118: ariadne.v1.TraceMessage.assistant:type_name -> ariadne.v1.TraceAssistantMessage
 	106, // 119: ariadne.v1.TraceMessage.tool:type_name -> ariadne.v1.TraceToolMessage
-	166, // 120: ariadne.v1.TraceToolDefinition.parameters:type_name -> google.protobuf.Struct
-	166, // 121: ariadne.v1.TraceRequestCall.settings:type_name -> google.protobuf.Struct
+	167, // 120: ariadne.v1.TraceToolDefinition.parameters:type_name -> google.protobuf.Struct
+	167, // 121: ariadne.v1.TraceRequestCall.settings:type_name -> google.protobuf.Struct
 	107, // 122: ariadne.v1.TraceRequestDetail.messages:type_name -> ariadne.v1.TraceMessage
 	108, // 123: ariadne.v1.TraceRequestDetail.tools:type_name -> ariadne.v1.TraceToolDefinition
 	109, // 124: ariadne.v1.TraceRequestDetail.call:type_name -> ariadne.v1.TraceRequestCall
-	167, // 125: ariadne.v1.TraceRequestDetail.body:type_name -> google.protobuf.Value
+	168, // 125: ariadne.v1.TraceRequestDetail.body:type_name -> google.protobuf.Value
 	2,   // 126: ariadne.v1.GetConversationResponse.conversation:type_name -> ariadne.v1.ConversationView
 	45,  // 127: ariadne.v1.GetConversationResponse.messages:type_name -> ariadne.v1.MessageView
 	83,  // 128: ariadne.v1.GetConversationResponse.notices:type_name -> ariadne.v1.NoticeView
@@ -12399,8 +12509,8 @@ var file_ariadne_v1_conversations_proto_depIdxs = []int32{
 	3,   // 130: ariadne.v1.GetConversationResponse.model:type_name -> ariadne.v1.ConversationModelInfo
 	33,  // 131: ariadne.v1.PostMessageRequest.attachments:type_name -> ariadne.v1.AttachmentInput
 	39,  // 132: ariadne.v1.PostMessageRequest.mentions:type_name -> ariadne.v1.MentionInput
-	164, // 133: ariadne.v1.PostMessageRequest.comments:type_name -> ariadne.v1.LineComment
-	154, // 134: ariadne.v1.PostMessageRequest.excerpts:type_name -> ariadne.v1.MessageExcerpt
+	165, // 133: ariadne.v1.PostMessageRequest.comments:type_name -> ariadne.v1.LineComment
+	155, // 134: ariadne.v1.PostMessageRequest.excerpts:type_name -> ariadne.v1.MessageExcerpt
 	45,  // 135: ariadne.v1.PostMessageResponse.message:type_name -> ariadne.v1.MessageView
 	19,  // 136: ariadne.v1.AnswerAttentionRequest.answer:type_name -> ariadne.v1.BlockAnswer
 	45,  // 137: ariadne.v1.AddReactionResponse.message:type_name -> ariadne.v1.MessageView
@@ -12411,59 +12521,60 @@ var file_ariadne_v1_conversations_proto_depIdxs = []int32{
 	84,  // 142: ariadne.v1.ListMemoriesResponse.memories:type_name -> ariadne.v1.MemoryView
 	84,  // 143: ariadne.v1.CreateMemoryResponse.memory:type_name -> ariadne.v1.MemoryView
 	84,  // 144: ariadne.v1.UpdateMemoryResponse.memory:type_name -> ariadne.v1.MemoryView
-	150, // 145: ariadne.v1.ListKnowledgeResponse.items:type_name -> ariadne.v1.KnowledgeEntry
-	160, // 146: ariadne.v1.MessageExcerpt.link_labels:type_name -> ariadne.v1.MessageExcerpt.LinkLabelsEntry
-	161, // 147: ariadne.v1.BrowserNote.rect:type_name -> ariadne.v1.BrowserNote.Rect
-	12,  // 148: ariadne.v1.FormAnswer.ValuesEntry.value:type_name -> ariadne.v1.FormFieldValue
-	21,  // 149: ariadne.v1.TableRow.CellsEntry.value:type_name -> ariadne.v1.TableCellValue
-	24,  // 150: ariadne.v1.ChartRow.CellsEntry.value:type_name -> ariadne.v1.ChartCellValue
-	111, // 151: ariadne.v1.ConversationService.GetConversation:input_type -> ariadne.v1.GetConversationRequest
-	113, // 152: ariadne.v1.ConversationService.PostMessage:input_type -> ariadne.v1.PostMessageRequest
-	115, // 153: ariadne.v1.ConversationService.MarkRead:input_type -> ariadne.v1.MarkReadRequest
-	117, // 154: ariadne.v1.ConversationService.NoteReturn:input_type -> ariadne.v1.NoteReturnRequest
-	119, // 155: ariadne.v1.ConversationService.AnswerAttention:input_type -> ariadne.v1.AnswerAttentionRequest
-	121, // 156: ariadne.v1.ConversationService.AddReaction:input_type -> ariadne.v1.AddReactionRequest
-	123, // 157: ariadne.v1.ConversationService.RemoveReaction:input_type -> ariadne.v1.RemoveReactionRequest
-	125, // 158: ariadne.v1.ConversationService.StopTurn:input_type -> ariadne.v1.StopTurnRequest
-	127, // 159: ariadne.v1.ConversationService.RetryTurn:input_type -> ariadne.v1.RetryTurnRequest
-	129, // 160: ariadne.v1.ConversationService.WakeWait:input_type -> ariadne.v1.WakeWaitRequest
-	131, // 161: ariadne.v1.ConversationService.CancelWait:input_type -> ariadne.v1.CancelWaitRequest
-	133, // 162: ariadne.v1.ConversationService.ListSkills:input_type -> ariadne.v1.ListSkillsRequest
-	135, // 163: ariadne.v1.ConversationService.GetTrace:input_type -> ariadne.v1.GetTraceRequest
-	137, // 164: ariadne.v1.ConversationService.GetTraceRequestDetail:input_type -> ariadne.v1.GetTraceRequestDetailRequest
-	139, // 165: ariadne.v1.ConversationService.UndoNotice:input_type -> ariadne.v1.UndoNoticeRequest
-	141, // 166: ariadne.v1.ConversationService.ListMemories:input_type -> ariadne.v1.ListMemoriesRequest
-	143, // 167: ariadne.v1.ConversationService.CreateMemory:input_type -> ariadne.v1.CreateMemoryRequest
-	145, // 168: ariadne.v1.ConversationService.UpdateMemory:input_type -> ariadne.v1.UpdateMemoryRequest
-	147, // 169: ariadne.v1.ConversationService.DeleteMemory:input_type -> ariadne.v1.DeleteMemoryRequest
-	149, // 170: ariadne.v1.ConversationService.ListKnowledge:input_type -> ariadne.v1.ListKnowledgeRequest
-	152, // 171: ariadne.v1.ConversationService.ChangeKnowledge:input_type -> ariadne.v1.ChangeKnowledgeRequest
-	112, // 172: ariadne.v1.ConversationService.GetConversation:output_type -> ariadne.v1.GetConversationResponse
-	114, // 173: ariadne.v1.ConversationService.PostMessage:output_type -> ariadne.v1.PostMessageResponse
-	116, // 174: ariadne.v1.ConversationService.MarkRead:output_type -> ariadne.v1.MarkReadResponse
-	118, // 175: ariadne.v1.ConversationService.NoteReturn:output_type -> ariadne.v1.NoteReturnResponse
-	120, // 176: ariadne.v1.ConversationService.AnswerAttention:output_type -> ariadne.v1.AnswerAttentionResponse
-	122, // 177: ariadne.v1.ConversationService.AddReaction:output_type -> ariadne.v1.AddReactionResponse
-	124, // 178: ariadne.v1.ConversationService.RemoveReaction:output_type -> ariadne.v1.RemoveReactionResponse
-	126, // 179: ariadne.v1.ConversationService.StopTurn:output_type -> ariadne.v1.StopTurnResponse
-	128, // 180: ariadne.v1.ConversationService.RetryTurn:output_type -> ariadne.v1.RetryTurnResponse
-	130, // 181: ariadne.v1.ConversationService.WakeWait:output_type -> ariadne.v1.WakeWaitResponse
-	132, // 182: ariadne.v1.ConversationService.CancelWait:output_type -> ariadne.v1.CancelWaitResponse
-	134, // 183: ariadne.v1.ConversationService.ListSkills:output_type -> ariadne.v1.ListSkillsResponse
-	136, // 184: ariadne.v1.ConversationService.GetTrace:output_type -> ariadne.v1.GetTraceResponse
-	138, // 185: ariadne.v1.ConversationService.GetTraceRequestDetail:output_type -> ariadne.v1.GetTraceRequestDetailResponse
-	140, // 186: ariadne.v1.ConversationService.UndoNotice:output_type -> ariadne.v1.UndoNoticeResponse
-	142, // 187: ariadne.v1.ConversationService.ListMemories:output_type -> ariadne.v1.ListMemoriesResponse
-	144, // 188: ariadne.v1.ConversationService.CreateMemory:output_type -> ariadne.v1.CreateMemoryResponse
-	146, // 189: ariadne.v1.ConversationService.UpdateMemory:output_type -> ariadne.v1.UpdateMemoryResponse
-	148, // 190: ariadne.v1.ConversationService.DeleteMemory:output_type -> ariadne.v1.DeleteMemoryResponse
-	151, // 191: ariadne.v1.ConversationService.ListKnowledge:output_type -> ariadne.v1.ListKnowledgeResponse
-	153, // 192: ariadne.v1.ConversationService.ChangeKnowledge:output_type -> ariadne.v1.ChangeKnowledgeResponse
-	172, // [172:193] is the sub-list for method output_type
-	151, // [151:172] is the sub-list for method input_type
-	151, // [151:151] is the sub-list for extension type_name
-	151, // [151:151] is the sub-list for extension extendee
-	0,   // [0:151] is the sub-list for field type_name
+	150, // 145: ariadne.v1.KnowledgeEntry.evidence:type_name -> ariadne.v1.KnowledgeEvidence
+	151, // 146: ariadne.v1.ListKnowledgeResponse.items:type_name -> ariadne.v1.KnowledgeEntry
+	161, // 147: ariadne.v1.MessageExcerpt.link_labels:type_name -> ariadne.v1.MessageExcerpt.LinkLabelsEntry
+	162, // 148: ariadne.v1.BrowserNote.rect:type_name -> ariadne.v1.BrowserNote.Rect
+	12,  // 149: ariadne.v1.FormAnswer.ValuesEntry.value:type_name -> ariadne.v1.FormFieldValue
+	21,  // 150: ariadne.v1.TableRow.CellsEntry.value:type_name -> ariadne.v1.TableCellValue
+	24,  // 151: ariadne.v1.ChartRow.CellsEntry.value:type_name -> ariadne.v1.ChartCellValue
+	111, // 152: ariadne.v1.ConversationService.GetConversation:input_type -> ariadne.v1.GetConversationRequest
+	113, // 153: ariadne.v1.ConversationService.PostMessage:input_type -> ariadne.v1.PostMessageRequest
+	115, // 154: ariadne.v1.ConversationService.MarkRead:input_type -> ariadne.v1.MarkReadRequest
+	117, // 155: ariadne.v1.ConversationService.NoteReturn:input_type -> ariadne.v1.NoteReturnRequest
+	119, // 156: ariadne.v1.ConversationService.AnswerAttention:input_type -> ariadne.v1.AnswerAttentionRequest
+	121, // 157: ariadne.v1.ConversationService.AddReaction:input_type -> ariadne.v1.AddReactionRequest
+	123, // 158: ariadne.v1.ConversationService.RemoveReaction:input_type -> ariadne.v1.RemoveReactionRequest
+	125, // 159: ariadne.v1.ConversationService.StopTurn:input_type -> ariadne.v1.StopTurnRequest
+	127, // 160: ariadne.v1.ConversationService.RetryTurn:input_type -> ariadne.v1.RetryTurnRequest
+	129, // 161: ariadne.v1.ConversationService.WakeWait:input_type -> ariadne.v1.WakeWaitRequest
+	131, // 162: ariadne.v1.ConversationService.CancelWait:input_type -> ariadne.v1.CancelWaitRequest
+	133, // 163: ariadne.v1.ConversationService.ListSkills:input_type -> ariadne.v1.ListSkillsRequest
+	135, // 164: ariadne.v1.ConversationService.GetTrace:input_type -> ariadne.v1.GetTraceRequest
+	137, // 165: ariadne.v1.ConversationService.GetTraceRequestDetail:input_type -> ariadne.v1.GetTraceRequestDetailRequest
+	139, // 166: ariadne.v1.ConversationService.UndoNotice:input_type -> ariadne.v1.UndoNoticeRequest
+	141, // 167: ariadne.v1.ConversationService.ListMemories:input_type -> ariadne.v1.ListMemoriesRequest
+	143, // 168: ariadne.v1.ConversationService.CreateMemory:input_type -> ariadne.v1.CreateMemoryRequest
+	145, // 169: ariadne.v1.ConversationService.UpdateMemory:input_type -> ariadne.v1.UpdateMemoryRequest
+	147, // 170: ariadne.v1.ConversationService.DeleteMemory:input_type -> ariadne.v1.DeleteMemoryRequest
+	149, // 171: ariadne.v1.ConversationService.ListKnowledge:input_type -> ariadne.v1.ListKnowledgeRequest
+	153, // 172: ariadne.v1.ConversationService.ChangeKnowledge:input_type -> ariadne.v1.ChangeKnowledgeRequest
+	112, // 173: ariadne.v1.ConversationService.GetConversation:output_type -> ariadne.v1.GetConversationResponse
+	114, // 174: ariadne.v1.ConversationService.PostMessage:output_type -> ariadne.v1.PostMessageResponse
+	116, // 175: ariadne.v1.ConversationService.MarkRead:output_type -> ariadne.v1.MarkReadResponse
+	118, // 176: ariadne.v1.ConversationService.NoteReturn:output_type -> ariadne.v1.NoteReturnResponse
+	120, // 177: ariadne.v1.ConversationService.AnswerAttention:output_type -> ariadne.v1.AnswerAttentionResponse
+	122, // 178: ariadne.v1.ConversationService.AddReaction:output_type -> ariadne.v1.AddReactionResponse
+	124, // 179: ariadne.v1.ConversationService.RemoveReaction:output_type -> ariadne.v1.RemoveReactionResponse
+	126, // 180: ariadne.v1.ConversationService.StopTurn:output_type -> ariadne.v1.StopTurnResponse
+	128, // 181: ariadne.v1.ConversationService.RetryTurn:output_type -> ariadne.v1.RetryTurnResponse
+	130, // 182: ariadne.v1.ConversationService.WakeWait:output_type -> ariadne.v1.WakeWaitResponse
+	132, // 183: ariadne.v1.ConversationService.CancelWait:output_type -> ariadne.v1.CancelWaitResponse
+	134, // 184: ariadne.v1.ConversationService.ListSkills:output_type -> ariadne.v1.ListSkillsResponse
+	136, // 185: ariadne.v1.ConversationService.GetTrace:output_type -> ariadne.v1.GetTraceResponse
+	138, // 186: ariadne.v1.ConversationService.GetTraceRequestDetail:output_type -> ariadne.v1.GetTraceRequestDetailResponse
+	140, // 187: ariadne.v1.ConversationService.UndoNotice:output_type -> ariadne.v1.UndoNoticeResponse
+	142, // 188: ariadne.v1.ConversationService.ListMemories:output_type -> ariadne.v1.ListMemoriesResponse
+	144, // 189: ariadne.v1.ConversationService.CreateMemory:output_type -> ariadne.v1.CreateMemoryResponse
+	146, // 190: ariadne.v1.ConversationService.UpdateMemory:output_type -> ariadne.v1.UpdateMemoryResponse
+	148, // 191: ariadne.v1.ConversationService.DeleteMemory:output_type -> ariadne.v1.DeleteMemoryResponse
+	152, // 192: ariadne.v1.ConversationService.ListKnowledge:output_type -> ariadne.v1.ListKnowledgeResponse
+	154, // 193: ariadne.v1.ConversationService.ChangeKnowledge:output_type -> ariadne.v1.ChangeKnowledgeResponse
+	173, // [173:194] is the sub-list for method output_type
+	152, // [152:173] is the sub-list for method input_type
+	152, // [152:152] is the sub-list for extension type_name
+	152, // [152:152] is the sub-list for extension extendee
+	0,   // [0:152] is the sub-list for field type_name
 }
 
 func init() { file_ariadne_v1_conversations_proto_init() }
@@ -12621,7 +12732,7 @@ func file_ariadne_v1_conversations_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ariadne_v1_conversations_proto_rawDesc), len(file_ariadne_v1_conversations_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   162,
+			NumMessages:   163,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

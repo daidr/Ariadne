@@ -125,6 +125,16 @@ func TestKnowledgeSubmittedFeedback(t *testing.T) {
 	}
 	check := func(expected ...string) {
 		t.Helper()
+		batch, err := repo.NextKnowledgeBatch(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(batch.Inputs) > 0 {
+			input := batch.Inputs[0]
+			if err := repo.FinishKnowledgeBatch(ctx, batch, []core.KnowledgeFact{{Body: input.Text, Evidence: []core.KnowledgeQuote{{Seq: input.Seq, Quote: input.Text}}}}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
 		items, err := repo.ListKnowledge(ctx, project.ID, "", 0)
 		if err != nil || len(items) != len(expected) {
 			t.Fatal(items, err)

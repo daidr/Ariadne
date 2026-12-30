@@ -18,7 +18,22 @@ export function topicName(key: string) {
   const topic = topics.find((value) => value === key)
   return topic ? t(`knowledge.${topic}`) : key
 }
-const sources = ['pr', 'issue', 'artifact', 'note', 'memory', 'decision', 'instruction'] as const
+const sources = [
+  'pr',
+  'issue',
+  'artifact',
+  'note',
+  'memory',
+  'decision',
+  'instruction',
+  'message',
+  'coordinator',
+  'user',
+  'thread',
+  'answer',
+  'review',
+  'comment',
+] as const
 export function sourceName(key: string) {
   const source = sources.find((value) => value === key)
   return source ? t(`knowledge.${source}`) : key
@@ -36,7 +51,9 @@ export function knowledgeTree(
   const groups = new Map<string, { id: string; label: string }[]>()
   for (const item of items) {
     const rows = groups.get(item.topic) ?? []
-    rows.push({ id: entryKey(item), label: item.title })
+    const title = Array.from(item.title)
+    const nodeLabel = title.length > 18 ? title.slice(0, 18).join('') + '…' : item.title
+    rows.push({ id: entryKey(item), label: nodeLabel })
     groups.set(item.topic, rows)
   }
   return {

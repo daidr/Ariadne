@@ -301,3 +301,25 @@ func TestMergeRequestConflictParsing(t *testing.T) {
 		})
 	}
 }
+func TestMergeRequestDiscussion(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/merge_requests/7"):
+			fmt.Fprint(w, `{"iid":7,"web_url":"https://gitlab.test/group/app/-/merge_requests/7","description":"storage","user_notes_count":2}`)
+		case strings.HasSuffix(r.URL.Path, "/merge_requests/7/notes"):
+			fmt.Fprint(w, `[{"id":1,"system":true,"body":"ignore"},{"id":2,"body":"confirmed"}]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	api, err := NewAPI(APIOptions{Base: server.URL + "/api/v4", Path: "group/app", WebURL: "https://gitlab.test/group/app", Client: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.Close()
+	mr, err := api.PullRequestDiscussion(t.Context(), 7)
+	if err != nil || mr.Body != "storage" || len(mr.Recent) != 1 || mr.Recent[0].URL != mr.URL+"#note_2" {
+		t.Fatal(mr, err)
+	}
+}

@@ -48,7 +48,11 @@ func (h *conversationServiceHandler) ListKnowledge(ctx context.Context, req *con
 		}
 	}
 	for _, k := range entries {
-		out.Items = append(out.Items, &ariadnev1.KnowledgeEntry{Id: k.ID, ProjectId: k.ProjectID, Title: k.Title, Body: k.Body, Topic: k.Topic, Source: k.Source, SourceId: k.SourceID, SourceVersion: k.SourceVersion, Url: k.URL, Revision: k.Revision, UpdatedAt: k.UpdatedAt, Recipients: k.Recipients})
+		entry := &ariadnev1.KnowledgeEntry{Id: k.ID, ProjectId: k.ProjectID, Title: k.Title, Body: k.Body, Topic: k.Topic, Source: k.Source, SourceId: k.SourceID, SourceVersion: k.SourceVersion, Url: k.URL, Revision: k.Revision, UpdatedAt: k.UpdatedAt, Recipients: k.Recipients}
+		for _, e := range k.Evidence {
+			entry.Evidence = append(entry.Evidence, &ariadnev1.KnowledgeEvidence{Source: e.Source, SourceId: e.SourceID, Title: e.Title, Version: e.Version, Conversation: e.Conversation, Url: e.URL, Quote: e.Quote})
+		}
+		out.Items = append(out.Items, entry)
 	}
 	return connect.NewResponse(out), nil
 }

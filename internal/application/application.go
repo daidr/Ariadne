@@ -399,6 +399,16 @@ func Open(ctx context.Context, options Options) (_ *Application, err error) {
 		return nil, err
 	}
 	add(schedule.Stop)
+	knowledgeDone := make(chan struct{})
+	go func() { defer close(knowledgeDone); worker.RunKnowledge(life, onError) }()
+	add(func(ctx context.Context) error {
+		select {
+		case <-knowledgeDone:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
 	feedbackDone := make(chan struct{})
 	go func() {
 		defer close(feedbackDone)

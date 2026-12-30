@@ -965,6 +965,7 @@ export const api = {
       items: data.items.map((entry) => ({
         ...entry,
         sourceVersion: Number(entry.sourceVersion),
+        evidence: entry.evidence.map((e) => ({ ...e, version: Number(e.version) })),
         revision: Number(entry.revision),
         updatedAt: Number(entry.updatedAt),
       })),

@@ -168,6 +168,22 @@ CREATE TABLE knowledge_settings (
       enabled_seq INTEGER NOT NULL
     );
 
+-- Only material produced while the project opted in enters the extraction queue.
+CREATE TABLE knowledge_inputs (
+      project_id TEXT NOT NULL, key TEXT NOT NULL, seq INTEGER NOT NULL UNIQUE,
+      source TEXT NOT NULL, source_id TEXT NOT NULL, version INTEGER NOT NULL,
+      conversation TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL,
+      content TEXT NOT NULL, pending INTEGER NOT NULL, retry_at INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (project_id, key)
+    );
+CREATE INDEX knowledge_pending ON knowledge_inputs (pending, retry_at, seq);
+CREATE INDEX knowledge_context ON knowledge_inputs (project_id, conversation, seq);
+CREATE TABLE knowledge_evidence (
+      project_id TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, quote TEXT NOT NULL,
+      PRIMARY KEY (project_id, id, seq, quote)
+    );
+CREATE INDEX knowledge_by_source ON knowledge_evidence (project_id, seq);
+
 -- Source identities are local to the owning project. A forgotten automatic
 -- source keeps only its key, so a later sync cannot recreate its contents.
 CREATE TABLE knowledge (

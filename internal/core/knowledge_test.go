@@ -41,6 +41,20 @@ func (f knowledgeFixture) change(c KnowledgeChange) {
 		f.Fatal(err)
 	}
 }
+func (f knowledgeFixture) extract() {
+	f.Helper()
+	batch, err := f.NextKnowledgeBatch(f.Context())
+	if err != nil {
+		f.Fatal(err)
+	}
+	if len(batch.Inputs) == 0 {
+		return
+	}
+	input := batch.Inputs[0]
+	if err := f.FinishKnowledgeBatch(f.Context(), batch, []KnowledgeFact{{Title: input.Title, Body: input.Text, Evidence: []KnowledgeQuote{{Seq: input.Seq, Quote: input.Text}}}}, nil); err != nil {
+		f.Fatal(err)
+	}
+}
 func (f knowledgeFixture) list(n int) []KnowledgeItem {
 	f.Helper()
 	rows, err := f.ListKnowledge(f.Context(), "", "", 0)
@@ -126,18 +140,22 @@ func TestKnowledgeOptInAndSourceLifetime(t *testing.T) {
 	f.event("pull_request.synced", old)
 	f.list(0)
 	f.event("pull_request.synced", current)
+	f.list(0)
+	f.extract()
 	k := f.list(1)[0]
 	f.share(k, true)
 	f.event("pull_request.synced", current)
 	f.search("release", 1)
 	f.search("example.org", 0)
 	f.event("pull_request.synced", updated)
+	f.extract()
 	f.search("changed", 0)
 	k = f.list(1)[0]
 	f.change(KnowledgeChange{Action: "forget", ID: k.ID, Revision: k.Revision})
 	f.event("pull_request.synced", current)
 	f.list(0)
 	f.event("plan.issue_linked", `{"nodeId":"n","by":"user","issue":{"tracker":"github","title":"Issue","number":2,"url":"https://example.org/i/2"}}`)
+	f.extract()
 	f.share(f.list(1)[0], true)
 	f.change(KnowledgeChange{Action: "configure"})
 	f.event("plan.issue_unlinked", `{"nodeId":"n","by":"user","tracker":"github","number":2}`)
@@ -159,12 +177,14 @@ func TestKnowledgeFinalizeAndConfirmedAnswers(t *testing.T) {
 	f.list(0)
 	f.change(finalize)
 	f.change(finalize)
+	f.extract()
 	f.list(1)
 	f.event("artifact.revised", `{"artifactId":"art","version":2,"title":"Draft","author":"user","content":"New draft","reason":"test"}`)
 	if f.ChangeKnowledge(t.Context(), "p1", finalize) == nil {
 		t.Fatal("accepted old version")
 	}
 	f.event("artifact.feedback", `{"explicitSubmission":true,"artifactId":"art","version":2,"round":1,"notify":"c1","images":[],"items":[{"kind":"edit","diff":"unconfirmed"},{"kind":"answer","answers":[{"question":"颜色","values":["绿色"]}]}]}`)
+	f.extract()
 	rows := f.list(2)
 	if rows[0].Body != "颜色：绿色" || rows[1].Body != "Original" || rows[1].SourceVersion != 1 {
 		t.Fatal(rows)
@@ -178,6 +198,7 @@ func TestKnowledgeFinalizeAndConfirmedAnswers(t *testing.T) {
 func TestKnowledgeSearchTail(t *testing.T) {
 	f := newKnowledgeFixture(t)
 	f.change(KnowledgeChange{Action: "create", Body: "开头" + strings.Repeat("中", 1200) + "唯一关键词：结果42"})
+	f.extract()
 	f.share(f.list(1)[0], true)
 	for _, project := range []string{"p1", "p2"} {
 		for _, query := range []string{"唯一关键词", "开头 唯一关键词"} {
@@ -210,13 +231,83 @@ func TestKnowledgeIssueRetryAndRelink(t *testing.T) {
 	link()
 	issue.Title = "Updated"
 	link()
+	f.extract()
 	f.list(0)
 	if _, err := f.UnlinkIssue(ctx, "p1", "n", issue.Tracker, issue.Number, "user"); err != nil {
 		t.Fatal(err)
 	}
 	link()
 	link()
+	f.extract()
 	if f.list(1)[0].Title != "#12 Updated" {
 		t.Fatal("missing relinked issue")
 	}
+}
+func TestKnowledgeDeduplicatesAndChecksWithdrawalDuringExtraction(t *testing.T) {
+	f := newKnowledgeFixture(t)
+	f.change(KnowledgeChange{Action: "configure", Enabled: true})
+	extract := func(text, body string, disable bool) {
+		t.Helper()
+		if _, err := f.PostMessage(t.Context(), "p1", MessageInput{Author: "user", ConversationID: "c1", Content: text}); err != nil {
+			t.Fatal(err)
+		}
+		batch, err := f.NextKnowledgeBatch(t.Context())
+		if err != nil || len(batch.Inputs) == 0 {
+			t.Fatal(batch, err)
+		}
+		if disable {
+			f.change(KnowledgeChange{Action: "configure"})
+			f.change(KnowledgeChange{Action: "configure", Enabled: true})
+		}
+		facts := []KnowledgeFact{{Body: body, Evidence: []KnowledgeQuote{{Seq: batch.Inputs[0].Seq, Quote: text}}}, {Body: "invalid", Evidence: []KnowledgeQuote{{Seq: -1, Quote: text}}}}
+		if err := f.FinishKnowledgeBatch(t.Context(), batch, facts, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	extract("Keep offline data in SQLite.", "Offline data uses SQLite.", false)
+	f.share(f.list(1)[0], true)
+	extract("SQLite confirmed for offline data.", "Offline data uses SQLite", false)
+	if k := f.list(1)[0]; len(k.Evidence) != 2 {
+		t.Fatal(k)
+	}
+	if k := f.search("SQLite", 1)[0]; len(k.Evidence) != 0 || k.SourceID != "" {
+		t.Fatal(k)
+	}
+	extract("Cancelled", "Not recorded", true)
+	f.list(1)
+	if err := f.Rebuild(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	k := f.list(1)[0]
+	f.change(KnowledgeChange{Action: "forget", ID: k.ID, Revision: k.Revision})
+	extract("Confirmed again", "Offline data uses SQLite.", false)
+	f.list(0)
+}
+
+func TestKnowledgeFailedExtractionDoesNotRetryForever(t *testing.T) {
+	f := newKnowledgeFixture(t)
+	ctx := t.Context()
+	f.change(KnowledgeChange{Action: "configure", Enabled: true})
+	if _, err := f.PostMessage(ctx, "p1", MessageInput{Author: "user", ConversationID: "c1", Content: "Confirmed offline mode"}); err != nil {
+		t.Fatal(err)
+	}
+	batch, err := f.NextKnowledgeBatch(ctx)
+	if err != nil || len(batch.Inputs) != 1 {
+		t.Fatal(batch, err)
+	}
+	for range 2 {
+		if err := f.DelayKnowledgeBatch(ctx, batch, true); err != nil {
+			t.Fatal(err)
+		}
+		if next, err := f.NextKnowledgeBatch(ctx); err != nil || len(next.Inputs) != 0 {
+			t.Fatal(next, err)
+		}
+	}
+	if err := f.Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := f.NextKnowledgeBatch(ctx); err != nil || len(next.Inputs) != 0 {
+		t.Fatal(next, err)
+	}
+	f.list(0)
 }

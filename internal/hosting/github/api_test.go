@@ -316,3 +316,30 @@ func TestPullRequestConflictParsing(t *testing.T) {
 		})
 	}
 }
+func TestPullRequestDiscussion(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/acme/app/issues/3":
+			fmt.Fprint(w, `{"number":3,"pull_request":{"url":"api"},"body":"offline storage","html_url":"https://github.com/acme/app/pull/3","comments":1}`)
+		case "/repos/acme/app/issues/3/comments":
+			fmt.Fprint(w, `[{"id":5,"body":"confirmed"}]`)
+		case "/repos/acme/app/pulls/3/comments":
+			fmt.Fprint(w, `[{"id":7,"body":"tested"}]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	api, err := NewAPI(APIOptions{Base: server.URL, Owner: "acme", Name: "app", Client: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.Close()
+	pr, err := api.PullRequestDiscussion(t.Context(), 3)
+	if err != nil || pr.Body != "offline storage" || len(pr.Recent) != 2 || pr.Recent[1].Body != "tested" {
+		t.Fatal(pr, err)
+	}
+	if _, err := api.Issue(t.Context(), 3); err == nil {
+		t.Fatal("PR treated as issue")
+	}
+}

@@ -839,6 +839,13 @@ export interface EventMap {
     /** The notice of an agent's change this one takes back, when the user undid it. */
     undoes?: string
   }
+  'knowledge.extracted': {
+    id: string
+    body: string
+    title: string
+    topic: string
+    evidence: { seq: number; quote: string }[]
+  }
   'memory.removed': { memoryId: string; author: string; undoes?: string }
   /**
    * An agent added a line to, or took one from, the user's instructions for every project.

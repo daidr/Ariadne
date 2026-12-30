@@ -13,19 +13,30 @@ import (
 
 // KnowledgeItem is a reference, never a standing instruction. Only the owner
 // gets the source locator and sharing list. Entries are keyed by (project, id).
+type KnowledgeEvidence struct {
+	Source       string `json:"source"`
+	SourceID     string `json:"sourceId"`
+	Version      int64  `json:"version"`
+	Title        string `json:"title"`
+	Conversation string `json:"conversation"`
+	URL          string `json:"url"`
+	Quote        string `json:"quote"`
+}
+
 type KnowledgeItem struct {
-	ProjectID     string   `json:"projectId"`
-	ID            string   `json:"id"`
-	Topic         string   `json:"topic"`
-	Title         string   `json:"title"`
-	Body          string   `json:"body"`
-	Source        string   `json:"source"`
-	SourceID      string   `json:"sourceId,omitempty"`
-	SourceVersion int64    `json:"sourceVersion,omitempty"`
-	URL           string   `json:"url,omitempty"`
-	Revision      int64    `json:"revision"`
-	UpdatedAt     int64    `json:"updatedAt"`
-	Recipients    []string `json:"recipients,omitempty"`
+	Evidence      []KnowledgeEvidence `json:"evidence,omitempty"`
+	ProjectID     string              `json:"projectId"`
+	ID            string              `json:"id"`
+	Topic         string              `json:"topic"`
+	Title         string              `json:"title"`
+	Body          string              `json:"body"`
+	Source        string              `json:"source"`
+	SourceID      string              `json:"sourceId,omitempty"`
+	SourceVersion int64               `json:"sourceVersion,omitempty"`
+	URL           string              `json:"url,omitempty"`
+	Revision      int64               `json:"revision"`
+	UpdatedAt     int64               `json:"updatedAt"`
+	Recipients    []string            `json:"recipients,omitempty"`
 }
 
 // Use the same local classification for previews and writes. Explicit headings
@@ -129,6 +140,20 @@ func (reader Reader) knowledge(ctx context.Context, caller, filter, query string
 					v.Recipients = append(v.Recipients, id.(string))
 				}
 			}
+			if v.ProjectID != "" && strings.HasPrefix(v.ID, "fact:") {
+				evidence, err := records(ctx, tx, `SELECT CASE WHEN i.source!='message' THEN i.source WHEN m.author='user' THEN 'user'
+     WHEN i.conversation=p.coordinator_id THEN 'coordinator' ELSE 'thread' END AS source,
+     i.source_id,i.title,i.version,i.conversation,i.url,e.quote
+     FROM knowledge_evidence e JOIN knowledge_inputs i ON i.seq=e.seq AND i.project_id=e.project_id
+     JOIN projects p ON i.project_id=p.id LEFT JOIN messages m ON i.source='message' AND m.project_id=p.id AND m.id=i.source_id
+     WHERE e.project_id=? AND e.id=? ORDER BY e.seq LIMIT 12`, v.ProjectID, v.ID)
+				if err != nil {
+					return err
+				}
+				for _, r := range evidence {
+					v.Evidence = append(v.Evidence, KnowledgeEvidence{Source: r.text("source"), SourceID: r.text("source_id"), Version: r.integer("version"), Title: r.text("title"), Conversation: r.text("conversation"), URL: r.text("url"), Quote: r.text("quote")})
+				}
+			}
 			items = append(items, v)
 		}
 		return nil
@@ -173,7 +198,7 @@ func (repo *Repository) ChangeKnowledge(ctx context.Context, projectID string, i
 		}
 		switch input.Action {
 		case "configure":
-			return emit("knowledge.configured", object{"enabled": input.Enabled})
+			return emit("knowledge.configured", object{"enabled": input.Enabled, "ai": true})
 		case "create":
 			body, title := strings.TrimSpace(input.Body), strings.TrimSpace(input.Title)
 			if body == "" || utf16Length(body) > 4000 || utf16Length(title) > 160 {

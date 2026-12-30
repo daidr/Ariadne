@@ -131,7 +131,7 @@ func Connect(settings Settings, options Options) (*Connection, error) {
 	repo := &sdk.RepoCapability{Remote: owner + "/" + name, WebURL: web + "/" + owner + "/" + name, DefaultBranch: defaultBranch, IsPublic: func(ctx context.Context) (bool, error) {
 		repository, err := metadata.Get(ctx)
 		return !repository.Private, err
-	}, Fetch: clone.Fetch, Push: clone.Push, Objects: clone.Objects(), PullRequestFor: api.PullRequestFor, PullRequest: api.PullRequest, Checks: api.Checks, MergePullRequest: api.MergePullRequest, CheckLog: api.CheckLog}
+	}, Fetch: clone.Fetch, Push: clone.Push, Objects: clone.Objects(), PullRequestFor: api.PullRequestFor, PullRequest: api.PullRequest, PullRequestDiscussion: api.PullRequestDiscussion, Checks: api.Checks, MergePullRequest: api.MergePullRequest, CheckLog: api.CheckLog}
 	repo.OpenPullRequest = func(ctx context.Context, input sdk.OpenPullRequest) (sdk.PullRequestInfo, error) {
 		if input.Base == nil {
 			base, err := defaultBranch(ctx)

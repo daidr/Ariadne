@@ -3,10 +3,12 @@ import { computed, ref, shallowRef, watch, nextTick, onUnmounted } from 'vue'
 import {
   DouButton,
   DouDialog,
-  DouDivider,
+  DouCollapse,
+  DouCollapseItem,
   DouEmpty,
   DouInput,
-  DouMenu,
+  DouListbox,
+  DouCard,
   DouPopconfirm,
   DouSegmentedControl,
   DouSelect,
@@ -33,7 +35,14 @@ import {
   topicName,
   type Entry,
 } from '../knowledge'
-import { state, report, openProjectArtifact } from '../store'
+import {
+  state,
+  report,
+  onLiveEvent,
+  openProjectArtifact,
+  openProjectMessage,
+  openProjectThread,
+} from '../store'
 
 const bp = useBreakpoints()
 const project = ref('all')
@@ -63,28 +72,23 @@ const target = ref('')
 const entries = shallowRef<Entry[]>([])
 const enabled = shallowRef<string[]>([])
 const active = computed(() => entries.value.find((k) => entryKey(k) === selected.value))
-const detail = computed(() => {
-  const k = active.value
-  if (!k) return { title: '', heading: '', body: '' }
-  // A note's derived title may be a truncated prefix. Keep the whole sentence intact.
-  const [line, ...rest] = k.body.split('\n')
-  if (k.body.startsWith(k.title) && k.source !== 'artifact') {
-    return line === k.title
-      ? { title: k.title, heading: '', body: rest.join('\n').trimStart() }
-      : { title: topicName(k.topic), heading: '', body: k.body }
-  }
-  const heading = k.source === 'artifact' && line?.match(/^#{1,6}\s+(.+)/)?.[1]?.trim()
-  return {
-    title: k.title,
-    heading: heading && heading !== k.title ? heading : '',
-    body: heading ? rest.join('\n').trimStart() : k.body,
-  }
+const sections = ref<string[]>(['evidence'])
+watch(selected, () => {
+  sections.value = ['evidence']
 })
 const menu = computed(() =>
   entries.value.map((k) => ({
-    key: entryKey(k),
-    label: k.title,
-    description: [owner(k.projectId), topicName(k.topic), sourceName(k.source)].join(' / '),
+    value: entryKey(k),
+    label: k.body,
+    description: [
+      !scope.value && owner(k.projectId),
+      topicName(k.topic),
+      k.evidence.length
+        ? t('knowledge.evidence', { count: k.evidence.length })
+        : sourceName(k.source),
+    ]
+      .filter(Boolean)
+      .join(' / '),
   })),
 )
 const map = shallowRef<MindMapExpose>()
@@ -92,7 +96,7 @@ const collapsed = ref<string[]>([])
 const tree = computed(() =>
   knowledgeTree(
     entries.value,
-    !bp.md && project.value === 'all'
+    project.value === 'all'
       ? t('knowledge.title')
       : (options.value.find((p) => p.value === project.value)?.label ?? t('knowledge.title')),
   ),
@@ -100,9 +104,9 @@ const tree = computed(() =>
 const width = ref(56)
 const slide = computed(() => (!creating.value && !active.value ? 'start' : !bp.md ? 'end' : null))
 const recipients = computed(() => projects.value.filter((p) => p.value !== active.value?.projectId))
-const linked = computed(() =>
-  active.value?.url.match(/^https?:\/\//i) ? active.value.url : undefined,
-)
+function external(url: string) {
+  return /^https?:\/\//i.test(url) ? url : undefined
+}
 let request = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 async function load() {
@@ -158,7 +162,24 @@ watch(
   },
   { immediate: true },
 )
+const unsubscribe = onLiveEvent((event) => {
+  if (
+    preview.value ||
+    project.value === 'personal' ||
+    (scope.value && scope.value !== event.projectId)
+  )
+    return
+  if (
+    event.type === 'knowledge.extracted' ||
+    event.type === 'artifact.feedback_withdrawn' ||
+    event.type === 'plan.issue_unlinked'
+  ) {
+    clearTimeout(timer)
+    timer = setTimeout(load, 120)
+  }
+})
 onUnmounted(() => {
+  unsubscribe()
   request++
   clearTimeout(timer)
 })
@@ -242,11 +263,14 @@ function update(
     enabled: on,
   })
 }
-async function source(k: Entry) {
+async function source(projectId: string, e: Entry['evidence'][number]) {
   knowledgeOpen.value = false
-  knowledgeVersion.value = { id: k.sourceId, version: k.sourceVersion }
   try {
-    await openProjectArtifact(k.projectId, k.sourceId)
+    if (e.version) {
+      knowledgeVersion.value = { id: e.sourceId, version: e.version }
+      await openProjectArtifact(projectId, e.sourceId)
+    } else if (e.source === 'review') await openProjectThread(projectId, e.sourceId)
+    else await openProjectMessage(projectId, e.conversation, e.sourceId)
   } catch (error) {
     knowledgeVersion.value = null
     report(error)
@@ -306,19 +330,39 @@ async function source(k: Entry) {
             v-else-if="view === 'map'"
             ref="map"
             v-model:collapsed-keys="collapsed"
-            :layout="bp.md ? 'both' : 'right'"
+            :layout="bp.md && !active && !creating ? 'both' : 'right'"
             :data="tree"
             :toolbar="{ search: false }"
             class="map"
             @node-click="choose($event.id)"
           />
-          <DouMenu v-else class="entries" :items="menu" :model-value="selected" @select="choose" />
+          <DouListbox
+            v-else
+            class="entries"
+            :aria-label="t('knowledge.list')"
+            :options="menu"
+            :model-value="selected"
+            :virtual="false"
+            max-height="100%"
+            @change="choose(String($event))"
+          >
+            <template #option="{ option }"
+              ><span class="statement"
+                ><DouText>{{ option.label }}</DouText
+                ><DouText size="sm" variant="secondary">{{ option.description }}</DouText></span
+              ></template
+            >
+          </DouListbox>
         </template>
         <template #end>
           <section v-if="creating || active" class="detail">
             <div class="tools detail-head">
               <DouText as="h2" size="lg" weight="medium" class="query">{{
-                creating ? t('knowledge.add') : detail.title
+                creating
+                  ? t('knowledge.add')
+                  : active?.evidence.length
+                    ? active.title
+                    : sourceName(active?.source ?? '')
               }}</DouText>
               <DouButton
                 size="sm"
@@ -349,21 +393,13 @@ async function source(k: Entry) {
               >
             </template>
             <template v-else-if="active">
+              <div class="entry-content">{{ active.body }}</div>
               <div class="tools metadata">
                 <DouText size="sm" variant="secondary">{{ owner(active.projectId) }}</DouText>
-                <DouTag v-if="detail.title !== topicName(active.topic)" size="sm">{{
-                  topicName(active.topic)
-                }}</DouTag>
-                <DouTag size="sm">{{ sourceName(active.source) }}</DouTag>
+                <DouTag size="sm">{{ topicName(active.topic) }}</DouTag>
                 <DouText v-if="active.updatedAt" size="sm" variant="secondary">{{
                   new Date(active.updatedAt).toLocaleDateString()
                 }}</DouText>
-              </div>
-              <div v-if="detail.heading || detail.body" class="entry-content">
-                <DouText v-if="detail.heading" as="h3" weight="medium">{{
-                  detail.heading
-                }}</DouText>
-                <div v-if="detail.body">{{ detail.body }}</div>
               </div>
               <DouButton
                 v-if="preview"
@@ -373,30 +409,59 @@ async function source(k: Entry) {
                 >{{ t('knowledge.convert') }}</DouButton
               >
               <template v-else>
-                <a v-if="linked" :href="linked" target="_blank" rel="noopener noreferrer">{{
-                  t('knowledge.open')
-                }}</a>
-                <DouButton
-                  v-if="active.sourceVersion"
-                  class="source"
-                  size="sm"
-                  variant="outline"
-                  @click="source(active)"
-                  >{{ t('knowledge.version', { version: active.sourceVersion }) }}</DouButton
-                >
-                <DouDivider v-if="recipients.length" class="divider" />
-                <DouText v-if="recipients.length" size="sm" variant="secondary">{{
-                  t('knowledge.share')
-                }}</DouText>
-                <div v-for="p in recipients" :key="p.value" class="tools recipient">
-                  <DouText size="sm">{{ p.label }}</DouText>
-                  <DouSwitch
-                    :model-value="active.recipients.includes(p.value)"
-                    :disabled="saving"
-                    :aria-label="p.label"
-                    @update:model-value="update('share', p.value, $event)"
-                  />
-                </div>
+                <DouCollapse v-model="sections">
+                  <DouCollapseItem
+                    v-if="active.evidence.length"
+                    value="evidence"
+                    :title="t('knowledge.evidence', { count: active.evidence.length })"
+                  >
+                    <DouCard
+                      v-for="(e, index) in active.evidence"
+                      :key="index"
+                      padding="sm"
+                      class="evidence"
+                    >
+                      <DouText as="p">{{ e.quote }}</DouText>
+                      <div class="tools">
+                        <DouText size="sm" variant="secondary">{{ sourceName(e.source) }}</DouText>
+                        <a
+                          v-if="external(e.url)"
+                          :href="external(e.url)"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          >{{ e.title }}</a
+                        >
+                        <DouButton
+                          v-else-if="!e.url"
+                          size="sm"
+                          variant="ghost"
+                          tone="primary"
+                          @click="source(active.projectId, e)"
+                          >{{
+                            e.version
+                              ? t('knowledge.version', { version: e.version })
+                              : e.title || t('knowledge.open')
+                          }}</DouButton
+                        >
+                      </div>
+                    </DouCard>
+                  </DouCollapseItem>
+                  <DouCollapseItem
+                    v-if="recipients.length"
+                    value="share"
+                    :title="t('knowledge.share')"
+                  >
+                    <div v-for="p in recipients" :key="p.value" class="tools recipient">
+                      <DouText size="sm">{{ p.label }}</DouText>
+                      <DouSwitch
+                        :model-value="active.recipients.includes(p.value)"
+                        :disabled="saving"
+                        :aria-label="p.label"
+                        @update:model-value="update('share', p.value, $event)"
+                      />
+                    </div>
+                  </DouCollapseItem>
+                </DouCollapse>
                 <div class="tools actions">
                   <DouButton
                     v-if="active.source === 'memory' || active.source === 'instruction'"
@@ -481,16 +546,32 @@ async function source(k: Entry) {
   margin: 0;
 }
 .metadata {
-  margin-top: -6px;
+  margin-top: -2px;
   gap: 8px;
 }
-.source {
-  align-self: flex-start;
+.statement {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  padding: 4px 0 2px;
 }
-.detail .divider {
-  margin: 6px 0 0;
+.evidence + .evidence {
+  margin-top: 10px;
+}
+.evidence p {
+  margin: 0 0 6px;
+  white-space: pre-wrap;
+  line-height: 1.65;
+}
+.evidence .tools {
+  gap: 4px;
 }
 .recipient {
+  padding: 6px 0;
   justify-content: space-between;
   flex-wrap: nowrap;
 }
@@ -499,9 +580,9 @@ async function source(k: Entry) {
   justify-content: flex-end;
 }
 .entry-content {
+  color: var(--dou-color-text);
   display: grid;
   gap: 6px;
-  margin-top: 6px;
   white-space: pre-wrap;
   line-height: 1.7;
   font-size: 14px;
