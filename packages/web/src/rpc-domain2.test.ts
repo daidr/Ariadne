@@ -20,6 +20,8 @@ import {
   ResolveArtifactCommentThreadResponseSchema,
   SearchProjectRequestSchema,
   SearchProjectResponseSchema,
+  SendArtifactFeedbackRequestSchema,
+  SendArtifactFeedbackResponseSchema,
   UpdateProjectRequestSchema,
   UpdateProjectResponseSchema,
 } from '@ariadne/proto'
@@ -51,6 +53,34 @@ function protoResponse<Desc extends DescMessage>(
 }
 
 describe('Domain 2 ConnectRPC client (Projects, Plans, Artifacts, Issues)', () => {
+  it('sends the complete document answer snapshot with explicit feedback', async () => {
+    const answers = [
+      { id: 'store', selected: ['pg'], note: 'primary' },
+      { id: 'cache', selected: [], note: '' },
+    ]
+    const transport = createAriadneTransport({
+      baseUrl: 'http://ariadne.test/api/rpc',
+      getToken: () => 'tok',
+      fetch: async (_, init) => {
+        const body = init?.body
+        if (!(body instanceof Uint8Array || body instanceof ArrayBuffer))
+          throw new Error('missing request body')
+        const request = fromBinary(SendArtifactFeedbackRequestSchema, new Uint8Array(body))
+        expect(request.explicitSubmission).toBe(true)
+        expect(request.expectedAnswers).toMatchObject(answers)
+        expect(request.expectedSelection).toBeUndefined()
+        return protoResponse(SendArtifactFeedbackResponseSchema, {})
+      },
+    })
+    const result = await createDomain2Api(transport).sendArtifactFeedback(
+      'doc',
+      [],
+      { answers },
+      true,
+    )
+    expect(result.feedback).toBeNull()
+  })
+
   it('sends atomic UpdateProject RPC with combined settings, env, slots, mcp and autopilotPaused (D-4)', async () => {
     let capturedUrl = ''
     let capturedBody: Uint8Array | null = null

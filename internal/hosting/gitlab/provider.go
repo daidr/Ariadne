@@ -142,7 +142,7 @@ func Connect(settings Settings, options Options) (*Connection, error) {
 	repo := &sdk.RepoCapability{Remote: parsed.Path, WebURL: web, DefaultBranch: defaultBranch, IsPublic: func(ctx context.Context) (bool, error) {
 		project, err := metadata.Get(ctx)
 		return project.Visibility == nil || *project.Visibility != "private", err
-	}, Fetch: clone.Fetch, Push: clone.Push, Objects: clone.Objects(), PullRequest: api.MergeRequest, Checks: api.Checks, MergePullRequest: api.MergeMergeRequest, CheckLog: api.CheckLog}
+	}, Fetch: clone.Fetch, Push: clone.Push, Objects: clone.Objects(), PullRequest: api.MergeRequest, PullRequestDiscussion: api.PullRequestDiscussion, Checks: api.Checks, MergePullRequest: api.MergeMergeRequest, CheckLog: api.CheckLog}
 	repo.PullRequestFor = func(ctx context.Context, branch string) (*sdk.PullRequestInfo, error) {
 		project, err := metadata.Get(ctx)
 		if err != nil {

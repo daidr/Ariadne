@@ -431,6 +431,33 @@ func (api *API) Issue(ctx context.Context, number int) (sdk.IssueDetail, error) 
 	if err != nil {
 		return sdk.IssueDetail{}, err
 	}
+	return api.discussion(ctx, number, raw)
+}
+
+// GitHub exposes the PR description and conversation through the issue API.
+func (api *API) PullRequestDiscussion(ctx context.Context, number int) (sdk.IssueDetail, error) {
+	var raw rawIssue
+	if err := api.rest.Request(ctx, "GET", api.path+"/issues/"+strconv.Itoa(number), nil, &raw); err != nil {
+		return sdk.IssueDetail{}, err
+	}
+	if !raw.isPull() {
+		return sdk.IssueDetail{}, fmt.Errorf("#%d is not a pull request", number)
+	}
+	detail, err := api.discussion(ctx, number, raw)
+	if err != nil {
+		return detail, err
+	}
+	var comments []rawComment
+	if err := api.rest.Request(ctx, "GET", api.path+"/pulls/"+strconv.Itoa(number)+"/comments?sort=created&direction=desc&per_page=20", nil, &comments); err != nil {
+		return detail, err
+	}
+	for _, c := range comments {
+		detail.Recent = append(detail.Recent, c.info())
+	}
+	return detail, nil
+}
+
+func (api *API) discussion(ctx context.Context, number int, raw rawIssue) (sdk.IssueDetail, error) {
 	path := api.path + "/issues/" + strconv.Itoa(number)
 	pages := max(1, (raw.Comments+19)/20)
 	read := func(page int) ([]rawComment, error) {

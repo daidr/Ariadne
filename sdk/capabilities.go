@@ -180,18 +180,19 @@ type OpenPullRequest struct {
 	Draft  bool    `json:"draft,omitempty"`
 }
 type RepoCapability struct {
-	Remote, WebURL   string
-	DefaultBranch    func(context.Context) (string, error)
-	IsPublic         func(context.Context) (bool, error)
-	Fetch            func(context.Context) error
-	Push             func(context.Context, string) (string, error)
-	PullRequestFor   func(context.Context, string) (*PullRequestInfo, error)
-	PullRequest      func(context.Context, int) (PullRequestInfo, error)
-	OpenPullRequest  func(context.Context, OpenPullRequest) (PullRequestInfo, error)
-	Checks           func(context.Context, string) ([]CheckInfo, error)
-	MergePullRequest func(context.Context, int, string, string) (PullRequestMergeOutcome, error)
-	CheckLog         func(context.Context, string) (string, error)
-	Objects          *GitObjects
+	Remote, WebURL        string
+	DefaultBranch         func(context.Context) (string, error)
+	IsPublic              func(context.Context) (bool, error)
+	Fetch                 func(context.Context) error
+	Push                  func(context.Context, string) (string, error)
+	PullRequestFor        func(context.Context, string) (*PullRequestInfo, error)
+	PullRequest           func(context.Context, int) (PullRequestInfo, error)
+	PullRequestDiscussion func(context.Context, int) (IssueDetail, error)
+	OpenPullRequest       func(context.Context, OpenPullRequest) (PullRequestInfo, error)
+	Checks                func(context.Context, string) ([]CheckInfo, error)
+	MergePullRequest      func(context.Context, int, string, string) (PullRequestMergeOutcome, error)
+	CheckLog              func(context.Context, string) (string, error)
+	Objects               *GitObjects
 }
 type IssueSummary struct {
 	Number    int      `json:"number"`

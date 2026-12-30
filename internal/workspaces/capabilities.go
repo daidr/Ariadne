@@ -101,6 +101,13 @@ func (manager *Manager) repo(ctx context.Context, project string, selection ...s
 			}, selection...)
 		}
 	}
+	if raw.PullRequestDiscussion != nil {
+		proxy.PullRequestDiscussion = func(ctx context.Context, number int) (sdk.IssueDetail, error) {
+			return withRepo(ctx, manager, project, key, func(ctx context.Context, repo *sdk.RepoCapability) (sdk.IssueDetail, error) {
+				return repo.PullRequestDiscussion(ctx, number)
+			}, selection...)
+		}
+	}
 	if raw.OpenPullRequest != nil {
 		proxy.OpenPullRequest = func(ctx context.Context, input sdk.OpenPullRequest) (sdk.PullRequestInfo, error) {
 			return withRepo(ctx, manager, project, key, func(ctx context.Context, repo *sdk.RepoCapability) (sdk.PullRequestInfo, error) {

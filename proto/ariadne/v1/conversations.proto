@@ -28,6 +28,8 @@ service ConversationService {
   rpc CreateMemory(CreateMemoryRequest) returns (CreateMemoryResponse);
   rpc UpdateMemory(UpdateMemoryRequest) returns (UpdateMemoryResponse);
   rpc DeleteMemory(DeleteMemoryRequest) returns (DeleteMemoryResponse);
+  rpc ListKnowledge(ListKnowledgeRequest) returns (ListKnowledgeResponse);
+  rpc ChangeKnowledge(ChangeKnowledgeRequest) returns (ChangeKnowledgeResponse);
 }
 
 message ConversationTurn {
@@ -1038,6 +1040,59 @@ message DeleteMemoryRequest {
 }
 
 message DeleteMemoryResponse {}
+
+// Personal library, separate from the agent's project-scoped search tool.
+message ListKnowledgeRequest {
+  string project_id = 1;
+  string query = 2;
+  int64 before = 3 [jstype = JS_NUMBER];
+  bool preview = 4;
+  bool settings_only = 5;
+}
+
+message KnowledgeEvidence {
+  string source = 1;
+  string source_id = 2;
+  int64 version = 3 [jstype = JS_NUMBER];
+  string conversation = 4;
+  string title = 5;
+  string url = 6;
+  string quote = 7;
+}
+
+message KnowledgeEntry {
+  string project_id = 1;
+  string id = 2;
+  string title = 3;
+  string body = 4;
+  string topic = 5;
+  string source = 6;
+  string source_id = 7;
+  int64 source_version = 8 [jstype = JS_NUMBER];
+  string url = 9;
+  int64 revision = 10 [jstype = JS_NUMBER];
+  int64 updated_at = 11 [jstype = JS_NUMBER];
+  repeated string recipients = 12;
+  repeated KnowledgeEvidence evidence = 13;
+}
+
+message ListKnowledgeResponse {
+  repeated KnowledgeEntry items = 1;
+  repeated string enabled_projects = 2;
+}
+
+message ChangeKnowledgeRequest {
+  string project_id = 1;
+  string action = 2;
+  string id = 3;
+  string title = 4;
+  string body = 5;
+  string recipient = 6;
+  int64 revision = 7 [jstype = JS_NUMBER];
+  bool enabled = 8;
+}
+
+message ChangeKnowledgeResponse {}
 
 // Text selected from one earlier message, with an optional user annotation.
 message MessageExcerpt {

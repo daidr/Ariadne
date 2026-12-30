@@ -51,6 +51,21 @@ function onOpen(value: boolean) {
   open.value = value
 }
 
+const revealId = ref<string>()
+function revealDetached(id: string) {
+  const thread = props.comments.find((c) => c.id === id)
+  if (!thread || (!thread.resolved && props.anchored().has(id))) return false
+  revealId.value = id
+  onOpen(true)
+  return true
+}
+function revealHeader(el: unknown, id: string) {
+  if (id !== revealId.value || !(el instanceof HTMLElement)) return
+  revealId.value = undefined
+  el.scrollIntoView({ block: 'nearest' })
+}
+defineExpose({ revealDetached })
+
 function jump(id: string) {
   open.value = false
   emit('open', id)
@@ -106,7 +121,9 @@ function jump(id: string) {
                 <template v-if="!thread.resolved && !marked.has(thread.id)">
                   {{ t('artifact.commentGone') }}
                 </template>
-                {{ thread.quote || fallbackQuote }}
+                <span :ref="(el) => revealHeader(el, thread.id)">{{
+                  thread.quote || fallbackQuote
+                }}</span>
               </DouText>
             </template>
           </DouCommentThread>

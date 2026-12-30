@@ -418,7 +418,19 @@ func (api *API) Issue(ctx context.Context, number int) (sdk.IssueDetail, error) 
 	if err != nil {
 		return sdk.IssueDetail{}, err
 	}
-	path := api.path + "/issues/" + strconv.Itoa(number)
+	return api.discussion(ctx, api.path+"/issues/"+strconv.Itoa(number), api.issueURL(number), raw)
+}
+
+func (api *API) PullRequestDiscussion(ctx context.Context, number int) (sdk.IssueDetail, error) {
+	path := api.path + "/merge_requests/" + strconv.Itoa(number)
+	var raw rawIssue
+	if err := api.rest.Request(ctx, "GET", path, nil, &raw); err != nil {
+		return sdk.IssueDetail{}, err
+	}
+	return api.discussion(ctx, path, raw.URL, raw)
+}
+
+func (api *API) discussion(ctx context.Context, path, url string, raw rawIssue) (sdk.IssueDetail, error) {
 	notes := []rawNote{}
 	if raw.Comments != 0 {
 		if err := api.rest.Request(ctx, "GET", path+"/notes?sort=desc&order_by=created_at&per_page=100", nil, &notes); err != nil {
@@ -437,7 +449,7 @@ func (api *API) Issue(ctx context.Context, number int) (sdk.IssueDetail, error) 
 	slices.Reverse(recentNotes)
 	recent := []sdk.IssueComment{}
 	for _, note := range recentNotes {
-		recent = append(recent, note.info(api.issueURL(number)))
+		recent = append(recent, note.info(url))
 	}
 	return sdk.IssueDetail{IssueSummary: raw.info(), Body: raw.Description, CreatedAt: raw.CreatedAt, Recent: recent}, nil
 }

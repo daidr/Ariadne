@@ -163,6 +163,66 @@ CREATE TABLE issue_writes (
       written_seq INTEGER
     );
 
+CREATE TABLE knowledge_settings (
+      project_id TEXT PRIMARY KEY,
+      enabled_seq INTEGER NOT NULL
+    );
+
+-- Only material produced while the project opted in enters the extraction queue.
+CREATE TABLE knowledge_inputs (
+      project_id TEXT NOT NULL, key TEXT NOT NULL, seq INTEGER NOT NULL UNIQUE,
+      source TEXT NOT NULL, source_id TEXT NOT NULL, version INTEGER NOT NULL,
+      conversation TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL,
+      content TEXT NOT NULL, pending INTEGER NOT NULL, retry_at INTEGER NOT NULL DEFAULT 0,
+      failures INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (project_id, key)
+    );
+CREATE INDEX knowledge_pending ON knowledge_inputs (pending, retry_at, seq);
+CREATE INDEX knowledge_context ON knowledge_inputs (project_id, conversation, seq);
+-- All quotes in a single extraction support one another. A different
+-- extraction can independently support the same normalized conclusion.
+CREATE TABLE knowledge_evidence (
+      project_id TEXT NOT NULL, id TEXT NOT NULL, group_seq INTEGER NOT NULL,
+      seq INTEGER NOT NULL, quote TEXT NOT NULL,
+      PRIMARY KEY (project_id, id, group_seq, seq, quote)
+    );
+CREATE INDEX knowledge_by_source ON knowledge_evidence (project_id, seq);
+
+-- A source-local passage fingerprint survives re-sync without preserving text.
+CREATE TABLE knowledge_forgotten_quotes (
+      project_id TEXT NOT NULL, digest TEXT NOT NULL,
+      PRIMARY KEY (project_id, digest)
+    );
+
+-- Source identities are local to the owning project. A forgotten automatic
+-- source keeps only its key, so a later sync cannot recreate its contents.
+CREATE TABLE knowledge (
+      project_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      source TEXT NOT NULL,
+      source_id TEXT NOT NULL DEFAULT '',
+      source_version INTEGER NOT NULL DEFAULT 0,
+      search_text TEXT NOT NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      topic TEXT NOT NULL,
+      url TEXT NOT NULL DEFAULT '',
+      revision INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      forgotten INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (project_id, id)
+    );
+CREATE INDEX knowledge_recent ON knowledge (forgotten, revision DESC);
+CREATE INDEX knowledge_source ON knowledge (project_id, source, source_id);
+
+CREATE TABLE knowledge_shares (
+      project_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      recipient TEXT NOT NULL,
+      PRIMARY KEY (project_id, id, recipient)
+    );
+CREATE INDEX knowledge_recipient ON knowledge_shares (recipient, project_id, id);
+
 CREATE TABLE memories (
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,

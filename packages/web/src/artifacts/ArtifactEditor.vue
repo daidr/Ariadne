@@ -9,7 +9,17 @@ import type {
 } from '@ariadne/core'
 import type { FlowDocument } from '@dou-ui/flow'
 import type * as Y from 'yjs'
-import { DouButton, DouInput, DouPopover, DouText, DouTooltip, type CommentAction } from 'dou-ui'
+import { knowledgeVersion } from '../knowledge'
+import { BookOpenIcon } from '@dou-ui/icons'
+import {
+  toast,
+  DouButton,
+  DouInput,
+  DouPopover,
+  DouText,
+  DouTooltip,
+  type CommentAction,
+} from 'dou-ui'
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -78,6 +88,7 @@ import {
   type PrototypeTweaksSubmitOptions,
 } from './prototype-bridge'
 import { areTweakValuesEqual, type PrototypeTweakValues } from './prototype-tweaks'
+import { confirmRoomSync } from './confirm-sync'
 import { useSharedArtifact, type SharedArtifact } from './shared'
 
 /** `place` is where it is shown: in a tab on the right side, or full screen. */
@@ -102,9 +113,12 @@ const historyStatus = ref<'loading' | 'ready' | 'error'>('loading')
 const comments = ref<ArtifactCommentThreadView[]>([])
 /** The comment thread open in the text. */
 const activeComment = ref<string | null>(null)
+const pendingKnowledgeComment = ref<string>()
+const commentList = ref<InstanceType<typeof CommentList>>()
 const body = ref<{
   quotes?: () => Record<string, string>
   anchored?: () => Set<string>
+  commentReady?: boolean
   revealComment?: (id: string) => void
   markedPictures?: () => Promise<Blob[]>
   markHeard?: () => void
@@ -185,13 +199,16 @@ function show(next: ArtifactView) {
 
 let viewRequest = 0
 
-async function load(version?: number) {
+async function load(version?: number, sourceVersion?: number): Promise<void> {
   const request = ++viewRequest
   const baselineEpoch = askBaselineEpoch
   const id = props.id
   try {
     const detail = await api.getArtifact(id, { version, versions: version !== undefined })
     if (request !== viewRequest || id !== props.id) return
+    // Only the unversioned response carries the live document and board baselines.
+    if (sourceVersion !== undefined && sourceVersion !== detail.artifact.version)
+      return load(sourceVersion)
     if (version !== undefined) versions.value = detail.versions
     else if (baselineEpoch === askBaselineEpoch) {
       askBaseline.value =
@@ -219,17 +236,75 @@ async function refreshAskBaseline(id: string) {
   }
 }
 
-async function switchVersion(version?: number) {
+async function switchVersion(version?: number, sourceVersion?: number) {
   if (switchingVersion.value) return
   menu.value = null
   switchingVersion.value = true
   try {
-    await load(version)
+    await load(version, sourceVersion)
   } finally {
     switchingVersion.value = false
   }
 }
 
+const canFinalize = ref(false)
+watch([menu, () => props.id], async ([value, id], _, onCleanup) => {
+  canFinalize.value = false
+  if (value !== 'actions' || !artifact.value || viewingOld.value) return
+  let current = true
+  onCleanup(() => {
+    current = false
+  })
+  try {
+    const { enabledProjects } = await api.listKnowledge({ settingsOnly: true })
+    if (current && artifact.value?.id === id)
+      canFinalize.value = enabledProjects.includes(artifact.value.projectId)
+  } catch (error) {
+    if (current) report(error)
+  }
+})
+async function finalize() {
+  menu.value = null
+  const current = shared.value
+  if (
+    !canFinalize.value ||
+    saving.value ||
+    !artifact.value ||
+    viewingOld.value ||
+    !isSharedRoomLive(current)
+  )
+    return
+  const id = props.id
+  saving.value = true
+  let changed = false
+  const invalidate = () => {
+    changed = true
+  }
+  current.doc.on('update', invalidate)
+  try {
+    const synced = await confirmRoomSync(current)
+    if (id !== props.id || current !== shared.value || viewingOld.value) return
+    if (!synced || changed || !isSharedRoomLive(current)) {
+      report(t('knowledge.syncFailed'))
+      return
+    }
+    const saved = await save()
+    if (!saved || id !== props.id || current !== shared.value || viewingOld.value) return
+    if (changed || !isSharedRoomLive(current)) {
+      report(t('knowledge.syncFailed'))
+      return
+    }
+    saving.value = true
+    const { projectId, version } = saved
+    await api.changeKnowledge({ action: 'finalize', projectId, id, revision: version })
+    toast.success(t('knowledge.saved', { version }))
+  } catch (error) {
+    report(error)
+  } finally {
+    current.doc.off('update', invalidate)
+    saving.value = false
+  }
+}
 const historyRetryTick = ref(0)
 function retryHistory() {
   historyRetryTick.value++
@@ -415,6 +490,7 @@ watch(
     renaming.value = false
     menu.value = null
     activeComment.value = null
+    pendingKnowledgeComment.value = undefined
     comments.value = []
     versions.value = []
     latest.value = 0
@@ -425,7 +501,23 @@ watch(
     askBaseline.value = null
     askBaselineEpoch++
     clearSentRound()
-    void load()
+    if (knowledgeVersion.value?.id !== props.id) void load()
+  },
+  { immediate: true },
+)
+watch(
+  [knowledgeVersion, () => props.id],
+  async ([target, id]) => {
+    if (target?.id !== id) return
+    knowledgeVersion.value = null
+    pendingKnowledgeComment.value = undefined
+    await switchVersion(undefined, target.version)
+    if (
+      props.id === id &&
+      target.commentThread &&
+      comments.value.some((c) => c.id === target.commentThread)
+    )
+      pendingKnowledgeComment.value = target.commentThread
   },
   { immediate: true },
 )
@@ -942,7 +1034,7 @@ async function sendFeedback(options: SendFeedbackOptions = {}): Promise<boolean>
   // Both entry points send the whole board. Capture the user's view before the
   // prototype write, image uploads or a concurrent change in another tab.
   const selection = prototypeTweaks ? decisionSummary.value : decision
-  const expected = selection && {
+  const expectedBoard = selection && {
     optionIds: [...selection.selectedOptionIds],
     baseline: decision ? whiteboardBaseline.value : undefined,
   }
@@ -1030,6 +1122,12 @@ async function sendFeedback(options: SendFeedbackOptions = {}): Promise<boolean>
     } else if (explicit && isDocument && hasPendingDocumentAsks.value) {
       applied = runSilently(() => body.value?.applyRecommendedPicks?.() ?? 0)
     }
+    // Freeze the submitted answers before waiting for collaboration updates.
+    // Later edits belong to the next submission, including during a retry.
+    const asksAtSend = isDocument
+      ? (body.value?.currentAskSnapshot?.() ?? snapshotDocumentAsks(documentAsks.value))
+      : undefined
+    const expected = explicit && asksAtSend ? { answers: asksAtSend } : expectedBoard
     if (tweaksApplied || applied > 0) {
       await nextTick()
       await new Promise((resolve) => setTimeout(resolve, 120))
@@ -1038,10 +1136,6 @@ async function sendFeedback(options: SendFeedbackOptions = {}): Promise<boolean>
     const liveBeforeSend = isCurrentLiveArtifact()
     const previousHeard = activeBeforeSend ? body.value?.getHeard?.() : undefined
     const boardAtSend = activeBeforeSend ? body.value?.currentSnapshot?.() : undefined
-    const asksAtSend =
-      isDocument && activeBeforeSend
-        ? (body.value?.currentAskSnapshot?.() ?? snapshotDocumentAsks(documentAsks.value))
-        : undefined
     const mutationRoom = liveBeforeSend ? room : sendRoom
     const sentMutationSeq = mutationRoom?.mutations ?? 0
     if (liveBeforeSend) {
@@ -1071,7 +1165,7 @@ async function sendFeedback(options: SendFeedbackOptions = {}): Promise<boolean>
     )
     // Guard even comment-only sends against an earlier choice still in transit.
     const send = () =>
-      expected ? api.sendFeedback(id, images, false, expected) : api.sendFeedback(id, images)
+      api.sendFeedback(id, images, false, expected ?? undefined, explicit && !prototypeTweaks)
     let result = await send()
     // If the first flush raced WebSocket delivery, retry with the same selection.
     if (
@@ -1387,6 +1481,23 @@ const commentProps = computed(() =>
     : {},
 )
 
+// Wait for both the lazy editor and the live collaborative document. A
+// resolved thread or a removed anchor can still be read in the comment list.
+watch(
+  [
+    pendingKnowledgeComment,
+    body,
+    () => shared.value?.ready.value && body.value?.commentReady !== false,
+  ],
+  ([id, editor, ready]) => {
+    if (!id || !editor || !ready || viewingOld.value) return
+    pendingKnowledgeComment.value = undefined
+    if (artifact.value?.kind === 'document' && commentList.value?.revealDetached?.(id)) return
+    openComment(id)
+  },
+  { flush: 'post' },
+)
+
 function openComment(id: string) {
   body.value?.revealComment?.(id)
   activeComment.value = id
@@ -1533,9 +1644,9 @@ async function comment(
 
 async function save(
   input: { content?: string; title?: string; reason?: string } = {},
-): Promise<boolean> {
+): Promise<ArtifactView | null> {
   const current = artifact.value
-  if (!current) return false
+  if (!current) return null
   saving.value = true
   try {
     const detail = await api.saveArtifact(props.id, {
@@ -1547,18 +1658,18 @@ async function save(
       ...(body.value?.quotes ? { quotes: body.value.quotes() } : {}),
       includeVersions: false,
     })
-    if (props.id !== current.id) return false
+    if (props.id !== current.id) return null
     viewRequest++
     comments.value = detail.comments
     latest.value = detail.artifact.version
     show(detail.artifact)
-    return true
+    return detail.artifact
   } catch (error) {
     // The reason is written for the agent; the user gets a plain line.
     if (error instanceof ApiError && error.localized.key === 'error.artifactInvalid') {
       report(t('artifact.invalidSave'))
     } else report(error)
-    return false
+    return null
   } finally {
     saving.value = false
   }
@@ -1654,6 +1765,7 @@ async function rename() {
         </DouButton>
       </div>
       <CommentList
+        ref="commentList"
         v-if="artifact?.kind === 'document' && !viewingOld"
         :comments="comments"
         :kind="artifact.kind"
@@ -1704,6 +1816,17 @@ async function rename() {
           >
             <template #leading><HistoryIcon /></template>
             {{ t('artifact.versions') }}
+          </DouButton>
+          <DouButton
+            v-if="canFinalize && !historyOpen && !viewingOld"
+            block
+            variant="ghost"
+            size="sm"
+            class="artifact-menu-item"
+            :disabled="!isSharedRoomLive(shared)"
+            @click="finalize"
+          >
+            <template #leading><BookOpenIcon /></template>{{ t('knowledge.finalize') }}
           </DouButton>
         </template>
       </DouPopover>

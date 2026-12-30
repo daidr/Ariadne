@@ -26,6 +26,8 @@ import {
   DouTooltip,
 } from 'dou-ui'
 import { computed, ref, watch } from 'vue'
+import { knowledgeOpen } from '../knowledge'
+import { BookOpenIcon } from '@dou-ui/icons'
 import { t } from '../i18n'
 import { useSourceStatus } from '../source-status'
 import {
@@ -309,6 +311,10 @@ function handleOpenPulse() {
               <template v-if="isPulseActive" #suffix>
                 <CheckIcon class="logo-menu-check" aria-hidden="true" />
               </template>
+            </DouDropdownItem>
+            <DouDropdownItem value="knowledge" @click="knowledgeOpen = true">
+              <template #prefix><BookOpenIcon aria-hidden="true" /></template
+              >{{ t('knowledge.title') }}
             </DouDropdownItem>
             <DouDropdownItem
               value="usage"
