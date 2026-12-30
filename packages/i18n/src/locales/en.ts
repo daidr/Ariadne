@@ -450,7 +450,7 @@ export const en: Record<MessageKey, string> = {
   'knowledge.share': 'Share with projects',
   'knowledge.forget': 'Forget',
   'knowledge.forgetTitle': 'Remove this reference and revoke sharing?',
-  'knowledge.version': 'Open source · v{version}',
+  'knowledge.version': 'Open source (v{version})',
   'knowledge.open': 'View source',
   'knowledge.finalize': 'Finalize and save',
   'knowledge.saved': 'Saved version {version}',

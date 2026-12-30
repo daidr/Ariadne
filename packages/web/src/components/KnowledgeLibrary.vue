@@ -3,6 +3,7 @@ import { computed, ref, shallowRef, watch, nextTick, onUnmounted } from 'vue'
 import {
   DouButton,
   DouDialog,
+  DouDivider,
   DouEmpty,
   DouInput,
   DouMenu,
@@ -24,6 +25,7 @@ import '@dou-ui/mindmap/style.css'
 import { api } from '../api'
 import { t } from '../i18n'
 import {
+  entryKey,
   knowledgeOpen,
   knowledgeVersion,
   knowledgeTree,
@@ -60,12 +62,29 @@ const draft = ref('')
 const target = ref('')
 const entries = shallowRef<Entry[]>([])
 const enabled = shallowRef<string[]>([])
-const active = computed(() => entries.value.find((k) => k.id === selected.value))
+const active = computed(() => entries.value.find((k) => entryKey(k) === selected.value))
+const detail = computed(() => {
+  const k = active.value
+  if (!k) return { title: '', heading: '', body: '' }
+  // A note's derived title may be a truncated prefix. Keep the whole sentence intact.
+  const [line, ...rest] = k.body.split('\n')
+  if (k.body.startsWith(k.title) && k.source !== 'artifact') {
+    return line === k.title
+      ? { title: k.title, heading: '', body: rest.join('\n').trimStart() }
+      : { title: topicName(k.topic), heading: '', body: k.body }
+  }
+  const heading = k.source === 'artifact' && line?.match(/^#{1,6}\s+(.+)/)?.[1]?.trim()
+  return {
+    title: k.title,
+    heading: heading && heading !== k.title ? heading : '',
+    body: heading ? rest.join('\n').trimStart() : k.body,
+  }
+})
 const menu = computed(() =>
   entries.value.map((k) => ({
-    key: k.id,
+    key: entryKey(k),
     label: k.title,
-    description: [owner(k.projectId), topicName(k.topic), sourceName(k.source)].join(' · '),
+    description: [owner(k.projectId), topicName(k.topic), sourceName(k.source)].join(' / '),
   })),
 )
 const map = shallowRef<MindMapExpose>()
@@ -167,7 +186,7 @@ watch(collapsed, async (keys, previous) => {
   else if (keys.length === tree.value.children.length) map.value?.fitView()
 })
 function choose(key: string | number) {
-  if (!entries.value.some((k) => k.id === key)) return
+  if (!entries.value.some((k) => entryKey(k) === key)) return
   creating.value = false
   selected.value = String(key)
 }
@@ -297,9 +316,9 @@ async function source(k: Entry) {
         </template>
         <template #end>
           <section v-if="creating || active" class="detail">
-            <div class="tools">
-              <DouText weight="medium" class="query">{{
-                creating ? t('knowledge.add') : owner(active!.projectId)
+            <div class="tools detail-head">
+              <DouText as="h2" size="lg" weight="medium" class="query">{{
+                creating ? t('knowledge.add') : detail.title
               }}</DouText>
               <DouButton
                 size="sm"
@@ -330,17 +349,22 @@ async function source(k: Entry) {
               >
             </template>
             <template v-else-if="active">
-              <div class="tools">
-                <DouTag size="sm" tone="primary">{{ topicName(active.topic) }}</DouTag>
+              <div class="tools metadata">
+                <DouText size="sm" variant="secondary">{{ owner(active.projectId) }}</DouText>
+                <DouTag v-if="detail.title !== topicName(active.topic)" size="sm">{{
+                  topicName(active.topic)
+                }}</DouTag>
                 <DouTag size="sm">{{ sourceName(active.source) }}</DouTag>
                 <DouText v-if="active.updatedAt" size="sm" variant="secondary">{{
                   new Date(active.updatedAt).toLocaleDateString()
                 }}</DouText>
               </div>
-              <DouText v-if="!active.body.startsWith(active.title)" weight="medium">{{
-                active.title
-              }}</DouText>
-              <div v-if="active.body" class="entry-content">{{ active.body }}</div>
+              <div v-if="detail.heading || detail.body" class="entry-content">
+                <DouText v-if="detail.heading" as="h3" weight="medium">{{
+                  detail.heading
+                }}</DouText>
+                <div v-if="detail.body">{{ detail.body }}</div>
+              </div>
               <DouButton
                 v-if="preview"
                 :loading="saving"
@@ -352,22 +376,28 @@ async function source(k: Entry) {
                 <a v-if="linked" :href="linked" target="_blank" rel="noopener noreferrer">{{
                   t('knowledge.open')
                 }}</a>
-                <DouButton v-if="active.sourceVersion" variant="outline" @click="source(active)">{{
-                  t('knowledge.version', { version: active.sourceVersion })
-                }}</DouButton>
+                <DouButton
+                  v-if="active.sourceVersion"
+                  class="source"
+                  size="sm"
+                  variant="outline"
+                  @click="source(active)"
+                  >{{ t('knowledge.version', { version: active.sourceVersion }) }}</DouButton
+                >
+                <DouDivider v-if="recipients.length" class="divider" />
                 <DouText v-if="recipients.length" size="sm" variant="secondary">{{
                   t('knowledge.share')
                 }}</DouText>
-                <div v-for="p in recipients" :key="p.value" class="tools">
+                <div v-for="p in recipients" :key="p.value" class="tools recipient">
+                  <DouText size="sm">{{ p.label }}</DouText>
                   <DouSwitch
                     :model-value="active.recipients.includes(p.value)"
                     :disabled="saving"
                     :aria-label="p.label"
                     @update:model-value="update('share', p.value, $event)"
                   />
-                  <DouText size="sm">{{ p.label }}</DouText>
                 </div>
-                <div class="tools">
+                <div class="tools actions">
                   <DouButton
                     v-if="active.source === 'memory' || active.source === 'instruction'"
                     size="sm"
@@ -439,10 +469,39 @@ async function source(k: Entry) {
   box-sizing: border-box;
 }
 .detail {
-  padding: 4px 14px;
+  padding: 4px 4px 4px 20px;
   overflow-wrap: anywhere;
 }
+.detail-head {
+  align-items: flex-start;
+  flex-wrap: nowrap;
+}
+.detail h2,
+.detail h3 {
+  margin: 0;
+}
+.metadata {
+  margin-top: -6px;
+  gap: 8px;
+}
+.source {
+  align-self: flex-start;
+}
+.detail .divider {
+  margin: 6px 0 0;
+}
+.recipient {
+  justify-content: space-between;
+  flex-wrap: nowrap;
+}
+.actions {
+  margin-top: auto;
+  justify-content: flex-end;
+}
 .entry-content {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
   white-space: pre-wrap;
   line-height: 1.7;
   font-size: 14px;

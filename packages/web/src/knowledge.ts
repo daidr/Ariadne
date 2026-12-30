@@ -24,14 +24,19 @@ export function sourceName(key: string) {
   return source ? t(`knowledge.${source}`) : key
 }
 
+// The same issue or PR can be linked separately by more than one project.
+export function entryKey(item: Pick<Entry, 'projectId' | 'id'>) {
+  return `${item.projectId}/${item.id}`
+}
+
 export function knowledgeTree(
-  items: readonly Pick<Entry, 'id' | 'topic' | 'title'>[],
+  items: readonly Pick<Entry, 'projectId' | 'id' | 'topic' | 'title'>[],
   label: string,
 ) {
   const groups = new Map<string, { id: string; label: string }[]>()
   for (const item of items) {
     const rows = groups.get(item.topic) ?? []
-    rows.push({ id: item.id, label: item.title })
+    rows.push({ id: entryKey(item), label: item.title })
     groups.set(item.topic, rows)
   }
   return {

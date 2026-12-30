@@ -442,7 +442,7 @@ export const zhCN = {
   'knowledge.share': '共享给项目',
   'knowledge.forget': '遗忘',
   'knowledge.forgetTitle': '从知识库移除并撤回共享？',
-  'knowledge.version': '查看来源 · 版本 {version}',
+  'knowledge.version': '查看来源（版本 {version}）',
   'knowledge.open': '查看来源',
   'knowledge.finalize': '定稿并收录',
   'knowledge.saved': '已收录版本 {version}',
