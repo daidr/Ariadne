@@ -45,7 +45,7 @@ afterEach(async () => {
 })
 
 test('thumbnail reuse, LRU capacity, idle expiry, revision and theme invalidation', async () => {
-  expect(await boardThumbnail('oldest', 1, 'light')).toContain('data:image/svg+xml')
+  expect((await boardThumbnail('oldest', 1, 'light'))?.url).toContain('data:image/svg+xml')
   await boardThumbnail('oldest', 1, 'light')
   expect(api.getArtifact).toHaveBeenCalledTimes(1)
   for (let i = 0; i < THUMBNAIL_LIMIT; i++) await boardThumbnail(String(i), 1, 'light')
@@ -76,7 +76,7 @@ test('clearing thumbnails aborts in-flight work, drops queued jobs, and rejects 
   expect(vi.mocked(api.getArtifact).mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
   finish({ artifact: { content: '{"nodes":[{}]}' } } as never)
   const again = boardThumbnail('first', 1, 'light')
-  expect(await again).toContain('data:image/svg+xml')
+  expect((await again)?.url).toContain('data:image/svg+xml')
   expect(api.getArtifact).toHaveBeenCalledTimes(2)
 })
 
@@ -120,7 +120,7 @@ test('thumbnails fetch lightweight whiteboard payloads with bounded concurrency'
     resolvers.shift()!()
   }
   const results = await Promise.all(jobs)
-  expect(results.every((url) => url?.includes('data:image/svg+xml'))).toBe(true)
+  expect(results.every((picture) => picture?.url?.includes('data:image/svg+xml'))).toBe(true)
 })
 
 test('summaries deduplicate and batch, then release all results (including misses) on expiry or clear', async () => {

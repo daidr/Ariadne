@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import type { ArtifactSummary } from '@ariadne/core'
-import { DouMarkdown, DouSkeleton, DouText, useColorMode } from 'dou-ui'
+import { AppWindowIcon } from '@dou-ui/icons'
+import { DouMarkdown, DouSkeleton, DouSpace, DouText, useColorMode } from 'dou-ui'
 import { computed, ref, useTemplateRef, watch } from 'vue'
 import { COLOR_MODE_KEY } from '../color-mode'
-import { boardThumbnail, observeThumbnailVisibility } from './board-thumbnail'
+import { boardThumbnail, observeThumbnailVisibility, type BoardPicture } from './board-thumbnail'
 
 /**
  * A small picture of what an artifact holds, drawn from its stored preview: a document's
@@ -13,6 +14,7 @@ import { boardThumbnail, observeThumbnailVisibility } from './board-thumbnail'
 const props = withDefaults(
   defineProps<{
     artifact: ArtifactSummary
+    gallery?: boolean
     size?: 'default' | 'compact' | 'mini'
   }>(),
   { size: 'default' },
@@ -38,7 +40,27 @@ const minimapBoxes = computed(() =>
 
 // A whiteboard without a prototype cover image is upgraded lazily to a Flow SVG once near viewport.
 const thumb = useTemplateRef<HTMLElement>('thumb')
-const picture = ref<string | null>(null)
+const picture = ref<BoardPicture | null>(null)
+const failedImages = ref<string[]>([])
+const galleryImages = computed(() =>
+  props.gallery ? picture.value?.images.filter((src) => !failedImages.value.includes(src)) : null,
+)
+const prototypeTitles = computed(() => {
+  if (!props.gallery || !hasPrototype.value || !picture.value) return []
+  return picture.value.titles.length ? picture.value.titles : [props.artifact.title]
+})
+const boardStyle = computed(() => {
+  const frame = props.gallery && picture.value?.frame
+  if (!frame) return undefined
+  return {
+    '--board-width': `${frame.width}px`,
+    '--board-height': `${frame.height}px`,
+    '--board-x': `${frame.x}px`,
+    '--board-y': `${frame.y}px`,
+    '--centered-width': `${frame.centeredWidth}px`,
+    '--centered-height': `${frame.centeredHeight}px`,
+  }
+})
 const { resolved } = useColorMode({ storageKey: COLOR_MODE_KEY })
 const boardTarget = computed(() =>
   props.artifact.preview.kind === 'whiteboard' &&
@@ -55,6 +77,7 @@ watch(
   () => [props.artifact.id, props.artifact.updatedAt] as const,
   ([id], [prevId]) => {
     picture.value = null
+    failedImages.value = []
     coverFailed.value = false
     if (id !== prevId) {
       visible.value = noObserver()
@@ -91,9 +114,9 @@ watch(
     if (!target) return void (picture.value = null)
     if (!isVisible) return
     try {
-      const url = await boardThumbnail(...target)
+      const result = await boardThumbnail(...target)
       // A newer change may have asked for another picture meanwhile.
-      if (ask === asked) picture.value = url
+      if (ask === asked) picture.value = result
     } catch {
       if (ask === asked) picture.value = null
     }
@@ -115,7 +138,12 @@ const rows = computed(() =>
     :class="[
       `thumb-${preview.kind}`,
       `thumb-size-${size}`,
-      { 'thumb-prototype': hasPrototype, 'thumb-has-cover': Boolean(coverImage) },
+      {
+        'thumb-prototype': hasPrototype,
+        'thumb-has-cover': Boolean(coverImage),
+        'thumb-gallery': gallery && preview.kind !== 'dashboard' && !coverImage,
+        'thumb-gallery-board': gallery && preview.kind === 'whiteboard',
+      },
     ]"
     inert
     aria-hidden="true"
@@ -145,9 +173,36 @@ const rows = computed(() =>
         @error="coverFailed = true"
       />
 
+      <div v-else-if="galleryImages?.length" class="thumb-images">
+        <img
+          v-for="src in galleryImages"
+          :key="src"
+          :src="src"
+          alt=""
+          loading="lazy"
+          decoding="async"
+          @error="failedImages.push(src)"
+        />
+      </div>
+
+      <DouSpace
+        v-else-if="prototypeTitles.length"
+        direction="vertical"
+        :size="10"
+        block
+        class="thumb-titles"
+      >
+        <DouText v-for="title in prototypeTitles" :key="title" size="sm" weight="medium" truncate>
+          <AppWindowIcon />{{ title }}
+        </DouText>
+      </DouSpace>
+
       <img
-        v-else-if="preview.kind === 'whiteboard' && picture"
-        :src="picture"
+        v-else-if="
+          preview.kind === 'whiteboard' && picture?.url && !(gallery && picture.imagesOnly)
+        "
+        :src="picture.url"
+        :style="boardStyle"
         alt=""
         class="thumb-board"
       />
@@ -320,6 +375,125 @@ const rows = computed(() =>
   height: 100%;
   object-fit: contain;
   object-position: top center;
+}
+
+/* Only the gallery grid opts into the closer framing. */
+.thumb-gallery .thumb-sheet {
+  inset: 18px 6% -8px;
+  padding: 10px 12px;
+}
+
+.thumb-gallery .thumb-sheet-back {
+  inset: 12px 5% -8px 9%;
+}
+
+.thumb-gallery.thumb-size-compact .thumb-sheet {
+  inset: 14px 5% -6px;
+  padding: 9px 10px;
+}
+
+.thumb-gallery.thumb-size-compact .thumb-sheet-back {
+  inset: 9px 4% -6px 8%;
+}
+
+.thumb-gallery .thumb-page {
+  width: auto;
+  transform: none;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.thumb-gallery .thumb-page :deep(:is(h1, h2, h3, h4, h5, h6)) {
+  margin-block: 0 5px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.thumb-gallery .thumb-page :deep(p) {
+  margin-block: 0 4px;
+  line-height: 1.55;
+}
+
+.thumb-gallery .thumb-page :deep(:is(ol, ul)) {
+  margin-block: 0;
+  padding-inline-start: 1.5em;
+}
+
+.thumb-gallery .thumb-page :deep(:is(li, li p)) {
+  margin-block: 0;
+  line-height: 1.5;
+}
+
+.thumb-gallery-board .thumb-sheet {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.thumb-gallery.thumb-whiteboard .thumb-sheet:not(.thumb-sheet-back) {
+  bottom: -1px;
+  padding: 9px;
+}
+
+.thumb-gallery.thumb-whiteboard.thumb-size-compact .thumb-sheet:not(.thumb-sheet-back) {
+  padding-block: 4px;
+}
+
+/* Keep small diagrams centered. Once a dimension hits the zoom floor, crop
+   around the first node without panning past the far edge of the drawing. */
+.thumb-gallery .thumb-board {
+  --zoom: var(--gallery-board-zoom, 0.7);
+  --scaled-w: calc(var(--board-width, 0px) * var(--zoom));
+  --scaled-h: calc(var(--board-height, 0px) * var(--zoom));
+  /* Only oversized shapes and stickies need extra panning to keep their label in view. */
+  --pan-x: max(0px, (var(--centered-width, 0px) * var(--zoom) - 100%) / 2);
+  --pan-y: max(0px, (var(--centered-height, 0px) * var(--zoom) - 100%) / 2);
+  position: relative;
+  width: max(100%, var(--scaled-w));
+  height: max(100%, var(--scaled-h));
+  max-width: none;
+  object-position: center;
+  left: clamp(
+    min(0px, 100% - var(--scaled-w)),
+    -1 * var(--board-x, 0px) * var(--zoom) - var(--pan-x),
+    0px
+  );
+  top: clamp(
+    min(0px, 100% - var(--scaled-h)),
+    -1 * var(--board-y, 0px) * var(--zoom) - var(--pan-y),
+    0px
+  );
+}
+
+.thumb-gallery.thumb-size-compact .thumb-board {
+  --zoom: var(--gallery-board-zoom, 0.58);
+}
+
+.thumb-images {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  gap: 6px;
+}
+
+.thumb-images img {
+  flex: 1;
+  min-width: 0;
+  object-fit: cover;
+  object-position: top center;
+}
+
+.thumb-titles {
+  height: 100%;
+  justify-content: center;
+  padding: 10px 5px 0;
+}
+
+.thumb-titles svg {
+  margin-inline-end: 8px;
+  vertical-align: middle;
+  color: var(--thumb-ink);
+  width: 16px;
+  height: 16px;
 }
 
 .thumb-minimap {

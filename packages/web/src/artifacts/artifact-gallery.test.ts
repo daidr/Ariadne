@@ -17,6 +17,7 @@ import { douLocale, locale } from '../i18n'
 import * as store from '../store'
 import ArtifactGallery from './ArtifactGallery.vue'
 import ArtifactThumb from './ArtifactThumb.vue'
+import GalleryCard from './GalleryCard.vue'
 import GalleryQuickPreview from './GalleryQuickPreview.vue'
 import { clearBoardThumbnails } from './board-thumbnail'
 import { formatGalleryUpdater, groupGalleryItems, resolveGalleryTimeBucket } from './gallery-groups'
@@ -207,11 +208,153 @@ describe('gallery-groups helpers', () => {
   })
 })
 
+function mockBoard(nodes: object[], hasPrototype = false) {
+  vi.stubGlobal('IntersectionObserver', undefined)
+  const { artifact } = makeItem('gallery_board', { kind: 'whiteboard', hasPrototype })
+  vi.spyOn(api, 'getArtifact').mockResolvedValue({
+    artifact: { ...artifact, content: JSON.stringify({ version: 1, nodes, edges: [] }) },
+    versions: [],
+    comments: [],
+    nextVersionPageToken: '',
+    hasMoreVersions: false,
+    askBaseline: null,
+  })
+  return artifact
+}
+
 describe('ArtifactThumb prototype cover and minimap', () => {
   afterEach(() => {
     while (wrappers.length) wrappers.pop()!.unmount()
     clearBoardThumbnails()
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  test('applies closer framing to gallery grid cards only', async () => {
+    const wrapper = mount(GalleryCard, { props: { item: makeItem('doc') } })
+    wrappers.push(wrapper)
+    expect(wrapper.find('.thumb-gallery .thumb-page').text()).toContain('文档摘要正文')
+    await wrapper.setProps({ density: 'compact' })
+    expect(wrapper.find('.thumb-gallery.thumb-size-compact').exists()).toBe(true)
+    await wrapper.setProps({ viewMode: 'list' })
+    expect(wrapper.find('.thumb-gallery').exists()).toBe(false)
+    await wrapper.setProps({ viewMode: 'grid', item: makeItem('dashboard', { kind: 'dashboard' }) })
+    expect(wrapper.find('.thumb-gallery').exists()).toBe(false)
+  })
+
+  test('anchors the grid crop to the top row of a branching board, not its empty corner', async () => {
+    const artifact = mockBoard([
+      { type: 'group', x: -200, y: -120 },
+      { type: 'shape', x: -190, y: 400 },
+      { type: 'shape', x: 520, y: -80 },
+      { type: 'shape', x: 220, y: -80 },
+    ])
+    const { renderFlowSVG } = await import('@dou-ui/flow')
+    vi.mocked(renderFlowSVG).mockResolvedValueOnce('<svg viewBox="-200 -120 1000 680"></svg>')
+    const wrapper = mount(ArtifactThumb, { props: { artifact, gallery: true } })
+    wrappers.push(wrapper)
+    await vi.waitFor(() => expect(wrapper.find('.thumb-board').exists()).toBe(true))
+    const style = wrapper.get('.thumb-board').attributes('style')
+    expect(style).toContain('--board-x: 420px')
+    expect(style).toContain('--board-y: 40px')
+    expect(style).toContain('--board-width: 1000px')
+    await wrapper.setProps({ gallery: false })
+    expect(wrapper.get('.thumb-board').attributes('style') ?? '').not.toContain('--board-')
+  })
+
+  test('recovers the diagram and frames a drawable node after all linked images fail', async () => {
+    const artifact = mockBoard([
+      { type: 'image', x: -100, y: -80, data: { src: '/api/files/fil_missing' } },
+      { type: 'shape', x: 360, y: 420, width: 120, height: 60, data: { text: '提交' } },
+      { type: 'image', x: 480, y: 900, data: { src: '/api/files/fil_deleted' } },
+    ])
+    const { renderFlowSVG } = await import('@dou-ui/flow')
+    vi.mocked(renderFlowSVG).mockResolvedValueOnce('<svg viewBox="-100 -80 900 1200"></svg>')
+    const wrapper = mount(ArtifactThumb, { props: { artifact, gallery: true } })
+    wrappers.push(wrapper)
+    await vi.waitFor(() => expect(wrapper.findAll('.thumb-images img')).toHaveLength(2))
+    await wrapper.get('.thumb-images img').trigger('error')
+    expect(wrapper.find('.thumb-board').exists()).toBe(false)
+    await wrapper.get('.thumb-images img').trigger('error')
+    const style = wrapper.get('.thumb-board').attributes('style')
+    expect(style).toContain('--board-x: 460px')
+    expect(style).toContain('--board-y: 500px')
+    expect(wrapper.find('.thumb-minimap').exists()).toBe(false)
+    expect(api.getArtifact).toHaveBeenCalledTimes(1)
+  })
+
+  test.each([
+    ['sticky', 400, 400],
+    ['shape', 400, 400],
+    ['text', 0, 0],
+  ] as const)(
+    'accounts for the label alignment of an oversized %s',
+    async (type, width, height) => {
+      const artifact = mockBoard([
+        { type, x: 0, y: 0, width: 400, height: 400, data: { text: '第一行' } },
+      ])
+      const { renderFlowSVG } = await import('@dou-ui/flow')
+      vi.mocked(renderFlowSVG).mockResolvedValueOnce('<svg viewBox="0 0 400 400"></svg>')
+      const wrapper = mount(ArtifactThumb, { props: { artifact, gallery: true } })
+      wrappers.push(wrapper)
+      await vi.waitFor(() => expect(wrapper.find('.thumb-board').exists()).toBe(true))
+      const style = wrapper.get('.thumb-board').attributes('style')
+      expect(style).toContain(`--centered-width: ${width}px`)
+      expect(style).toContain(`--centered-height: ${height}px`)
+    },
+  )
+
+  test('shows two distinct project images, falls back on error and retries after revision', async () => {
+    const artifact = mockBoard(
+      [
+        'https://invalid.example/a',
+        '/api/files/fil_../x',
+        '/api/files/fil_a',
+        '/api/files/fil_a',
+        '/api/files/fil_b',
+        '/api/files/fil_c',
+      ].map((src) => ({ type: 'image', data: { src } })),
+    )
+    const wrapper = mount(ArtifactThumb, { props: { artifact, gallery: true } })
+    wrappers.push(wrapper)
+    const images = () => wrapper.findAll('.thumb-images img')
+    await vi.waitFor(() =>
+      expect(images().map((i) => i.attributes('src'))).toEqual([
+        '/api/files/fil_a',
+        '/api/files/fil_b',
+      ]),
+    )
+    await images()[0]!.trigger('error')
+    expect(images()).toHaveLength(1)
+    await images()[0]!.trigger('error')
+    expect(wrapper.find('.thumb-minimap').exists()).toBe(true)
+    await wrapper.setProps({ artifact: { ...artifact, updatedAt: artifact.updatedAt + 1 } })
+    await vi.waitFor(() => expect(images()).toHaveLength(2))
+    await wrapper.setProps({ gallery: false })
+    expect(images()).toHaveLength(0)
+    expect(wrapper.find('.thumb-board').exists()).toBe(true)
+  })
+
+  test('uses prototype and parent option names if a cover fails, even without a usable SVG', async () => {
+    const artifact = mockBoard(
+      [
+        { type: 'prototype', data: { title: '浏览' } },
+        { type: 'prototype', parent: 'option' },
+        { type: 'option', id: 'option', data: { title: '详情' } },
+        { type: 'prototype', data: { title: '其他' } },
+      ],
+      true,
+    )
+    if (artifact.preview.kind === 'whiteboard')
+      artifact.preview.previewImage = '/api/files/fil_missing'
+    const { renderFlowSVG } = await import('@dou-ui/flow')
+    vi.mocked(renderFlowSVG).mockRejectedValueOnce(new Error('export failed'))
+    const wrapper = mount(ArtifactThumb, { props: { artifact, gallery: true } })
+    wrappers.push(wrapper)
+    expect(api.getArtifact).not.toHaveBeenCalled()
+    await wrapper.get('.thumb-cover').trigger('error')
+    await vi.waitFor(() => expect(wrapper.find('.thumb-titles').text()).toBe('浏览详情'))
+    expect(wrapper.find('iframe').exists()).toBe(false)
   })
 
   test('renders prototype preview image directly without fetching full board content', async () => {
