@@ -1,5 +1,23 @@
 # 更新日志
 
+## 0.1.0-alpha.40 (2026-12-30)
+
+- 修复窄栏讨论串和 Diff 标题被挤掉的问题，优化文件名、设置与产物排版 (#355)
+- Merge pull request #353 from daidr/ariadne/836798f091c6
+- 支持在文档正文中直接插入项目图片 (#356)
+- 按来源识别已遗忘引文，分开记录提炼延期与失败次数
+- 发送前复核知识来源，按证据组处理撤回并修复重试、评论定位和用量统计
+- 按项目用 AI 提炼简短知识，核对并展示原文证据
+- 改善产物画廊的文档和画板缩略图可读性 (#354)
+- Validate document answer snapshots before confirming knowledge
+- 只收录用户新提交的结论，核验定稿同步并修复知识检索和指令恢复
+- 调整知识详情的排版与文案，按项目区分关联到同一来源的条目
+- Merge remote-tracking branch 'origin/master' into ariadne/836798f091c6
+- Merge pull request #351 from daidr/ariadne/836798f091c6
+- 按项目整理可溯源的知识，支持显式共享、记忆转换与原生思维导图
+- build(web): 升级 DouUI 至 0.1.0-alpha.41 并添加原生思维导图依赖
+- Merge pull request #350 from daidr/release/alpha
+
 ## 0.1.0-alpha.39 (2026-12-29)
 
 - 恢复协调器待办在对话中的位置，让每个委派与普通待办平级并独立展开 (#349)
