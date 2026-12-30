@@ -142,6 +142,7 @@ const rows = computed(() =>
         'thumb-prototype': hasPrototype,
         'thumb-has-cover': Boolean(coverImage),
         'thumb-gallery': gallery && preview.kind !== 'dashboard' && !coverImage,
+        'thumb-gallery-board': gallery && preview.kind === 'whiteboard',
       },
     ]"
     inert
@@ -421,6 +422,11 @@ const rows = computed(() =>
 .thumb-gallery .thumb-page :deep(:is(li, li p)) {
   margin-block: 0;
   line-height: 1.5;
+}
+
+.thumb-gallery-board .thumb-sheet {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
 }
 
 .thumb-gallery.thumb-whiteboard .thumb-sheet:not(.thumb-sheet-back) {
