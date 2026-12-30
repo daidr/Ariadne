@@ -266,6 +266,9 @@ func (store *Store) UpdateProjectEnv(project string, input any) ([]string, error
 func (store *Store) ForgetProject(project string) error {
 	return store.update(func(config Object) error {
 		delete(object(config["projectEnv"]), project)
+		for _, raw := range list(config["personalKnowledge"]) {
+			delete(object(object(raw)["recipients"]), project)
+		}
 		delete(object(config["sourceSecrets"]), project)
 		order := projectOrder(config)
 		if i := slices.Index(order.IDs, project); i >= 0 {

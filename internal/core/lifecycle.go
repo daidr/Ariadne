@@ -19,6 +19,7 @@ func (LifecycleProjection) Setup(ctx context.Context, tx *sql.Tx) error { return
 
 func (LifecycleProjection) Forget(ctx context.Context, tx *sql.Tx, projectID string) error {
 	for _, query := range []string{
+		"DELETE FROM knowledge_shares WHERE recipient = ?",
 		"DELETE FROM attention_waiters WHERE attention_id IN (SELECT id FROM attentions WHERE project_id = ?)",
 		"DELETE FROM used_approvals WHERE attention_id IN (SELECT id FROM attentions WHERE project_id = ?)",
 		"DELETE FROM artifact_comments WHERE artifact_id IN (SELECT id FROM artifacts WHERE project_id = ?)",
@@ -32,7 +33,7 @@ func (LifecycleProjection) Forget(ctx context.Context, tx *sql.Tx, projectID str
 		}
 	}
 	// Only the application's known tables are touched, preserving plugin tables.
-	for _, table := range []string{"artifacts", "artifact_shared", "attentions", "issue_writes", "project_delegations", "messages", "notices", "memories", "todos", "conversations", "plan_edges", "plan_node_issues", "plan_nodes", "plan_proposals", "plan_revisions", "pulse_markers", "pulse_spans", "usage_activity", "usage_turns", "reviews", "search_dirty", "search_docs", "transcript", "prompts", "thread_repo_baselines", "threads", "files"} {
+	for _, table := range []string{"artifacts", "artifact_shared", "attentions", "issue_writes", "project_delegations", "messages", "notices", "memories", "knowledge_settings", "knowledge", "knowledge_shares", "todos", "conversations", "plan_edges", "plan_node_issues", "plan_nodes", "plan_proposals", "plan_revisions", "pulse_markers", "pulse_spans", "usage_activity", "usage_turns", "reviews", "search_dirty", "search_docs", "transcript", "prompts", "thread_repo_baselines", "threads", "files"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE project_id = ?", projectID); err != nil {
 			return err
 		}

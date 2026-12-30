@@ -163,6 +163,40 @@ CREATE TABLE issue_writes (
       written_seq INTEGER
     );
 
+CREATE TABLE knowledge_settings (
+      project_id TEXT PRIMARY KEY,
+      enabled_seq INTEGER NOT NULL
+    );
+
+-- Source identities are local to the owning project. A forgotten automatic
+-- source keeps only its key, so a later sync cannot recreate its contents.
+CREATE TABLE knowledge (
+      project_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      source TEXT NOT NULL,
+      source_id TEXT NOT NULL DEFAULT '',
+      source_version INTEGER NOT NULL DEFAULT 0,
+      search_text TEXT NOT NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      topic TEXT NOT NULL,
+      url TEXT NOT NULL DEFAULT '',
+      revision INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      forgotten INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (project_id, id)
+    );
+CREATE INDEX knowledge_recent ON knowledge (forgotten, revision DESC);
+CREATE INDEX knowledge_source ON knowledge (project_id, source, source_id);
+
+CREATE TABLE knowledge_shares (
+      project_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      recipient TEXT NOT NULL,
+      PRIMARY KEY (project_id, id, recipient)
+    );
+CREATE INDEX knowledge_recipient ON knowledge_shares (recipient, project_id, id);
+
 CREATE TABLE memories (
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,

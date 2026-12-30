@@ -947,6 +947,41 @@ export const api = {
     const response = await updateClient.cancelRestart({}, signal ? { signal } : undefined)
     return fromProtoUpdateStatus(response.status)
   },
+  listKnowledge: async (
+    input: {
+      projectId?: string
+      query?: string
+      before?: number
+      preview?: boolean
+      settingsOnly?: boolean
+    } = {},
+  ) => {
+    const data = await conversationClient.listKnowledge({
+      ...input,
+      before: BigInt(input.before ?? 0),
+    })
+    return {
+      enabledProjects: data.enabledProjects,
+      items: data.items.map((entry) => ({
+        ...entry,
+        sourceVersion: Number(entry.sourceVersion),
+        revision: Number(entry.revision),
+        updatedAt: Number(entry.updatedAt),
+      })),
+    }
+  },
+  changeKnowledge: async (input: {
+    projectId: string
+    action: 'configure' | 'create' | 'convert' | 'restore' | 'share' | 'forget' | 'finalize'
+    id?: string
+    title?: string
+    body?: string
+    revision?: number
+    recipient?: string
+    enabled?: boolean
+  }): Promise<void> => {
+    await conversationClient.changeKnowledge({ ...input, revision: BigInt(input.revision ?? 0) })
+  },
   listMemories: async (projectId: string): Promise<{ memories: MemoryView[] }> => {
     const response = await conversationClient.listMemories({ projectId })
     return { memories: response.memories.map(fromProtoMemoryView) }

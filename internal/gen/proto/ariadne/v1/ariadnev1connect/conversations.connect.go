@@ -90,6 +90,12 @@ const (
 	// ConversationServiceDeleteMemoryProcedure is the fully-qualified name of the ConversationService's
 	// DeleteMemory RPC.
 	ConversationServiceDeleteMemoryProcedure = "/ariadne.v1.ConversationService/DeleteMemory"
+	// ConversationServiceListKnowledgeProcedure is the fully-qualified name of the
+	// ConversationService's ListKnowledge RPC.
+	ConversationServiceListKnowledgeProcedure = "/ariadne.v1.ConversationService/ListKnowledge"
+	// ConversationServiceChangeKnowledgeProcedure is the fully-qualified name of the
+	// ConversationService's ChangeKnowledge RPC.
+	ConversationServiceChangeKnowledgeProcedure = "/ariadne.v1.ConversationService/ChangeKnowledge"
 )
 
 // ConversationServiceClient is a client for the ariadne.v1.ConversationService service.
@@ -113,6 +119,8 @@ type ConversationServiceClient interface {
 	CreateMemory(context.Context, *connect.Request[v1.CreateMemoryRequest]) (*connect.Response[v1.CreateMemoryResponse], error)
 	UpdateMemory(context.Context, *connect.Request[v1.UpdateMemoryRequest]) (*connect.Response[v1.UpdateMemoryResponse], error)
 	DeleteMemory(context.Context, *connect.Request[v1.DeleteMemoryRequest]) (*connect.Response[v1.DeleteMemoryResponse], error)
+	ListKnowledge(context.Context, *connect.Request[v1.ListKnowledgeRequest]) (*connect.Response[v1.ListKnowledgeResponse], error)
+	ChangeKnowledge(context.Context, *connect.Request[v1.ChangeKnowledgeRequest]) (*connect.Response[v1.ChangeKnowledgeResponse], error)
 }
 
 // NewConversationServiceClient constructs a client for the ariadne.v1.ConversationService service.
@@ -240,6 +248,18 @@ func NewConversationServiceClient(httpClient connect.HTTPClient, baseURL string,
 			connect.WithSchema(conversationServiceMethods.ByName("DeleteMemory")),
 			connect.WithClientOptions(opts...),
 		),
+		listKnowledge: connect.NewClient[v1.ListKnowledgeRequest, v1.ListKnowledgeResponse](
+			httpClient,
+			baseURL+ConversationServiceListKnowledgeProcedure,
+			connect.WithSchema(conversationServiceMethods.ByName("ListKnowledge")),
+			connect.WithClientOptions(opts...),
+		),
+		changeKnowledge: connect.NewClient[v1.ChangeKnowledgeRequest, v1.ChangeKnowledgeResponse](
+			httpClient,
+			baseURL+ConversationServiceChangeKnowledgeProcedure,
+			connect.WithSchema(conversationServiceMethods.ByName("ChangeKnowledge")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -264,6 +284,8 @@ type conversationServiceClient struct {
 	createMemory          *connect.Client[v1.CreateMemoryRequest, v1.CreateMemoryResponse]
 	updateMemory          *connect.Client[v1.UpdateMemoryRequest, v1.UpdateMemoryResponse]
 	deleteMemory          *connect.Client[v1.DeleteMemoryRequest, v1.DeleteMemoryResponse]
+	listKnowledge         *connect.Client[v1.ListKnowledgeRequest, v1.ListKnowledgeResponse]
+	changeKnowledge       *connect.Client[v1.ChangeKnowledgeRequest, v1.ChangeKnowledgeResponse]
 }
 
 // GetConversation calls ariadne.v1.ConversationService.GetConversation.
@@ -361,6 +383,16 @@ func (c *conversationServiceClient) DeleteMemory(ctx context.Context, req *conne
 	return c.deleteMemory.CallUnary(ctx, req)
 }
 
+// ListKnowledge calls ariadne.v1.ConversationService.ListKnowledge.
+func (c *conversationServiceClient) ListKnowledge(ctx context.Context, req *connect.Request[v1.ListKnowledgeRequest]) (*connect.Response[v1.ListKnowledgeResponse], error) {
+	return c.listKnowledge.CallUnary(ctx, req)
+}
+
+// ChangeKnowledge calls ariadne.v1.ConversationService.ChangeKnowledge.
+func (c *conversationServiceClient) ChangeKnowledge(ctx context.Context, req *connect.Request[v1.ChangeKnowledgeRequest]) (*connect.Response[v1.ChangeKnowledgeResponse], error) {
+	return c.changeKnowledge.CallUnary(ctx, req)
+}
+
 // ConversationServiceHandler is an implementation of the ariadne.v1.ConversationService service.
 type ConversationServiceHandler interface {
 	GetConversation(context.Context, *connect.Request[v1.GetConversationRequest]) (*connect.Response[v1.GetConversationResponse], error)
@@ -382,6 +414,8 @@ type ConversationServiceHandler interface {
 	CreateMemory(context.Context, *connect.Request[v1.CreateMemoryRequest]) (*connect.Response[v1.CreateMemoryResponse], error)
 	UpdateMemory(context.Context, *connect.Request[v1.UpdateMemoryRequest]) (*connect.Response[v1.UpdateMemoryResponse], error)
 	DeleteMemory(context.Context, *connect.Request[v1.DeleteMemoryRequest]) (*connect.Response[v1.DeleteMemoryResponse], error)
+	ListKnowledge(context.Context, *connect.Request[v1.ListKnowledgeRequest]) (*connect.Response[v1.ListKnowledgeResponse], error)
+	ChangeKnowledge(context.Context, *connect.Request[v1.ChangeKnowledgeRequest]) (*connect.Response[v1.ChangeKnowledgeResponse], error)
 }
 
 // NewConversationServiceHandler builds an HTTP handler from the service implementation. It returns
@@ -505,6 +539,18 @@ func NewConversationServiceHandler(svc ConversationServiceHandler, opts ...conne
 		connect.WithSchema(conversationServiceMethods.ByName("DeleteMemory")),
 		connect.WithHandlerOptions(opts...),
 	)
+	conversationServiceListKnowledgeHandler := connect.NewUnaryHandler(
+		ConversationServiceListKnowledgeProcedure,
+		svc.ListKnowledge,
+		connect.WithSchema(conversationServiceMethods.ByName("ListKnowledge")),
+		connect.WithHandlerOptions(opts...),
+	)
+	conversationServiceChangeKnowledgeHandler := connect.NewUnaryHandler(
+		ConversationServiceChangeKnowledgeProcedure,
+		svc.ChangeKnowledge,
+		connect.WithSchema(conversationServiceMethods.ByName("ChangeKnowledge")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/ariadne.v1.ConversationService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case ConversationServiceGetConversationProcedure:
@@ -545,6 +591,10 @@ func NewConversationServiceHandler(svc ConversationServiceHandler, opts ...conne
 			conversationServiceUpdateMemoryHandler.ServeHTTP(w, r)
 		case ConversationServiceDeleteMemoryProcedure:
 			conversationServiceDeleteMemoryHandler.ServeHTTP(w, r)
+		case ConversationServiceListKnowledgeProcedure:
+			conversationServiceListKnowledgeHandler.ServeHTTP(w, r)
+		case ConversationServiceChangeKnowledgeProcedure:
+			conversationServiceChangeKnowledgeHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -628,4 +678,12 @@ func (UnimplementedConversationServiceHandler) UpdateMemory(context.Context, *co
 
 func (UnimplementedConversationServiceHandler) DeleteMemory(context.Context, *connect.Request[v1.DeleteMemoryRequest]) (*connect.Response[v1.DeleteMemoryResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ariadne.v1.ConversationService.DeleteMemory is not implemented"))
+}
+
+func (UnimplementedConversationServiceHandler) ListKnowledge(context.Context, *connect.Request[v1.ListKnowledgeRequest]) (*connect.Response[v1.ListKnowledgeResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ariadne.v1.ConversationService.ListKnowledge is not implemented"))
+}
+
+func (UnimplementedConversationServiceHandler) ChangeKnowledge(context.Context, *connect.Request[v1.ChangeKnowledgeRequest]) (*connect.Response[v1.ChangeKnowledgeResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ariadne.v1.ConversationService.ChangeKnowledge is not implemented"))
 }

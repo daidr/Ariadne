@@ -15,7 +15,7 @@ import (
 	"github.com/daidr/Ariadne/internal/schema"
 )
 
-var projectionTables = []string{"projects", "threads", "thread_repo_baselines", "attentions", "attention_waiters", "messages", "todos", "memories", "notices", "conversations", "transcript", "plan_nodes", "plan_edges", "plan_revisions", "plan_proposals", "plan_node_issues", "issue_writes", "project_delegations", "used_approvals", "artifacts", "artifact_versions", "artifact_comments", "artifact_feedback", "reviews", "prompts", "search_dirty", "search_docs", "search_text", "pulse_spans", "pulse_markers", "usage_tool_calls", "usage_turns", "usage_activity"}
+var projectionTables = []string{"projects", "threads", "thread_repo_baselines", "attentions", "attention_waiters", "messages", "todos", "memories", "knowledge_settings", "knowledge", "knowledge_shares", "notices", "conversations", "transcript", "plan_nodes", "plan_edges", "plan_revisions", "plan_proposals", "plan_node_issues", "issue_writes", "project_delegations", "used_approvals", "artifacts", "artifact_versions", "artifact_comments", "artifact_feedback", "reviews", "prompts", "search_dirty", "search_docs", "search_text", "pulse_spans", "pulse_markers", "usage_tool_calls", "usage_turns", "usage_activity"}
 
 // DomainProjection preserves the dependency order of the original projections.
 type DomainProjection struct {
@@ -275,6 +275,7 @@ func (DomainProjection) Apply(ctx context.Context, tx *sql.Tx, e eventstore.Even
 	usageEvent(w, e, d)
 	planEvent(w, e, d)
 	artifactEvent(w, e, d)
+	knowledgeEvent(w, e, d, beforePR)
 	reviewEvent(w, e, d)
 	searchEvent(w, e, d)
 	transcriptEvent(w, e, d)

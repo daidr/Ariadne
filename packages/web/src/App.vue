@@ -44,6 +44,7 @@ import {
 } from './push'
 import { COLOR_MODE_KEY, watchThemeColor } from './color-mode'
 import { sheetOpen, useShortcuts } from './shortcuts'
+import { knowledgeOpen } from './knowledge'
 import { openSettingsKey } from './open-settings'
 import { useSidebarLayout } from './sidebar-layout'
 import { foldLayoutKey, usePwaEnvironment } from './pwa'
@@ -201,6 +202,7 @@ const UsageView = defineAsyncView(() => import('./usage/UsageView.vue'))
 
 // Modal dialogs and secondary overlays are loaded lazily on first use.
 const DuoSafeAreaRail = defineAsyncComponent(() => import('./components/DuoSafeAreaRail.vue'))
+const KnowledgeLibrary = defineAsyncComponent(() => import('./components/KnowledgeLibrary.vue'))
 const ModelSettings = defineAsyncComponent(() => import('./components/ModelSettings.vue'))
 const ProjectSettings = defineAsyncComponent(() => import('./components/ProjectSettings.vue'))
 const PluginConfigDialog = defineAsyncComponent(() => import('./components/PluginConfigDialog.vue'))
@@ -407,6 +409,7 @@ onScopeDispose(
     />
     <template v-if="!unauthorized">
       <ProjectSearch />
+      <KnowledgeLibrary v-if="knowledgeOpen" />
       <ModelSettings
         v-if="settingsMounted"
         v-model:open="settingsOpen"

@@ -260,6 +260,9 @@ func Normalize(stored Object) Object {
 	}
 	config["input"] = Object{"submitOn": submit, "snippets": storedSnippets(input["snippets"]), "keys": keys}
 	config["instructions"] = text(stored["instructions"])
+	if rows := list(stored["personalKnowledge"]); len(rows) > 0 {
+		config["personalKnowledge"] = rows
+	}
 	commands := object(stored["commands"])
 	rules := DefaultRules()
 	if value, exists := commands["rules"]; exists {

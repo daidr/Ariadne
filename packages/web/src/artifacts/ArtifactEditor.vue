@@ -9,7 +9,17 @@ import type {
 } from '@ariadne/core'
 import type { FlowDocument } from '@dou-ui/flow'
 import type * as Y from 'yjs'
-import { DouButton, DouInput, DouPopover, DouText, DouTooltip, type CommentAction } from 'dou-ui'
+import { knowledgeVersion } from '../knowledge'
+import { BookOpenIcon } from '@dou-ui/icons'
+import {
+  toast,
+  DouButton,
+  DouInput,
+  DouPopover,
+  DouText,
+  DouTooltip,
+  type CommentAction,
+} from 'dou-ui'
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -230,6 +240,36 @@ async function switchVersion(version?: number) {
   }
 }
 
+const canFinalize = ref(false)
+watch([menu, () => props.id], async ([value, id], _, onCleanup) => {
+  canFinalize.value = false
+  if (value !== 'actions' || !artifact.value || viewingOld.value) return
+  let current = true
+  onCleanup(() => {
+    current = false
+  })
+  try {
+    const { enabledProjects } = await api.listKnowledge({ settingsOnly: true })
+    if (current && artifact.value?.id === id)
+      canFinalize.value = enabledProjects.includes(artifact.value.projectId)
+  } catch (error) {
+    if (current) report(error)
+  }
+})
+async function finalize() {
+  menu.value = null
+  if (!canFinalize.value || !artifact.value || viewingOld.value || !isSharedRoomLive(shared.value))
+    return
+  const id = props.id
+  if (!(await save()) || id !== props.id || !artifact.value) return
+  const { projectId, version } = artifact.value
+  try {
+    await api.changeKnowledge({ action: 'finalize', projectId, id, revision: version })
+    toast.success(t('knowledge.saved', { version }))
+  } catch (error) {
+    report(error)
+  }
+}
 const historyRetryTick = ref(0)
 function retryHistory() {
   historyRetryTick.value++
@@ -426,6 +466,15 @@ watch(
     askBaselineEpoch++
     clearSentRound()
     void load()
+  },
+  { immediate: true },
+)
+watch(
+  [knowledgeVersion, () => props.id],
+  ([target, id]) => {
+    if (target?.id !== id) return
+    knowledgeVersion.value = null
+    void switchVersion(target.version)
   },
   { immediate: true },
 )
@@ -1704,6 +1753,17 @@ async function rename() {
           >
             <template #leading><HistoryIcon /></template>
             {{ t('artifact.versions') }}
+          </DouButton>
+          <DouButton
+            v-if="canFinalize && !historyOpen && !viewingOld"
+            block
+            variant="ghost"
+            size="sm"
+            class="artifact-menu-item"
+            :disabled="!isSharedRoomLive(shared)"
+            @click="finalize"
+          >
+            <template #leading><BookOpenIcon /></template>{{ t('knowledge.finalize') }}
           </DouButton>
         </template>
       </DouPopover>

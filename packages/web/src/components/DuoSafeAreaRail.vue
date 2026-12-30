@@ -17,6 +17,8 @@ import {
 } from '@dou-ui/icons'
 import { DouBadge, DouButton, DouDivider } from 'dou-ui'
 import { computed, useTemplateRef, watch } from 'vue'
+import { knowledgeOpen } from '../knowledge'
+import { BookOpenIcon } from '@dou-ui/icons'
 import { t } from '../i18n'
 import { resolveDuoBackAction } from '../pwa'
 import {
@@ -180,6 +182,10 @@ function handleProjectSettings() {
   openProjectSettings()
 }
 
+function openLibrary() {
+  menuOpen.value = false
+  knowledgeOpen.value = true
+}
 function handleSettings() {
   menuOpen.value = false
   emit('openSettings')
@@ -350,6 +356,17 @@ watch(
                 <FolderCogIcon aria-hidden="true" />
               </template>
               <span class="duo-rail-menu-label">{{ t('projectSettings.open') }}</span>
+            </DouButton>
+            <DouButton
+              variant="ghost"
+              size="sm"
+              class="duo-rail-menu-item"
+              role="menuitem"
+              tabindex="-1"
+              @click="openLibrary"
+            >
+              <template #leading><BookOpenIcon aria-hidden="true" /></template
+              ><span class="duo-rail-menu-label">{{ t('knowledge.title') }}</span>
             </DouButton>
             <DouButton
               variant="ghost"

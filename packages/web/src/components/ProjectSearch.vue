@@ -47,6 +47,8 @@ import {
   state,
   threadsById,
 } from '../store'
+import { knowledgeOpen } from '../knowledge'
+import { BookOpenIcon } from '@dou-ui/icons'
 import { openSettingsKey } from '../open-settings'
 import { sheetOpen } from '../shortcuts'
 import StageIcon from './StageIcon.vue'
@@ -196,6 +198,16 @@ const actions = computed(() => {
     ],
     ['newProject', { label: t('nav.newProject'), icon: PlusIcon, run: startNewProject }],
     ...own,
+    [
+      'knowledge',
+      {
+        label: t('knowledge.title'),
+        icon: BookOpenIcon,
+        run: () => {
+          knowledgeOpen.value = true
+        },
+      },
+    ],
     ['settings', { label: t('settings.open'), icon: SettingsIcon, run: () => openSettings() }],
     [
       'theme',
