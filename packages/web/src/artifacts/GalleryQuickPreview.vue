@@ -32,6 +32,7 @@ import { openProjectArtifact, openProjectThread } from '../store'
 import ArtifactThumb from './ArtifactThumb.vue'
 import { formatGalleryTime, formatGalleryUpdater } from './gallery-groups'
 import { kindIcon } from './kinds'
+import { isValidPrototypeSrc } from './prototype-tweaks'
 
 const props = defineProps<{
   item: GalleryArtifactSummary | null
@@ -126,6 +127,10 @@ const updaterLabel = computed(() =>
     : '',
 )
 
+// Document blocks store attachment URLs, while chat Markdown uses file: IDs.
+const previewUrl: typeof sanitizeUrl = (url, kind) =>
+  kind === 'image' && isValidPrototypeSrc(url) ? url : sanitizeUrl(url, kind)
+
 /** Render a bounded read-only Markdown excerpt inside quick view for crisp scrolling. */
 const documentMarkdown = computed(() => {
   if (artifact.value?.kind !== 'document') return ''
@@ -133,6 +138,12 @@ const documentMarkdown = computed(() => {
     detail.value?.content ?? (preview.value?.kind === 'document' ? preview.value.lead : '')
   const trimmed = content
     .replace(/^```(?:ask|ref|dou-whiteboard)\r?\n[\s\S]*?^```[ \t]*$/gm, '')
+    // The editor stores resized images as figures. Keep the preview Markdown-only
+    // and pass project attachments through the same URL policy as other images.
+    .replace(
+      /^<figure(?: style="width: [\d.]+%")?><img src="\/api\/files\/(fil_[\w-]+)" alt="[^"\n]*" title="[^"\n]*"><\/figure>$/gm,
+      '![](file:$1)',
+    )
     .trim()
   if (trimmed.length <= 4500) return trimmed
   return `${trimmed.slice(0, 4500)}\n\n…`
@@ -268,7 +279,7 @@ function openMarkdownInnerLink(href: string, event: MouseEvent) {
         </div>
         <DouAlert v-else-if="loadError" tone="danger" :title="t('gallery.quickView.loadError')" />
         <div v-else-if="artifact.kind === 'document' && documentMarkdown" class="quick-markdown">
-          <DouMarkdown :content="documentMarkdown" link-target="_blank" :sanitize-url="sanitizeUrl">
+          <DouMarkdown :content="documentMarkdown" link-target="_blank" :sanitize-url="previewUrl">
             <template #link="{ href, title, external, children }">
               <DouLink
                 v-if="innerLink(href)"
@@ -493,7 +504,7 @@ function openMarkdownInnerLink(href: string, event: MouseEvent) {
         </div>
         <DouAlert v-else-if="loadError" tone="danger" :title="t('gallery.quickView.loadError')" />
         <div v-else-if="artifact.kind === 'document' && documentMarkdown" class="quick-markdown">
-          <DouMarkdown :content="documentMarkdown" link-target="_blank" :sanitize-url="sanitizeUrl">
+          <DouMarkdown :content="documentMarkdown" link-target="_blank" :sanitize-url="previewUrl">
             <template #link="{ href, title, external, children }">
               <DouLink
                 v-if="innerLink(href)"

@@ -2,9 +2,26 @@ package core
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestDocumentImagePreviewKeepsCaptionWithoutMarkup(t *testing.T) {
+	t.Parallel()
+	content := `前文
+
+<figure style="width: 80%"><img src="/api/files/fil_sized" alt="" title="北岸观景台"></figure>
+
+后文`
+	preview := artifactPreview("document", content).(object)
+	for _, field := range []string{"lead", "excerpt"} {
+		value := preview.str(field)
+		if strings.Contains(value, "<figure") || strings.Contains(value, "fil_sized") || !strings.Contains(value, "北岸观景台") {
+			t.Errorf("%s: %q", field, value)
+		}
+	}
+}
 
 func TestGalleryNodeTitleIsScopedToProject(t *testing.T) {
 	t.Parallel()

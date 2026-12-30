@@ -247,6 +247,7 @@ func TestToolSchemasDocumentPlanSequencingAndReviewEnums(t *testing.T) {
 	reportTool := findTool(threadTools, "report")
 	createDocument := findTool(threadTools, "create_document")
 	if !strings.Contains(createDocument.spec.Description, "Documents do not render Mermaid") ||
+		!strings.Contains(createDocument.spec.Description, `![alt](/api/files/fil_... "caption")`) ||
 		!strings.Contains(createDocument.spec.Description, "whiteboard code fence") ||
 		!strings.Contains(createDocument.spec.Description, `direction: "down"|"right"`) ||
 		!strings.Contains(createDocument.spec.Description, `route: "curve"|"elbow"|"straight"`) ||
@@ -268,6 +269,7 @@ func TestToolSchemasDocumentPlanSequencingAndReviewEnums(t *testing.T) {
 	}
 	updateDocument := findTool(threadTools, "update_document")
 	if !strings.Contains(updateDocument.spec.Description, "Documents do not render Mermaid") ||
+		!strings.Contains(updateDocument.spec.Description, `![alt](/api/files/fil_... "caption")`) ||
 		!strings.Contains(updateDocument.spec.Description, "whiteboard code fence") ||
 		!strings.Contains(updateDocument.spec.Description, `direction "down"|"right"`) ||
 		!strings.Contains(updateDocument.spec.Description, "relayout: true") ||

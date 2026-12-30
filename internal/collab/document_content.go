@@ -2,7 +2,6 @@ package collab
 
 import (
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -564,11 +563,4 @@ func writeDocumentBlock(node *crdt.YMap, old, next documentBlock) {
 		return
 	}
 	writeDocumentText(text, next.inline)
-}
-
-func ValidateDocument(markdown string) error {
-	if _, err := parseMarkdown(markdown); err != nil {
-		return fmt.Errorf("document: %w", err)
-	}
-	return nil
 }

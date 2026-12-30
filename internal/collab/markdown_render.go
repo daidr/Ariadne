@@ -31,15 +31,32 @@ var documentColor = regexp.MustCompile(`^(gray|grey|brown|orange|yellow|green|bl
 var escapedMarkdown = regexp.MustCompile(`[\\\x60*_\[\]<>~|]|&(?:#?\w+;)`)
 var initialMarkdown = regexp.MustCompile(`^(\s*)(#{1,6}(?:\s|$)|(?:[-+]|[-=]+)(?:\s|$)|\d+[.)](?:\s|$))`)
 
-func safeDocumentHref(href string) bool {
-	stripped := strings.Map(func(r rune) rune {
+func stripURLSpace(href string) string {
+	return strings.Map(func(r rune) rune {
 		if r <= ' ' {
 			return -1
 		}
 		return r
 	}, href)
+}
+
+func safeDocumentHref(href string) bool {
+	stripped := stripURLSpace(href)
 	scheme := strings.ToLower(documentScheme.FindString(stripped))
 	return stripped != "" && (scheme == "" || scheme == "http:" || scheme == "https:" || scheme == "mailto:" || scheme == "tel:")
+}
+
+// Match DouEditor's isSafeImageSrc. The agent additionally checks project ownership.
+func safeDocumentImage(src string) bool {
+	value := stripURLSpace(src)
+	switch strings.ToLower(documentScheme.FindString(value)) {
+	case "", "http:", "https:", "blob:":
+		return value != ""
+	case "data:":
+		const prefix = "data:image/"
+		return len(value) >= len(prefix) && strings.EqualFold(value[:len(prefix)], prefix)
+	}
+	return false
 }
 
 func validDocumentColor(color string) bool { return documentColor.MatchString(color) }
@@ -396,6 +413,8 @@ func renderDocumentBlock(block documentBlock, index int) string {
 		return indentDocument(body, prefix, strings.Repeat(" ", len(prefix)))
 	case "divider":
 		return combineMarkdown("---", children)
+	case "image":
+		return combineMarkdown(renderDocumentImage(block.props), children)
 	case "codeBlock":
 		var text strings.Builder
 		for _, segment := range block.inline {
@@ -438,4 +457,31 @@ func renderDocumentBlock(block documentBlock, index int) string {
 	default:
 		return combineMarkdown(inline, children)
 	}
+}
+
+func renderDocumentImage(props contentObject) string {
+	src, _ := props["src"].(string)
+	if !safeDocumentImage(src) {
+		return ""
+	}
+	alt, _ := props["alt"].(string)
+	caption, _ := props["caption"].(string)
+	width := documentNumber(props["width"])
+	// Markdown has no width. Use DouEditor's HTML form for resized images
+	// and values that cannot be represented literally in a Markdown link.
+	if width <= 0 && !strings.ContainsAny(src, " \t\r\n()<>\\&\"") && !strings.ContainsAny(alt+caption, "\r\n&\\\"<>[]*_`~") {
+		title := ""
+		if caption != "" {
+			title = ` "` + caption + `"`
+		}
+		return "![" + alt + "](" + src + title + ")"
+	}
+	style := ""
+	if width > 0 {
+		style = ` style="width: ` + strconv.FormatFloat(min(100, max(20, width)), 'f', -1, 64) + `%"`
+	}
+	escape := func(value string) string {
+		return strings.NewReplacer("\r", "&#13;", "\n", "&#10;").Replace(html.EscapeString(value))
+	}
+	return `<figure` + style + `><img src="` + escape(src) + `" alt="` + escape(alt) + `" title="` + escape(caption) + `"></figure>`
 }

@@ -693,6 +693,8 @@ describe('ArtifactGallery interactions', () => {
       '![外链追踪图](https://evil.example/pixel.png)',
       '![相对图](assets/local.png)',
       '![站内截图](file:fil_safe_123)',
+      '![文档图片](/api/files/fil_doc "图注")',
+      '<figure style="width: 80%"><img src="/api/files/fil_sized" alt="" title="图注"></figure>',
       '[官网](https://example.com/docs)',
       '[不安全链接](http://evil.example/phish)',
       '[相对路径](/internal/secret)',
@@ -724,8 +726,8 @@ describe('ArtifactGallery interactions', () => {
     expect(pane.exists()).toBe(true)
 
     const imgs = pane.findAll('img')
-    expect(imgs).toHaveLength(1)
-    expect(imgs[0]!.attributes('src')).toBe('/api/files/fil_safe_123')
+    const expectedImages = ['/api/files/fil_safe_123', '/api/files/fil_doc', '/api/files/fil_sized']
+    expect(imgs.map((img) => img.attributes('src'))).toEqual(expectedImages)
 
     const extLink = pane.find('a[href="https://example.com/docs"]')
     expect(extLink.exists()).toBe(true)
@@ -772,8 +774,7 @@ describe('ArtifactGallery interactions', () => {
     const drawerMarkdown = document.body.querySelector('.quick-sheet-body .quick-markdown')
     expect(drawerMarkdown).toBeTruthy()
     const drawerImgs = [...drawerMarkdown!.querySelectorAll('img')]
-    expect(drawerImgs).toHaveLength(1)
-    expect(drawerImgs[0]!.getAttribute('src')).toBe('/api/files/fil_safe_123')
+    expect(drawerImgs.map((img) => img.getAttribute('src'))).toEqual(expectedImages)
     const drawerExt = drawerMarkdown!.querySelector('a[href="https://example.com/docs"]')
     expect(drawerExt?.getAttribute('target')).toBe('_blank')
     expect(drawerMarkdown!.querySelector('a[href^="http://"]')).toBeNull()

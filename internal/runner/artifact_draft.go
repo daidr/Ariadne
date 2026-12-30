@@ -130,7 +130,7 @@ func (turn *turn) previewArtifact(ctx context.Context, call *int, name, body str
 			next, err = documentEdits(documentView(draft.Base), input["edits"])
 		}
 		if err == nil {
-			next, err = documentFromView(next, draft.Base, true)
+			next, err = turn.documentContent(ctx, next, draft.Base, true)
 		}
 	case "whiteboard":
 		var change func(string, string) (string, error)

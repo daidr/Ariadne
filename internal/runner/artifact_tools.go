@@ -12,6 +12,7 @@ import (
 	"github.com/daidr/Ariadne/internal/core"
 	"github.com/daidr/Ariadne/internal/dashboard"
 	"github.com/daidr/Ariadne/internal/domainerr"
+	"github.com/daidr/Ariadne/internal/files"
 	"github.com/daidr/Ariadne/internal/jsonutil"
 	"github.com/daidr/Ariadne/internal/textedit"
 	"github.com/google/uuid"
@@ -27,9 +28,9 @@ func (turn *turn) artifactTools() []tool {
 		readOnlySpec("list_artifacts", "List the documents, whiteboards and dashboards of this project.", args{}, nil, turn.listArtifacts),
 		readOnlySpec("read_artifact", "Read an artifact of this project. Omit version for the current content, comments and feedback.",
 			args{"artifactId": field("string"), "version": field("integer")}, []string{"artifactId"}, turn.readArtifact),
-		specification("create_document", "Create a Markdown document in this project. Documents do not render Mermaid; for flowcharts, architecture diagrams or relationship graphs, put a JSON object with items and connectors (optional direction: \"down\"|\"right\", height, connector route: \"curve\"|\"elbow\"|\"straight\"/dash/arrow/color, and item fill/stroke/\"none\"/textColor/color) in an embedded whiteboard code fence (or use a standalone whiteboard) instead. Prefer direction \"down\" for branching, cyclic, or >5-step flows and keep node text and connector labels concise; fix any layout problems reported in the result. Use ```ask JSON blocks (question, optional id/description, pick: one|many|text, options with id/label/note/recommended) for inline structured questions and ```ref JSON blocks (artifactId, optional groupId/optionId/label) to embed live artifact cards. Share the artifact in chat as [Title](artifact:<artifactId>). Use <pending>description</pending> on its own line for an unfinished section.",
+		specification("create_document", "Create a Markdown document in this project. Embed project images directly in their own paragraphs as ![alt](/api/files/fil_... \"caption\") with the actual file ID; caption optional. Documents do not render Mermaid; for flowcharts, architecture diagrams or relationship graphs, put a JSON object with items and connectors (optional direction: \"down\"|\"right\", height, connector route: \"curve\"|\"elbow\"|\"straight\"/dash/arrow/color, and item fill/stroke/\"none\"/textColor/color) in an embedded whiteboard code fence (or use a standalone whiteboard) instead. Prefer direction \"down\" for branching, cyclic, or >5-step flows and keep node text and connector labels concise; fix any layout problems reported in the result. Use ```ask JSON blocks (question, optional id/description, pick: one|many|text, options with id/label/note/recommended) for inline structured questions and ```ref JSON blocks (artifactId, optional groupId/optionId/label) to embed live artifact cards. Share the artifact in chat as [Title](artifact:<artifactId>). Use <pending>description</pending> on its own line for an unfinished section.",
 			args{"title": field("string"), "content": field("string"), "nodeId": field("string")}, []string{"title", "content"}, turn.createDocument),
-		specification("update_document", "Change a document with edits, or replace the whole Markdown using the baseVersion you read. An edit replaces a unique passage from read_artifact. Documents do not render Mermaid; use an embedded whiteboard code fence (JSON with items, connectors, optional direction \"down\"|\"right\", height, relayout: true when restructuring a diagram, connector route \"curve\"|\"elbow\"|\"straight\"/dash/arrow/color, and item fill/stroke/\"none\"/textColor/color) for diagrams, and address any returned layout problems. Supports ```ask inline question blocks and ```ref live artifact cards. Pending browser edits are saved before applying the change.",
+		specification("update_document", "Change a document with edits, or replace the whole Markdown using the baseVersion you read. An edit replaces a unique passage from read_artifact. Embed project images directly in their own paragraphs as ![alt](/api/files/fil_... \"caption\") with the actual file ID; caption optional. Documents do not render Mermaid; use an embedded whiteboard code fence (JSON with items, connectors, optional direction \"down\"|\"right\", height, relayout: true when restructuring a diagram, connector route \"curve\"|\"elbow\"|\"straight\"/dash/arrow/color, and item fill/stroke/\"none\"/textColor/color) for diagrams, and address any returned layout problems. Supports ```ask inline question blocks and ```ref live artifact cards. Pending browser edits are saved before applying the change.",
 			args{"artifactId": field("string"), "baseVersion": field("integer"), "title": field("string"), "reason": field("string"), "content": field("string"),
 				"edits": arrayOf(args{"type": "object", "properties": args{"old": field("string"), "new": field("string")}, "required": []string{"old", "new"}})}, []string{"artifactId", "reason"}, turn.updateDocument),
 		specification("comment_artifact", "Start a comment on a visible document passage (quote) or a whiteboard item (on). The optional at point pins a comment inside an item, with x and y from 0 to 1. Reply to existing comments by commentThread.",
@@ -138,16 +139,59 @@ func (turn *turn) readArtifact(ctx context.Context, input args) (string, error) 
 	return reply(result, err)
 }
 
+// Only introduce images from this project. Keep any links a user already
+// embedded via the editor when the agent edits surrounding text.
+func (turn *turn) documentContent(ctx context.Context, view, base string, live bool) (string, error) {
+	content, err := documentFromView(view, base, live)
+	if err != nil {
+		return "", err
+	}
+	if base != "" && !strings.ContainsAny(content, "!<") {
+		return content, nil
+	}
+	sources, err := collab.ValidateDocument(content)
+	if err != nil {
+		return "", err
+	}
+	var existing map[string]bool
+	var ids []string
+	for src := range sources {
+		if id, ok := strings.CutPrefix(src, "/api/files/"); ok {
+			ids = append(ids, id)
+			continue
+		}
+		if existing == nil {
+			existing, err = collab.ValidateDocument(base)
+			if err != nil {
+				return "", err
+			}
+		}
+		if !existing[src] {
+			return "", errors.New("embed project images as ![alt](/api/files/fil_...) in their own paragraph")
+		}
+	}
+	if len(ids) > 0 {
+		store := files.Store{Events: turn.Repository.Store}
+		metadata, err := store.AttachmentMetadata(ctx, turn.conversation.ProjectID, ids)
+		if err != nil {
+			return "", err
+		}
+		for _, id := range ids {
+			if info := metadata[id]; !files.IsImage(info.MIME) || info.Size > files.MaxImageBytes {
+				return "", errors.New("the file must be an image of this project")
+			}
+		}
+	}
+	return content, nil
+}
+
 func (turn *turn) createDocument(ctx context.Context, input args) (string, error) {
 	content, ok := input["content"].(string)
 	if !ok {
 		return "", errors.New("content must be Markdown text")
 	}
-	content, err := documentFromView(content, "", false)
+	content, err := turn.documentContent(ctx, content, "", false)
 	if err != nil {
-		return "", err
-	}
-	if err := collab.ValidateDocument(content); err != nil {
 		return "", err
 	}
 	return turn.createArtifact(ctx, "document", input, content)
@@ -186,7 +230,7 @@ func (turn *turn) updateDocument(ctx context.Context, input args) (string, error
 				return "", err
 			}
 		}
-		return documentFromView(view, base, false)
+		return turn.documentContent(ctx, view, base, false)
 	})
 }
 

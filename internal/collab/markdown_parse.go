@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -45,6 +46,34 @@ var editorMarkdown = goldmark.New(
 )
 
 func parseMarkdown(source string) ([]documentBlock, error) {
+	page, err := markdownPage(source)
+	if err != nil {
+		return nil, err
+	}
+	return parseDocumentPage(page)
+}
+
+// ValidateDocument returns the image sources for the caller to authorize.
+// Inspect rendered elements, not Markdown text: this includes reference links
+// and raw HTML, but leaves examples inside code spans and fences alone.
+func ValidateDocument(markdown string) (map[string]bool, error) {
+	page, err := markdownPage(markdown)
+	if err != nil {
+		return nil, fmt.Errorf("document: %w", err)
+	}
+	if _, err := parseDocumentPage(page); err != nil {
+		return nil, fmt.Errorf("document: %w", err)
+	}
+	images := map[string]bool{}
+	for node := range page.Descendants() {
+		if node.Type == html.ElementNode && node.Data == "img" {
+			images[attribute(node, "src")] = true
+		}
+	}
+	return images, nil
+}
+
+func markdownPage(source string) (*html.Node, error) {
 	if len(source) > maxDocumentBytes {
 		return nil, errors.New("document is too large")
 	}
@@ -52,10 +81,10 @@ func parseMarkdown(source string) ([]documentBlock, error) {
 	if err := editorMarkdown.Convert([]byte(source), &rendered); err != nil {
 		return nil, err
 	}
-	page, err := html.Parse(&rendered)
-	if err != nil {
-		return nil, err
-	}
+	return html.Parse(&rendered)
+}
+
+func parseDocumentPage(page *html.Node) ([]documentBlock, error) {
 	for node := range page.Descendants() {
 		if node.Type == html.ElementNode && node.Data == "body" {
 			return parseDocumentNodes(node.FirstChild, 0)
@@ -135,8 +164,18 @@ func parseDocumentBlock(node *html.Node, depth int) ([]documentBlock, bool, erro
 		if child := onlyElement(node); child != nil && (child.Data == "pending" || child.Data == "ask" || child.Data == "ref") {
 			return parseDocumentBlock(child, depth)
 		}
+		// Images are blocks in DouEditor, even when Markdown puts several
+		// together with text in a single paragraph.
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			if child.Type == html.ElementNode && child.Data == "img" {
+				blocks, err := parseDocumentNodes(node.FirstChild, depth+1)
+				return blocks, true, err
+			}
+		}
 		block.kind = "paragraph"
 		block.props["align"] = validAlign(styleValue(node, "text-align"))
+	case "img":
+		return parseDocumentImage(node, node), true, nil
 	case "h1", "h2", "h3", "h4", "h5", "h6":
 		block.kind = "heading"
 		block.props["level"] = min(3, int(node.Data[1]-'0'))
@@ -171,6 +210,13 @@ func parseDocumentBlock(node *html.Node, depth int) ([]documentBlock, bool, erro
 		block, err = parseContainer(node, depth)
 		return []documentBlock{block}, true, err
 	case "section", "article", "main", "div", "figure":
+		if node.Data == "figure" {
+			for child := node.FirstChild; child != nil; child = child.NextSibling {
+				if child.Type == html.ElementNode && child.Data == "img" {
+					return parseDocumentImage(node, child), true, nil
+				}
+			}
+		}
 		switch attribute(node, "data-content-type") {
 		case "columns", "column":
 			block.kind = attribute(node, "data-content-type")
@@ -210,6 +256,29 @@ func parseDocumentBlock(node *html.Node, depth int) ([]documentBlock, bool, erro
 		block.inline = readChildrenInlines(content)
 	}
 	return []documentBlock{block}, true, nil
+}
+
+func parseDocumentImage(frame, img *html.Node) []documentBlock {
+	src := attribute(img, "src")
+	if !safeDocumentImage(src) {
+		return nil
+	}
+	caption := attribute(img, "title")
+	for child := frame.FirstChild; child != nil; child = child.NextSibling {
+		if child.Type == html.ElementNode && child.Data == "figcaption" {
+			caption = strings.TrimSpace(nodeText(child))
+			break
+		}
+	}
+	var width any
+	if percent, ok := strings.CutSuffix(styleValue(frame, "width"), "%"); ok {
+		if n := documentNumber(percent); n > 0 {
+			width = min(100, max(20, n))
+		}
+	}
+	return []documentBlock{{kind: "image", props: contentObject{
+		"src": src, "alt": attribute(img, "alt"), "caption": caption, "width": width,
+	}}}
 }
 
 func onlyElement(node *html.Node) *html.Node {
@@ -359,6 +428,10 @@ func splitBlockContainer(node *html.Node, depth int) ([]documentInline, []docume
 		}
 		if child.Type == html.ElementNode && (child.Data == "p" && len(content) == 0 && len(kids) == 0 || child.Data == "summary" && node.Data == "details") {
 			for in := child.FirstChild; in != nil; in = in.NextSibling {
+				if in.Type == html.ElementNode && in.Data == "img" {
+					kids = append(kids, parseDocumentImage(in, in)...)
+					continue
+				}
 				if in.Type == html.ElementNode && in.Data == "input" && attribute(in, "type") == "checkbox" {
 					task = new(hasAttribute(in, "checked"))
 					continue
