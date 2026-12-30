@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ThreadView } from '@ariadne/core'
-import { DouButton, DouEmpty, DouMenu, DouSpinner, DouText, type MenuOption } from 'dou-ui'
+import { DouButton, DouEmpty, DouSpinner, DouText } from 'dou-ui'
 import { ChevronDownIcon, ChevronRightIcon } from '@dou-ui/icons'
 import { computed, ref } from 'vue'
 import { t } from '../i18n'
@@ -13,9 +13,10 @@ import {
 } from '../stage'
 import { activeThreadId, openThread, state, threadsById } from '../store'
 import { dragThread } from '../side/dock'
-import PullRequestTag from './PullRequestTag.vue'
-import ThreadRow from './ThreadRow.vue'
+import ThreadMenu from './ThreadMenu.vue'
 import { openGroups } from './thread-list'
+
+defineProps<{ compact?: boolean }>()
 
 /** How many threads a group shows before "show more". */
 const LIMIT = 6
@@ -27,10 +28,7 @@ const showingAll = ref(new Set<ThreadGroup>())
 
 // A reviewing thread is listed under its author, wherever the author is.
 const nested = (thread: ThreadView) => !!thread.reviewOf && byId.value.has(thread.reviewOf)
-const reviewerOf = (thread: ThreadView) => {
-  const id = thread.review?.reviewerId
-  return id ? (byId.value.get(id) ?? null) : null
-}
+const expandedReviews = ref(new Set<string>())
 
 const groups = computed(() =>
   threadGroups
@@ -48,16 +46,10 @@ const groups = computed(() =>
 
 const MORE = 'more:'
 /** One menu per group: its threads, and "show more" while some are left out. */
-function itemsOf(group: ThreadGroup, list: ThreadView[]): MenuOption[] {
+function itemsOf(group: ThreadGroup, list: ThreadView[]) {
   const shown = showingAll.value.has(group) ? list : list.slice(0, LIMIT)
   return [
-    ...shown.flatMap((thread) => {
-      const reviewer = reviewerOf(thread)
-      return [
-        { key: thread.id, label: thread.title },
-        ...(reviewer ? [{ key: reviewer.id, label: reviewer.title }] : []),
-      ]
-    }),
+    ...shown.map((thread) => ({ key: thread.id, label: thread.title })),
     ...(shown.length < list.length ? [{ key: `${MORE}${group}`, label: t('threads.more') }] : []),
   ]
 }
@@ -102,46 +94,27 @@ const noteBeside = (event: MouseEvent | KeyboardEvent) => (beside = event.altKey
         :aria-controls="`thread-group-${group}`"
         @click="toggle(group)"
       >
-        {{ t(`threads.group.${group}`) }} · {{ list.length }}
+        {{ t(`threads.group.${group}`) }} {{ list.length }}
         <template #trailing>
           <ChevronDownIcon v-if="isOpen(group)" />
           <ChevronRightIcon v-else />
         </template>
       </DouButton>
-      <DouMenu
+      <ThreadMenu
         v-if="isOpen(group)"
         :id="`thread-group-${group}`"
-        class="thread-menu"
+        v-model:expanded="expandedReviews"
+        :compact="compact"
         :aria-label="t(`threads.group.${group}`)"
         :model-value="activeThreadId ?? undefined"
         :items="items"
-        actions-visible="always"
+        :drag="dragThread"
         @select="select"
       >
-        <template #label="{ item }">
-          <DouText
-            v-if="String(item.key).startsWith(MORE)"
-            size="sm"
-            variant="tertiary"
-            class="more"
-          >
-            {{ item.label }}
-          </DouText>
-          <ThreadRow
-            v-else-if="byId.get(String(item.key))"
-            :thread="byId.get(String(item.key))!"
-            :nested="nested(byId.get(String(item.key))!)"
-            class="thread-drag"
-            @pointerdown="(event: PointerEvent) => dragThread(event, String(item.key))"
-          />
+        <template #other="{ item }">
+          <DouText size="sm" variant="tertiary" class="more">{{ item.label }}</DouText>
         </template>
-        <template #actions="{ item }">
-          <PullRequestTag
-            v-if="byId.get(String(item.key))?.pullRequest"
-            :thread="byId.get(String(item.key))"
-          />
-        </template>
-      </DouMenu>
+      </ThreadMenu>
     </section>
   </div>
   <DouEmpty v-else size="sm" :description="t('threads.empty')" />
@@ -172,23 +145,7 @@ const noteBeside = (event: MouseEvent | KeyboardEvent) => (beside = event.altKey
   --dou-button-fg: var(--dou-color-text-tertiary);
 }
 
-/* Rows grow for the activity line. */
-.thread-menu {
-  align-self: stretch;
-  --dou-menu-item-height: auto;
-  --dou-menu-actions-top: 5px;
-}
-
-.thread-menu :deep(.dou-menu__entry:has(> .dou-menu__item .row-nested)) {
-  --dou-menu-actions-top: 2px;
-}
-
-/* A row can be dragged onto the side; a swipe still scrolls the list. */
-.thread-drag {
-  touch-action: pan-y;
-}
-
 .more {
-  padding: 6px 0 6px 24px;
+  padding-inline-start: 24px;
 }
 </style>

@@ -24,11 +24,7 @@ const me = commentAuthor('user')
     <DouCommentThread v-if="sent" :thread="sent" readonly>
       <template #header>
         <DouText size="sm" variant="tertiary">
-          {{
-            moved
-              ? `${t('changes.commentSent')} · ${t('changes.lineChanged')}`
-              : t('changes.commentSent')
-          }}
+          {{ t(moved ? 'changes.commentSentMoved' : 'changes.commentSent') }}
         </DouText>
       </template>
     </DouCommentThread>

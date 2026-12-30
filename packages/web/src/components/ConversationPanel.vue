@@ -398,7 +398,7 @@ const elapsed = computed(() => {
 })
 // The model it uses now; a thread's picker also offers choosing thinking effort and returning to default.
 function formatModelEffort(label: string, effort: Effort | null | undefined): string {
-  return effort ? `${label} · ${t(`settings.effort.${effort}`)}` : label
+  return effort ? `${label} / ${t(`settings.effort.${effort}`)}` : label
 }
 const modelChoices = computed(() =>
   state.models.map((model) => ({
@@ -781,7 +781,7 @@ function planNotice(notice: Extract<NoticeView, { kind: 'plan-changed' }>) {
   const text = t(notice.revert ? 'notice.planReverted' : 'notice.planChanged', {
     reason: notice.reason,
   })
-  return notice.added ? `${text} · ${t('notice.planAdded', { count: notice.added })}` : text
+  return notice.added ? t('notice.planAdded', { text, count: notice.added }) : text
 }
 // Narrowed where they are called; the template cannot narrow inside a handler.
 const threadIdOf = (notice: NoticeView) =>

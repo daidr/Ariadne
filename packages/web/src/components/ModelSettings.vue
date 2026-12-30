@@ -332,7 +332,7 @@ const rolesSummary = computed(() => {
     modelOptions.value.find((option) => option.value === threadModel.value) ?? modelOptions.value[0]
   if (!current) return t('settings.notSet')
   if (!threadEffort.value) return current.label
-  return `${current.label} · ${t(`settings.effort.${threadEffort.value}`)}`
+  return `${current.label} / ${t(`settings.effort.${threadEffort.value}`)}`
 })
 
 /** The efforts the model `id` accepts, as its service or the catalog said; `null` unknown. */
@@ -1192,13 +1192,11 @@ async function saveModels(): Promise<boolean> {
       const first = saved.problems[0]!
       const firstModel = models.value.find((model) => model.id === first.model)?.model
       const firstText = tm(first.problem)
-      reportError(
+      const label =
         saved.problems.length === 1
           ? firstModel
-            ? `${firstModel} · ${firstText}`
-            : firstText
-          : `${t('settings.providerProblems', { count: saved.problems.length })} · ${firstText}`,
-      )
+          : t('settings.providerProblems', { count: saved.problems.length })
+      reportError(label ? t('settings.modelProblem', { label, detail: firstText }) : firstText)
     }
     if (concurrency.value) concurrency.value = await api.saveConcurrency(concurrency.value)
     savedModelDraft.value = modelDraft()

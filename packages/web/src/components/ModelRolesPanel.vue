@@ -77,10 +77,10 @@ const emit = defineEmits<{
     <DouForm v-if="threadOptions.length || concurrency || priced" layout="vertical" size="sm">
       <div v-if="threadOptions.length" class="roles-grid">
         <DouFormItem :label="t('settings.threadModel')">
-          <DouCascader v-model="threadPath" :options="threadOptions" separator=" · " />
+          <DouCascader v-model="threadPath" :options="threadOptions" separator=" / " />
         </DouFormItem>
         <DouFormItem :label="t('settings.coordinatorModel')">
-          <DouCascader v-model="coordinatorPath" :options="coordinatorOptions" separator=" · " />
+          <DouCascader v-model="coordinatorPath" :options="coordinatorOptions" separator=" / " />
         </DouFormItem>
         <DouFormItem>
           <template #label>
@@ -89,7 +89,7 @@ const emit = defineEmits<{
               :content="t('settings.researchModelHelp')"
             />
           </template>
-          <DouCascader v-model="researchPath" :options="researchOptions" separator=" · " />
+          <DouCascader v-model="researchPath" :options="researchOptions" separator=" / " />
         </DouFormItem>
         <DouFormItem v-if="concurrency" :label="t('settings.slots')" class="roles-slots">
           <DouInputNumber v-model="concurrency.slots" :min="1" :max="16" :step="1" />

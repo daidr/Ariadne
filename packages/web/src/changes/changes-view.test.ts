@@ -147,11 +147,13 @@ describe('ChangesView single-repo and multi-repo layout', () => {
   })
 
   test.each([
-    { width: 320, base: 'main' },
-    { width: 390, base: 'release/2026-12-mobile-typography' },
-  ])(
+    { width: 220, place: 'side', base: 'main' },
+    { width: 231, place: 'side', base: 'release/2026-12-mobile-typography' },
+    { width: 320, place: 'full', base: 'main' },
+    { width: 390, place: 'full', base: 'release/2026-12-mobile-typography' },
+  ] as const)(
     'keeps navigation with the title and the merge target in the diff at $width px',
-    async ({ width, base }) => {
+    async ({ width, place, base }) => {
       vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (
         this: HTMLElement,
       ) {
@@ -171,15 +173,17 @@ describe('ChangesView single-repo and multi-repo layout', () => {
         mergeable: true,
       })
       const wrapper = mount(ChangesView, {
-        props: { threadId: 'thr_changes', place: 'full' },
+        props: { threadId: 'thr_changes', place },
         attachTo: document.body,
       })
       await flushPromises()
 
       const title = wrapper.get('.changes-title-row')
       expect(title.text()).toContain('Multi-repo changes test')
-      expect(title.find('button[aria-label="放回侧栏"]').exists()).toBe(true)
-      expect(title.find('button[aria-label="关闭"]').exists()).toBe(true)
+      expect(wrapper.find('.changes-update-slot').exists()).toBe(false)
+      expect(title.find('button[aria-label="全屏"]').exists()).toBe(place === 'side')
+      expect(title.find('button[aria-label="放回侧栏"]').exists()).toBe(place === 'full')
+      expect(title.find('button[aria-label="关闭"]').exists()).toBe(place === 'full')
       expect(wrapper.get('.changes-meta').text()).toContain(`ariadne/demo → ${base}`)
       const merge = wrapper.get(`button[aria-label="合并到 ${base}"]`)
       expect(merge.text()).toBe('合并')

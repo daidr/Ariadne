@@ -327,9 +327,9 @@ describe('ModelSettings', () => {
 
     const cascaders = () => wrapper.findAllComponents({ name: 'DouCascader' })
 
-    // Inherited model (unknown efforts -> common low/medium/high) defaults coordinator to ['','low'] ("沿用讨论串模型 · 低").
+    // Inherited model (unknown efforts -> common low/medium/high) defaults coordinator to ['','low'] ("沿用讨论串模型 / 低").
     expect(cascaders()[1]!.props('modelValue')).toEqual(['', 'low'])
-    expect(cascaders()[1]!.text()).toContain('沿用讨论串模型 · 低')
+    expect(cascaders()[1]!.text()).toContain('沿用讨论串模型 / 低')
 
     // Saving untouched keeps coordinator role unset so it stays adaptive.
     const saveButton = () =>
@@ -346,21 +346,21 @@ describe('ModelSettings', () => {
     await cascaders()[0]!.vm.$emit('update:modelValue', ['m-medhigh', 'high'])
     await flushPromises()
     expect(cascaders()[1]!.props('modelValue')).toEqual(['', ''])
-    expect(cascaders()[1]!.text()).toContain('沿用讨论串模型 · 默认')
+    expect(cascaders()[1]!.text()).toContain('沿用讨论串模型 / 默认')
 
     // Switch thread model to one without any effort support: coordinator has no effort suffix.
     await cascaders()[0]!.vm.$emit('update:modelValue', ['m-plain'])
     await flushPromises()
     expect(cascaders()[1]!.props('modelValue')).toEqual([''])
 
-    // Switch back to m-oa and explicitly pick "沿用讨论串模型 · 默认" -> persists effort: 'default'.
+    // Switch back to m-oa and explicitly pick "沿用讨论串模型 / 默认" -> persists effort: 'default'.
     await cascaders()[0]!.vm.$emit('update:modelValue', ['m-oa', 'high'])
     await flushPromises()
     expect(cascaders()[1]!.props('modelValue')).toEqual(['', 'low'])
     await cascaders()[1]!.vm.$emit('update:modelValue', ['', ''])
     await flushPromises()
     expect(cascaders()[1]!.props('modelValue')).toEqual(['', ''])
-    expect(cascaders()[1]!.text()).toContain('沿用讨论串模型 · 默认')
+    expect(cascaders()[1]!.text()).toContain('沿用讨论串模型 / 默认')
     await saveButton().trigger('click')
     await flushPromises()
     expect(savedInput!.roles.coordinator).toEqual({ model: null, effort: 'default' })

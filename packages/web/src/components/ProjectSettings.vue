@@ -160,7 +160,7 @@ function openModels() {
 }
 
 function formatModelEffort(label: string, effort: Effort | null | undefined): string {
-  return effort ? `${label} · ${t(`settings.effort.${effort}`)}` : label
+  return effort ? `${label} / ${t(`settings.effort.${effort}`)}` : label
 }
 
 const modelById = (id: string | null | undefined) =>
@@ -222,7 +222,7 @@ const inheritedResearchSummary = computed(() => {
   }
   const base = t('settings.sameAsAsking')
   return globalResearch?.effort
-    ? `${base} · ${t(`settings.effort.${globalResearch.effort}`)}`
+    ? `${base} / ${t(`settings.effort.${globalResearch.effort}`)}`
     : base
 })
 
@@ -468,6 +468,20 @@ async function save() {
       'project-settings-dialog-narrow': isNarrow,
     }"
   >
+    <template v-if="isNarrow" #title>
+      <span class="project-settings-heading">
+        {{ t('projectSettings.open') }}
+        <DouText
+          size="sm"
+          variant="secondary"
+          weight="regular"
+          truncate
+          :title="state.detail?.project.name"
+        >
+          {{ state.detail?.project.name }}
+        </DouText>
+      </span>
+    </template>
     <div :class="['project-settings-body', { 'is-fullscreen': fullscreen }]">
       <DouTabs
         v-if="settings && loadedProjectId === state.currentId"
@@ -493,14 +507,14 @@ async function save() {
               <DouCascader
                 v-model="threadModelPath"
                 :options="threadModelOptions"
-                separator=" · "
+                separator=" / "
               />
             </DouFormItem>
             <DouFormItem :label="t('settings.coordinatorModel')">
               <DouCascader
                 v-model="coordinatorModelPath"
                 :options="coordinatorModelOptions"
-                separator=" · "
+                separator=" / "
               />
             </DouFormItem>
             <DouFormItem>
@@ -513,7 +527,7 @@ async function save() {
               <DouCascader
                 v-model="researchModelPath"
                 :options="researchModelOptions"
-                separator=" · "
+                separator=" / "
               />
             </DouFormItem>
           </DouForm>
@@ -732,6 +746,13 @@ async function save() {
 </template>
 
 <style scoped>
+.project-settings-heading {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+}
+
 .project-settings-dialog-narrow {
   --dou-dialog-padding: 16px;
 }

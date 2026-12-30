@@ -159,5 +159,5 @@ export function formatModelBrief(
     const symbol = model.currency === 'CNY' ? '¥' : '$'
     parts.push(`${symbol}${model.priceInput}/${model.priceOutput}`)
   }
-  return parts.join(' · ')
+  return parts.join(' / ')
 }

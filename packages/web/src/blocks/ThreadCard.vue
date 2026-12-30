@@ -65,7 +65,7 @@ const progress = computed(() =>
             {{ description }}
           </component>
           <span v-if="progress" class="thread-card__progress">
-            <span v-if="description" aria-hidden="true">· </span>{{ progress }}
+            {{ progress }}
           </span>
         </span>
       </span>
@@ -170,7 +170,7 @@ const progress = computed(() =>
 .thread-card__summary {
   display: flex;
   align-items: baseline;
-  gap: 4px;
+  gap: 8px;
   color: var(--dou-color-text-tertiary);
   font-size: 12px;
   line-height: 18px;

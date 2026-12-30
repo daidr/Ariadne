@@ -50,7 +50,8 @@ const time = (at: number) =>
               </DouText>
             </span>
             <DouText size="sm" variant="secondary" class="history-meta">
-              {{ authorName(version.author) }} · {{ time(version.createdAt) }}
+              <span>{{ authorName(version.author) }}</span>
+              <span>{{ time(version.createdAt) }}</span>
             </DouText>
             <DouText v-if="version.reason" size="sm" variant="secondary" class="history-reason">
               {{ version.reason }}
@@ -125,6 +126,7 @@ const time = (at: number) =>
   gap: 3px;
 }
 
+.history-meta,
 .history-heading {
   display: flex;
   flex-wrap: wrap;

@@ -216,7 +216,7 @@ function bring(group: DockGroup, key: side.ListKey) {
           :class="{ 'pane-flush': side.listOf(value) === 'plan' }"
         >
           <PlanPanel v-if="side.listOf(value) === 'plan'" />
-          <ThreadList v-else-if="side.listOf(value) === 'threads'" />
+          <ThreadList v-else-if="side.listOf(value) === 'threads'" :compact="compact" />
           <ArtifactList v-else />
         </div>
         <ConversationPanel
@@ -367,6 +367,11 @@ function bring(group: DockGroup, key: side.ListKey) {
   box-sizing: border-box;
   height: 100%;
   padding: 8px 8px max(8px, var(--ariadne-safe-bottom)) 16px;
+}
+
+/* At the 220px split minimum, leave room for the thread's counts and links. */
+.pane-list:has(> .thread-list) {
+  padding-inline: clamp(4px, 25% - 51px, 16px) clamp(4px, 25% - 51px, 8px);
 }
 
 /* The plan's canvas fills its pane. */

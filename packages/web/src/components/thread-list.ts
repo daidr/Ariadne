@@ -1,3 +1,4 @@
+import type { ThreadView } from '@ariadne/core'
 import { ref, watch } from 'vue'
 import type { ThreadGroup } from '../stage'
 
@@ -31,3 +32,10 @@ export const openGroups = ref<ThreadGroup[]>(
   ),
 )
 watch(openGroups, (value) => keep(OPEN_KEY, value))
+
+// Todos all ticked have nothing left to say in a row.
+export function unfinishedProgress(thread: ThreadView) {
+  const progress = thread.progress
+  if (!progress || thread.stage === 'done' || progress.done >= progress.total) return null
+  return progress
+}

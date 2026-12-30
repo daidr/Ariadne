@@ -54,11 +54,11 @@ function open(event: MouseEvent) {
 }
 
 .totals-added {
-  color: var(--dou-color-success);
+  color: var(--dou-color-success-text);
 }
 
 .totals-removed {
   margin-left: 4px;
-  color: var(--dou-color-danger);
+  color: var(--dou-color-danger-text);
 }
 </style>

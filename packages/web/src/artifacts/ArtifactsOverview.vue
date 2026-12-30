@@ -174,6 +174,7 @@ const rows = computed(() =>
 }
 
 .overview-tools {
+  container-type: inline-size;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -186,6 +187,12 @@ const rows = computed(() =>
   min-width: 160px;
   max-width: 320px;
   margin-left: auto;
+}
+
+@container (max-width: 560px) {
+  .overview-search {
+    max-width: none;
+  }
 }
 
 .overview-grid {
