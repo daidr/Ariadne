@@ -128,12 +128,13 @@ test('compact rows keep title, time, activity, progress and review details with 
   ])
   const wrapper = mount(ThreadList, { props: { compact: true } })
   wrappers.push(wrapper)
+  expect(wrapper.get('.thread-menu').classes()).toContain('dou-menu--actions-line')
   const row = wrapper.get('.row-compact')
   expect(row.get('.row-title').text()).toBe(title)
   expect(row.get('.row-title').classes()).toContain('is-truncate')
-  expect(wrapper.get('.thread-end .row-time').text()).not.toBe('')
-  expect(row.get('.row-foot').text()).toBe('修复文档提交时误收录旧答案的问题')
-  expect(wrapper.get('.thread-end .row-progress').text()).toContain('11/12')
+  expect(row.get('.row-head .row-time').text()).not.toBe('')
+  expect(row.get('.row-foot .row-line').text()).toBe('修复文档提交时误收录旧答案的问题')
+  expect(row.get('.row-foot .row-progress').text()).toContain('11/12')
   expect(row.get('.row-stage').find('[role="img"]').exists()).toBe(true)
   expect(wrapper.get('.review-toggle').text()).toBe('2')
   expect(row.get('.change-totals').attributes('title')).toContain('+3509 −2450')
@@ -152,17 +153,48 @@ test('compact rows keep title, time, activity, progress and review details with 
   expect(open).not.toHaveBeenCalled()
   await wrapper.get('.row-nested .row-title').trigger('click')
   expect(open).toHaveBeenCalledWith('reviewer', {})
-  await wrapper.get('.thread-end .row-time').trigger('click')
+  await row.get('.row-head .row-time').trigger('click')
   expect(open).toHaveBeenLastCalledWith('author', {})
   await wrapper.setProps({ compact: false })
   expect(wrapper.get('.row-title').classes()).toContain('is-truncate')
   expect(wrapper.get('.row-title').text()).toBe(title)
-  expect(wrapper.get('.thread-end .row-time').text()).not.toBe('')
-  expect(wrapper.get('.thread-end .row-progress').text()).toContain('11/12')
-  expect(wrapper.find('.row:not(.row-nested) .row-time').exists()).toBe(false)
+  expect(row.get('.row-head .row-time').text()).not.toBe('')
+  expect(row.get('.row-foot .row-progress').text()).toContain('11/12')
+  expect(wrapper.find('.thread-actions .row-time, .thread-actions .row-progress').exists()).toBe(
+    false,
+  )
   await wrapper.get('.review-toggle').trigger('click')
   expect(wrapper.find('.row-nested').exists()).toBe(false)
   expect(open).toHaveBeenCalledTimes(2)
+})
+
+test('a PR without change totals reserves its line only while the link is present', async () => {
+  const thread = makeThread({ id: 'pr', title: '任务', stage: 'idle', lastHeadline: '进度更新' })
+  setThreads([thread])
+  const wrapper = mount(ThreadList)
+  wrappers.push(wrapper)
+  expect(wrapper.find('.row-has-actions, .thread-actions').exists()).toBe(false)
+  setThreads([
+    {
+      ...thread,
+      pullRequest: {
+        number: 355,
+        url: 'https://github.com/daidr/Ariadne/pull/355',
+        title: thread.title,
+        state: 'open',
+        headSha: 'abc123',
+        checks: { state: 'success', failed: [] },
+      },
+    },
+  ])
+  await nextTick()
+  expect(wrapper.get('.row-has-actions .row-details').text()).toBe('')
+  expect(wrapper.get('.thread-actions a').text()).toContain('#355')
+  expect(wrapper.get('.row-foot .row-line').text()).toBe('进度更新')
+  setThreads([thread])
+  await nextTick()
+  expect(wrapper.find('.row-has-actions, .thread-actions').exists()).toBe(false)
+  expect(wrapper.get('.row-foot .row-line').text()).toBe('进度更新')
 })
 
 test.each([false, true])(

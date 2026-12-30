@@ -149,7 +149,6 @@ function select(key: string | number) {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  padding: 8px 0;
   line-height: normal;
 }
 

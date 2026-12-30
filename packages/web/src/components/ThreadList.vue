@@ -146,6 +146,6 @@ const noteBeside = (event: MouseEvent | KeyboardEvent) => (beside = event.altKey
 }
 
 .more {
-  padding: 6px 0 6px 24px;
+  padding-inline-start: 24px;
 }
 </style>

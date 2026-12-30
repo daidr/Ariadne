@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ChangeTotals from './ChangeTotals.vue'
 import type { ThreadView } from '@ariadne/core'
-import { DouShimmer, DouText, DouTooltip } from 'dou-ui'
+import { DouProgress, DouRelativeTime, DouShimmer, DouText, DouTooltip } from 'dou-ui'
 import { AlarmClockIcon } from '@dou-ui/icons'
 import { computed } from 'vue'
 import { dayText, t } from '../i18n'
@@ -11,7 +11,7 @@ import ReviewMark from '../review/ReviewMark.vue'
 import { branchChanges } from '../review/merge-offered'
 import StageIcon from './StageIcon.vue'
 import { unfinishedProgress } from './thread-list'
-import ThreadIndicators from './ThreadIndicators.vue'
+import { useServerNow } from '../server-clock'
 
 /**
  * One thread in the thread list: its status, title, todos and last word.
@@ -35,8 +35,9 @@ const title = computed(() => {
   )
 })
 const changes = computed(() => !props.nested && branchChanges(props.thread))
-const endColumn = computed(() => !!props.thread.pullRequest || props.hasReviewer)
-const unfinished = computed(() => !props.nested && unfinishedProgress(props.thread))
+const now = useServerNow()
+const hasActions = computed(() => !!props.thread.pullRequest || props.hasReviewer)
+const unfinished = computed(() => (props.nested ? null : unfinishedProgress(props.thread)))
 </script>
 
 <template>
@@ -44,7 +45,8 @@ const unfinished = computed(() => !props.nested && unfinishedProgress(props.thre
     class="row"
     :class="{
       'row-nested': nested,
-      'row-compact': compact || endColumn,
+      'row-compact': compact || hasActions,
+      'row-has-actions': hasActions,
     }"
   >
     <span class="row-head">
@@ -55,38 +57,16 @@ const unfinished = computed(() => !props.nested && unfinishedProgress(props.thre
         truncate
         :title="title"
         class="row-title"
-        :class="{ 'row-trim': !compact && !endColumn && !nested }"
         :size="nested ? 'sm' : undefined"
         :variant="nested ? 'secondary' : undefined"
       >
         {{ title }}
       </DouText>
-      <span class="row-meta">
-        <span class="row-details" :class="{ 'row-has-actions': endColumn }">
-          <ReviewMark v-if="!hasReviewer" :thread="thread" />
-          <ChangeTotals
-            v-if="changes"
-            :totals="changes"
-            :title="`${t('changes.files', { count: changes.files })} +${changes.added} −${changes.removed}`"
-            :thread-id="thread.id"
-            class="row-mark row-trim"
-          />
-          <DouTooltip
-            v-if="thread.aside && !thread.aside.due"
-            :content="thread.aside.reason || undefined"
-          >
-            <DouText size="sm" variant="tertiary" class="row-mark">
-              <AlarmClockIcon aria-hidden="true" />
-              <span class="row-trim">{{
-                t('aside.until', { date: dayText(thread.aside.until) })
-              }}</span>
-            </DouText>
-          </DouTooltip>
-        </span>
-        <ThreadIndicators v-if="!endColumn" :thread="thread" :nested="nested" :compact="compact" />
-      </span>
+      <DouText size="sm" variant="tertiary" class="row-time">
+        <DouRelativeTime :value="Math.min(thread.activeAt, now)" :now="now" short />
+      </DouText>
     </span>
-    <span v-if="!nested && (line || (endColumn && unfinished))" class="row-foot">
+    <span v-if="!nested && (line || unfinished)" class="row-foot">
       <DouText
         v-if="line"
         size="sm"
@@ -98,205 +78,167 @@ const unfinished = computed(() => !props.nested && unfinishedProgress(props.thre
         <DouShimmer v-if="line.live">{{ line.text }}</DouShimmer>
         <template v-else>{{ line.text }}</template>
       </DouText>
+      <DouText v-if="unfinished" size="sm" variant="tertiary" class="row-progress">
+        <DouProgress
+          type="circle"
+          :value="unfinished.done"
+          :max="unfinished.total"
+          :width="12"
+          :stroke-width="2"
+          color="var(--dou-color-text-tertiary)"
+          :label="t('threads.progress')"
+        />
+        <span class="row-trim">{{ unfinished.done }}/{{ unfinished.total }}</span>
+      </DouText>
+    </span>
+    <span class="row-details">
+      <ReviewMark v-if="!hasReviewer" :thread="thread" />
+      <ChangeTotals
+        v-if="changes"
+        :totals="changes"
+        :title="`${t('changes.files', { count: changes.files })} +${changes.added} −${changes.removed}`"
+        :thread-id="thread.id"
+        class="row-mark row-trim"
+      />
+      <DouTooltip
+        v-if="thread.aside && !thread.aside.due"
+        :content="thread.aside.reason || undefined"
+      >
+        <DouText size="sm" variant="tertiary" class="row-mark">
+          <AlarmClockIcon aria-hidden="true" />
+          <span class="row-trim">{{
+            t('aside.until', { date: dayText(thread.aside.until) })
+          }}</span>
+        </DouText>
+      </DouTooltip>
     </span>
   </span>
 </template>
 
 <style scoped>
 .row {
-  container-type: inline-size;
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
-  padding: 7px 0;
   line-height: normal;
-  white-space: normal;
 }
 
-/* Trimmed text is 2px shorter; the padding makes it up, so rows stay the same height. */
-@supports (text-box: trim-both cap alphabetic) {
-  .row {
-    padding-block: 8px;
-  }
-}
-
-/* The menu indents the review under its author. */
-.row-nested {
-  padding-block: 4px;
-}
-
-@supports (text-box: trim-both cap alphabetic) {
-  .row-nested {
-    padding-block: 5px;
-  }
+.row-head,
+.row-foot,
+.row-details {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .row-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  min-height: 18px;
-}
-
-/*
- * The status icon centres on the text's box, and CJK and system fonts sit their glyphs
- * low in it, so the icon looked high. Trimmed to cap height and baseline, the box is
- * the letters themselves, as dou-ui does for its own icon and label pairs.
- */
-.row-trim {
-  text-box: trim-both cap alphabetic;
-}
-
-.row-title {
-  flex: 1;
-  min-width: 0;
-}
-
-.row-nested .row-title {
   line-height: 20px;
 }
 
-.row-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  min-width: 0;
-  max-width: 62%;
-  justify-content: flex-end;
-}
-
-.row-stage,
-.row-details {
-  display: contents;
-}
-
-/* A dock split can leave less than 180px for a row, even on desktop. */
-@container (max-width: 300px) {
-  .row:not(.row-nested, .row-compact) .row-head {
-    display: grid;
-    grid-template-columns: 16px minmax(0, 1fr);
-    row-gap: 4px;
-  }
-
-  .row:not(.row-nested, .row-compact) .row-meta {
-    grid-column: 2;
-    max-width: none;
-    min-height: 18px;
-    justify-content: flex-start;
-  }
-
-  .row-meta :deep(.row-time) {
-    margin-inline-start: auto;
-  }
-}
-
-.row-mark {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 3px;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-/* The activity line starts under the title, past the status icon. */
-.row-foot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  min-height: 18px;
-  padding-inline-start: 24px;
-  line-height: 18px;
-}
-
+.row-title,
 .row-line {
   flex: 1;
   min-width: 0;
 }
 
-/* The action slot shares the last line with review and change totals. */
-.row-compact {
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) auto;
-  grid-template-areas:
-    'stage title time'
-    '. activity progress'
-    '. details details';
+.row-time,
+.row-mark,
+.row-progress {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.row-mark,
+.row-progress {
+  display: inline-flex;
   align-items: center;
-  gap: 0 8px;
-  padding-block: var(--thread-row-padding);
+  gap: 3px;
 }
 
-.row-compact.row-nested:not(:has(.row-has-actions)) {
-  padding-block: 5px;
+.row-trim {
+  text-box: trim-both cap alphabetic;
 }
 
-.row-compact .row-head,
-.row-compact .row-meta {
-  display: contents;
+.row-stage {
+  display: flex;
+  flex: none;
 }
 
-.row-compact .row-title {
-  grid-area: title;
-  line-height: 20px;
+.row-foot,
+.row-details {
+  padding-inline-start: 24px;
 }
 
-.row-compact.row-nested .row-title {
-  grid-column-start: 1;
-}
-
-.row-compact:not(:has(.row-time)) .row-title {
-  grid-column-end: -1;
-}
-
-.row-compact :deep(.row-time) {
-  grid-area: time;
-  justify-self: end;
-  align-self: start;
-}
-
-.row-compact .row-foot {
-  grid-area: activity;
-  grid-column-end: -1;
-  padding-inline-start: 0;
-  margin-top: 3px;
-}
-
-.row-compact:has(.row-progress) .row-foot {
-  grid-column-end: 3;
-}
-
-.row-compact :deep(.row-progress) {
-  grid-area: progress;
-  justify-self: end;
+.row-foot {
+  justify-content: flex-end;
   min-height: 18px;
-  margin-top: 3px;
+  line-height: 18px;
 }
 
-.row-compact .row-stage {
-  grid-area: stage;
-  align-self: start;
-  display: flex;
-  margin-top: 2px;
-}
-
-.row-compact .row-details {
-  grid-area: details;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  align-items: center;
+/* Only this line shares its space with the review toggle and PR link. */
+.row-details {
+  padding-inline-end: var(--dou-menu-actions-space);
   min-height: var(--thread-status-height);
-  margin-top: 3px;
+  flex-wrap: wrap;
+  row-gap: 4px;
 }
 
-.row-compact .row-details:empty:not(.row-has-actions) {
+.row:not(.row-has-actions) .row-details:empty {
   display: none;
+}
+
+/* Keep the desktop list dense when there are no independent actions. */
+@container thread-menu (min-width: 321px) {
+  .row:not(.row-compact) {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) auto auto auto;
+    align-items: center;
+    gap: 0;
+  }
+  .row:not(.row-compact) .row-head,
+  .row:not(.row-compact) .row-foot {
+    display: contents;
+  }
+  .row:not(.row-compact) .row-title {
+    grid-area: 1 / 2;
+    margin-inline-start: 8px;
+  }
+  .row-nested:not(.row-compact) .row-title {
+    grid-column: 1 / 3;
+    margin-inline-start: 0;
+  }
+  .row:not(.row-compact) .row-details {
+    grid-area: 1 / 3;
+    padding-inline-start: 8px;
+    min-height: 20px;
+  }
+  .row:not(.row-compact) .row-progress {
+    grid-area: 1 / 4;
+    margin-inline-start: 8px;
+  }
+  .row:not(.row-compact) .row-time {
+    grid-area: 1 / 5;
+    margin-inline-start: 8px;
+  }
+  .row:not(.row-compact) .row-line {
+    grid-area: 2 / 2 / 3 / -1;
+    margin: 3px 0 0 8px;
+    line-height: 18px;
+  }
+}
+
+@container thread-menu (max-width: 240px) {
+  .row-details {
+    padding-inline-start: 0;
+  }
+  .row-details .change-totals {
+    gap: 0;
+    font-size: 12px;
+  }
 }
 
 /* Never clip a long count to a different number. The title retains both totals. */
@@ -308,20 +250,5 @@ const unfinished = computed(() => !props.nested && unfinishedProgress(props.thre
   min-width: 0;
   overflow-x: clip;
   text-overflow: ellipsis;
-}
-
-/* In the narrowest rows the description and counts share the full label width. */
-@container (max-width: 125px) {
-  .row-compact .row-foot,
-  .row-compact .row-details {
-    grid-column-start: 1;
-  }
-}
-
-@container (max-width: 92px) {
-  .row-details .change-totals {
-    gap: 0;
-    font-size: 12px;
-  }
 }
 </style>

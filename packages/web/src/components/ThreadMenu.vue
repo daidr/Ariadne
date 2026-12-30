@@ -7,7 +7,6 @@ import { t } from '../i18n'
 import { threadsById } from '../store'
 import PullRequestTag from './PullRequestTag.vue'
 import ThreadRow from './ThreadRow.vue'
-import ThreadIndicators from './ThreadIndicators.vue'
 
 const props = defineProps<{
   items: { key: string; label: string }[]
@@ -55,6 +54,7 @@ function reviewLabel(key: string | number) {
     class="thread-menu"
     :items="rows"
     actions-visible="always"
+    actions-reserve="line"
     @select="(key) => emit('select', key)"
   >
     <template #label="{ item }">
@@ -70,54 +70,38 @@ function reviewLabel(key: string | number) {
       <slot v-else name="other" :item="item" />
     </template>
     <template #actions="{ item }">
-      <span v-if="threadFor(item.key)?.pullRequest || reviewFor(item.key)" class="thread-end">
-        <span
-          class="thread-end-info"
-          :class="{ 'thread-drag': drag }"
-          @click="emit('select', item.key)"
-          @pointerdown="(event: PointerEvent) => drag?.(event, String(item.key))"
+      <span v-if="threadFor(item.key)?.pullRequest || reviewFor(item.key)" class="thread-actions">
+        <DouButton
+          v-if="reviewFor(item.key)"
+          size="xs"
+          variant="ghost"
+          class="review-toggle"
+          :aria-expanded="expanded.has(reviewFor(item.key)!.reviewerId)"
+          :aria-label="`${t('review.row')} ${item.label}`"
+          :title="reviewLabel(item.key)"
+          @click="toggleReview(item.key)"
         >
-          <ThreadIndicators
-            :thread="threadFor(item.key)!"
-            :nested="nested(threadFor(item.key)!)"
-            compact
-          />
-        </span>
-        <span class="thread-actions">
-          <DouButton
-            v-if="reviewFor(item.key)"
-            size="xs"
-            variant="ghost"
-            class="review-toggle"
-            :aria-expanded="expanded.has(reviewFor(item.key)!.reviewerId)"
-            :aria-label="`${t('review.row')} ${item.label}`"
-            :title="reviewLabel(item.key)"
-            @click="toggleReview(item.key)"
-          >
-            <template #leading><ScanSearchIcon /></template>
-            {{ reviewFor(item.key)!.rounds }}
-          </DouButton>
-          <PullRequestTag v-if="threadFor(item.key)?.pullRequest" :thread="threadFor(item.key)" />
-        </span>
+          <template #leading><ScanSearchIcon /></template>
+          {{ reviewFor(item.key)!.rounds }}
+        </DouButton>
+        <PullRequestTag v-if="threadFor(item.key)?.pullRequest" :thread="threadFor(item.key)" />
       </span>
     </template>
   </DouMenu>
 </template>
 
 <style scoped>
-/* Actions share a right edge with the time on rows without actions. */
+/* DouMenu anchors the controls to the last line. */
 .thread-menu {
   align-self: stretch;
   container: thread-menu / inline-size;
   --dou-menu-item-height: auto;
-  --thread-row-padding: 8px;
+  --dou-menu-padding-y: 8px;
   --thread-status-height: 24px;
-  --dou-menu-actions-height: calc(100% - 2 * var(--thread-row-padding));
-  --dou-menu-actions-top: var(--thread-row-padding);
+  --dou-menu-actions-height: var(--thread-status-height);
 }
 
 .thread-actions {
-  min-height: var(--thread-status-height);
   display: flex;
   gap: 6px;
   align-items: center;
@@ -130,6 +114,7 @@ function reviewLabel(key: string | number) {
 }
 /* Indent the entire review, preserving DouMenu's hover and selection. */
 .thread-menu :deep(.dou-menu__item:has(.row-nested)) {
+  --dou-menu-padding-y: 5px;
   margin-inline-start: 24px;
   width: calc(100% - 24px);
 }
@@ -146,30 +131,6 @@ function reviewLabel(key: string | number) {
     gap: 3px;
   }
 }
-.thread-end {
-  display: grid;
-  grid-template-rows: 1fr auto;
-  align-items: center;
-  justify-items: end;
-  height: 100%;
-  padding-inline-end: 4px;
-}
-
-.thread-end-info {
-  place-self: stretch;
-  display: flex;
-  flex-direction: column-reverse;
-  align-items: flex-end;
-  justify-content: flex-end;
-  cursor: pointer;
-}
-
-.thread-end-info :deep(.row-progress) {
-  margin-top: auto;
-  min-height: 18px;
-  margin-bottom: 3px;
-}
-
 /* A row can be dragged onto the side; a swipe still scrolls the list. */
 .thread-drag {
   touch-action: pan-y;
