@@ -106,7 +106,15 @@ func changedDocumentBlocks(doc *crdt.Doc, change func() error) (map[string]bool,
 
 func (draft *Draft) lockDocumentBlocks(changed map[string]bool) error {
 	size := len(draft.locked)
+	root := draft.room.doc.GetMap("document")
 	for id := range changed {
+		// A preview that cannot leave an upload in place (e.g. removing its
+		// parent) must not block the browser's one-shot completion callback.
+		if node, _ := root.Get(id).(*crdt.YMap); node != nil && stringField(node, "type") == "image" {
+			if props, _ := node.Get("props").(*crdt.YMap); props == nil || stringField(props, "src") == "" {
+				return errors.New("document preview would move a pending upload")
+			}
+		}
 		if !draft.locked[id] {
 			size++
 		}

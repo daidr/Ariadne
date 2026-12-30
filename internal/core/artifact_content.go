@@ -24,6 +24,7 @@ var prototypeFileURLRe = regexp.MustCompile(`^/api/files/fil_[\w-]+$`)
 const jsSpace = `[\t\n\v\f\r \x{00a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]`
 
 var documentBoard = regexp.MustCompile("(?m)^```dou-whiteboard\n([^\n\r\\x{2028}\\x{2029}]*)\n```$")
+var documentFigure = regexp.MustCompile(`(?m)^<figure(?: style="width: [\d.]+%")?><img src="[^"\n]*" alt="([^"\n]*)" title="([^"\n]*)"></figure>$`)
 var pendingText = regexp.MustCompile(`(?s)<pending>(.*?)</pending>`)
 var escapedBrackets = regexp.MustCompile(`\\([[\]])`)
 var codeBlocks = regexp.MustCompile("(?s)```.*?```")
@@ -637,6 +638,7 @@ func artifactPreview(kind, content string) any {
 		return object{"kind": "dashboard", "widgets": 0, "takenAt": nil, "titles": []any{}, "tiles": []any{}, "isLive": false}
 	}
 	shown := documentBoard.ReplaceAllString(content, "")
+	shown = documentFigure.ReplaceAllString(shown, "$1 $2")
 	shown = pendingText.ReplaceAllString(shown, `\[${1}\]`)
 	text := escapedBrackets.ReplaceAllString(shown, "${1}")
 	text = codeBlocks.ReplaceAllString(text, " ")

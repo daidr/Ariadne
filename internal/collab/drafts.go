@@ -192,7 +192,9 @@ func (draft *Draft) updateDocumentPreview(trial *crdt.Doc, content string) (map[
 	if !ok {
 		return nil, errors.New("the draft overlaps another edit")
 	}
-	return changedDocumentBlocks(trial, func() error { return UpdateDocument(trial, merged, draft) })
+	return changedDocumentBlocks(trial, func() error {
+		return draft.room.updateAgentDocument(context.Background(), trial, merged, draft)
+	})
 }
 
 // Reserve the existing blocks a known replacement will change before any new

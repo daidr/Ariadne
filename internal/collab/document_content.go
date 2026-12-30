@@ -2,7 +2,6 @@ package collab
 
 import (
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -420,6 +419,15 @@ func sequenceOrders(fields *crdt.YMap, next []string, order string) {
 }
 
 func UpdateDocument(doc *crdt.Doc, markdown string, origin any) error {
+	return updateDocument(doc, markdown, origin, documentUpdateOptions{})
+}
+
+type documentUpdateOptions struct {
+	keepUploads bool // Only agent edits must preserve blocks absent from Markdown.
+	validate    func(before, next []documentBlock) error
+}
+
+func updateDocument(doc *crdt.Doc, markdown string, origin any, opts documentUpdateOptions) error {
 	next, err := parseMarkdown(markdown)
 	if err != nil {
 		return err
@@ -429,8 +437,13 @@ func UpdateDocument(doc *crdt.Doc, markdown string, origin any) error {
 	if err != nil {
 		return err
 	}
+	if opts.validate != nil {
+		if err := opts.validate(before, next); err != nil {
+			return err
+		}
+	}
 	doc.Transact(func(*crdt.Transaction) {
-		updateDocumentChildren(root, "", before, next)
+		updateDocumentChildren(root, "", before, next, opts.keepUploads)
 	}, origin)
 	return nil
 }
@@ -453,14 +466,25 @@ func blockKey(block documentBlock) string {
 	return block.kind + "\x00" + renderDocumentBlock(block, 1)
 }
 
+func pendingImage(block documentBlock) bool {
+	src, _ := block.props["src"].(string)
+	return block.kind == "image" && src == ""
+}
+
 func blockMatches(before, next []documentBlock) []int {
 	byKey := make(map[string][]int, len(before))
+	used := make([]bool, len(before))
 	for i, block := range before {
+		// DouEditor completes an upload by ID. Neither exact nor type-only
+		// matches may consume that ID for an image supplied by the agent.
+		if pendingImage(block) {
+			used[i] = true
+			continue
+		}
 		key := blockKey(block)
 		byKey[key] = append(byKey[key], i)
 	}
 	matches := make([]int, len(next))
-	used := make([]bool, len(before))
 	for i, block := range next {
 		key := blockKey(block)
 		options := byKey[key]
@@ -486,24 +510,21 @@ func blockMatches(before, next []documentBlock) []int {
 	return matches
 }
 
-func updateDocumentChildren(root *crdt.YMap, parent string, before, next []documentBlock) {
+func updateDocumentChildren(root *crdt.YMap, parent string, before, next []documentBlock, keepUploads bool) {
 	matches := blockMatches(before, next)
-	oldIDs := make([]string, len(before))
 	nextIDs := make([]string, len(next))
-	remain := map[string]bool{}
-	for i, block := range before {
-		oldIDs[i] = block.id
-	}
+	remain := make([]bool, len(before))
 	for i, block := range next {
 		var old documentBlock
 		if matches[i] >= 0 {
 			old = before[matches[i]]
+			remain[matches[i]] = true
 		}
 		id := old.id
 		if id == "" {
 			id = uuid.NewString()
 		}
-		nextIDs[i], remain[id] = id, true
+		nextIDs[i] = id
 		node := ensureMap(root, id)
 		var parentValue any = crdt.NullType{}
 		if parent != "" {
@@ -513,19 +534,53 @@ func updateDocumentChildren(root *crdt.YMap, parent string, before, next []docum
 			node.Set("parent", parentValue)
 		}
 		writeDocumentBlock(node, old, block)
-		updateDocumentChildren(root, id, old.children, block.children)
+		updateDocumentChildren(root, id, old.children, block.children, keepUploads)
 	}
-	for _, block := range before {
-		if !remain[block.id] {
-			removeDocumentBlock(root, block)
+	var uploads []int
+	for i, block := range before {
+		if keepUploads && pendingImage(block) {
+			uploads = append(uploads, i)
+		} else if !remain[i] {
+			removeDocumentBlock(root, block, keepUploads)
 		}
 	}
-	setSequence(root, oldIDs, nextIDs, "order")
+	if len(uploads) > 0 {
+		nextIDs = orderWithUploads(before, uploads, matches, nextIDs)
+	}
+	sequenceOrders(root, nextIDs, "order")
 }
 
-func removeDocumentBlock(root *crdt.YMap, block documentBlock) {
+// Anchor uploads to siblings that stay in order, not ones being moved. The
+// resulting increasing subsequence includes every upload, so sequenceOrders
+// can retain their keys without taking a draft lock on any upload.
+func orderWithUploads(before []documentBlock, uploads, matches []int, nextIDs []string) []string {
+	stable := increasingIndexes(matches, func(i int) bool { return i >= 0 }, func(a, b int) bool { return a < b })
+	ordered := make([]string, 0, len(nextIDs)+len(uploads))
+	start := 0
+	for i, match := range matches {
+		if !stable[i] {
+			continue
+		}
+		for len(uploads) > 0 && uploads[0] < match {
+			ordered = append(ordered, before[uploads[0]].id)
+			uploads = uploads[1:]
+		}
+		ordered = append(ordered, nextIDs[start:i+1]...)
+		start = i + 1
+	}
+	for _, index := range uploads {
+		ordered = append(ordered, before[index].id)
+	}
+	return append(ordered, nextIDs[start:]...)
+}
+
+func removeDocumentBlock(root *crdt.YMap, block documentBlock, keepUploads bool) {
 	for _, child := range block.children {
-		removeDocumentBlock(root, child)
+		if keepUploads && pendingImage(child) {
+			ensureMap(root, child.id).Set("parent", crdt.NullType{})
+			continue
+		}
+		removeDocumentBlock(root, child, keepUploads)
 	}
 	root.Delete(block.id)
 }
@@ -564,11 +619,4 @@ func writeDocumentBlock(node *crdt.YMap, old, next documentBlock) {
 		return
 	}
 	writeDocumentText(text, next.inline)
-}
-
-func ValidateDocument(markdown string) error {
-	if _, err := parseMarkdown(markdown); err != nil {
-		return fmt.Errorf("document: %w", err)
-	}
-	return nil
 }

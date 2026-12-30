@@ -4,7 +4,7 @@ import type {
   ArtifactCommentThreadView,
   DocumentAskAnswerBaseline,
 } from '@ariadne/core'
-import { DouEditor, editorKit, type EditorDocument, type PartialBlock } from '@dou-ui/editor'
+import { DouEditor, editorKit, image, type EditorDocument, type PartialBlock } from '@dou-ui/editor'
 import { collaboration } from '@dou-ui/editor/collaboration'
 import { whiteboardBlock } from '@dou-ui/editor/flow'
 import { markdownToBlocks } from '@dou-ui/editor/markdown'
@@ -73,8 +73,8 @@ const emit = defineEmits<{
 const active = defineModel<string | null>('activeComment', { default: null })
 
 const me = commentAuthor('user')
-// The same blocks as the server's (`documentExtensions`): a block one side does not know
-// is lost when the other writes the document. Images on a whiteboard are uploaded as files.
+// Keep the blocks in sync with internal/collab's Markdown reader and writer.
+// Both document and whiteboard images use project attachments.
 const upload = async (file: File) => (await api.uploadFile(props.projectId, file)).file.url
 const blocks = [
   editorKit({
@@ -83,6 +83,7 @@ const blocks = [
       languages: documentCodeLanguages,
     },
   }),
+  image({ upload }),
   whiteboardBlock({ upload, commentable: true, defaultTool: 'hand' }),
   pendingDocumentBlock,
   askDocumentBlock,
