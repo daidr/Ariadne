@@ -85,6 +85,15 @@ function attachmentsMatch(a: readonly Attachment[], b: readonly Attachment[]): b
   return a.every((file, index) => {
     const other = b[index]
     if (!other || file.fileId !== other.fileId) return false
+    const notes = other.imageNotes ?? []
+    if (
+      (file.imageNotes?.length ?? 0) !== notes.length ||
+      file.imageNotes?.some(({ x, y, w, h, note }, j) => {
+        const item = notes[j]!
+        return item.x !== x || item.y !== y || item.w !== w || item.h !== h || item.note !== note
+      })
+    )
+      return false
     const x = file.browserNote
     const y = other.browserNote
     if (!x || !y) return x === y

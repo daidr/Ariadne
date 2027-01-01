@@ -4,6 +4,7 @@ import {
   type BrowserNote,
   type FileType,
   type ImageType,
+  type ImageNote,
 } from '@ariadne/core'
 import type { ChatAttachment } from 'dou-ui'
 import { onBeforeUnmount, ref, type Ref } from 'vue'
@@ -14,6 +15,8 @@ import { report } from '../store'
 export interface Draft extends ChatAttachment {
   fileId?: string
   browserNote?: BrowserNote
+  imageNotes?: ImageNote[]
+  failedUpload?: File
 }
 
 /** What models take at most, as `MAX_MODEL_IMAGE_BYTES` in core says. */
@@ -94,13 +97,24 @@ export function useAttachments(
       entry.type = stored.mime
       entry.size = stored.size
       if (!entry.url && isInlineImage(stored.mime)) entry.url = stored.url
+      delete entry.failedUpload
       delete entry.status
     } catch (error) {
-      // Not kept: the reason (say, a type that cannot be sent) is shown instead.
       const index = files.value.findIndex((item) => item.uid === draft.uid)
-      if (index >= 0) release(files.value.splice(index, 1)[0]!)
+      const entry = files.value[index]
+      // Keep the source and any selections together, including an open editor.
+      if (entry?.url && !entry.browserNote && isInlineImage(entry.type)) {
+        entry.status = 'error'
+        entry.failedUpload = file
+      } else if (index >= 0) release(files.value.splice(index, 1)[0]!)
       report(error)
     }
+  }
+
+  function retry(file: Draft) {
+    if (file.status !== 'error' || !file.failedUpload) return
+    file.status = 'running'
+    void upload(file, file.failedUpload)
   }
 
   function add(list: Iterable<File>, browserNote?: BrowserNote) {
@@ -135,14 +149,16 @@ export function useAttachments(
               mime: (file.type || 'text/plain') as FileType,
               size: file.size ?? 0,
               ...(file.browserNote && { browserNote: file.browserNote }),
+              ...(file.imageNotes?.length && { imageNotes: file.imageNotes }),
             },
           ]
         : [],
     )
     return {
-      attachments: previews.map(({ fileId, name, browserNote }) => ({
+      attachments: previews.map(({ fileId, name, browserNote, imageNotes }) => ({
         fileId,
         name,
+        ...(imageNotes && { imageNotes }),
         ...(browserNote && { browserNote }),
       })),
       previews,
@@ -155,13 +171,15 @@ export function useAttachments(
   }
 
   if (!kept) onBeforeUnmount(() => files.value.forEach(release))
-  return { files, add, ready, take, release }
+  return { files, add, retry, ready, take, release }
 }
 
 /** A sent message's files, as the attachment list shows them. */
 export function shownAttachments(attachments: Attachment[]): Draft[] {
   return attachments.map((file) => ({
     uid: file.fileId,
+    fileId: file.fileId,
+    ...(file.imageNotes?.length && { imageNotes: file.imageNotes }),
     name: file.name,
     size: file.size,
     type: file.mime,

@@ -2,7 +2,6 @@
 import {
   DouAlert,
   DouButton,
-  DouChatAttachments,
   DouChatInput,
   DouChatPlan,
   DouChatMessage,
@@ -13,17 +12,16 @@ import {
   DouDropdownRadioGroup,
   DouDropdownSub,
   DouEmpty,
-  DouImagePreview,
   DouInput,
   DouLink,
   DouPopover,
   DouText,
-  type ChatAttachment,
   type ChatInputOption,
   type ChatMessageProps,
 } from 'dou-ui'
 import type {
   ChangeTotals,
+  ImageNote,
   MessageExcerpt,
   MessageView,
   NoticeView,
@@ -76,7 +74,8 @@ import { commonEmojis, shownReactions } from './reactions'
 import { clockText, t, tm } from '../i18n'
 import { placeTodo, todoPlan } from './todo'
 import DelegationTodo from './DelegationTodo.vue'
-import { isInlineImage, shownAttachments, useAttachments } from './attachments'
+import ImageLightbox from './ImageLightbox.vue'
+import { type Draft, isInlineImage, shownAttachments, useAttachments } from './attachments'
 import {
   composerFor,
   coordinatorComposerFor,
@@ -229,29 +228,74 @@ const mentions = useMentions(
 )
 
 // Images in the same message can be browsed together.
-const preview = ref<{ open: boolean; images: string[]; index: number }>({
-  open: false,
-  images: [],
-  index: 0,
+const preview = ref<{ images: Draft[]; index: number; history: boolean; noteIndex?: number }>()
+const previewOpen = ref(false)
+const previewDisabled = computed(() => {
+  const gallery = preview.value
+  const file = gallery?.images[gallery.index]
+  return (
+    resolved.value ||
+    !!file?.browserNote ||
+    !['image/png', 'image/jpeg', 'image/webp'].includes(file?.type ?? '')
+  )
 })
-function openAttachment(message: MessageView, file: ChatAttachment) {
-  if (!file.uid) return
+watch([active, conversationId], () => {
+  focusAfterPreview = false
+  previewOpen.value = false
+  preview.value = undefined
+})
+watch(
+  () => attachments.files.value.map((f) => f.uid),
+  (ids) => {
+    if (
+      previewOpen.value &&
+      preview.value &&
+      !preview.value.history &&
+      preview.value.images.some((image) => !ids.includes(image.uid))
+    )
+      previewOpen.value = false
+  },
+)
+function openAttachment(file: Draft, noteIndex?: number, message?: MessageView) {
   if (!isInlineImage(file.type)) {
-    openFilePreview({ id: String(file.uid), name: file.name, mime: file.type, size: file.size })
+    if (message)
+      openFilePreview({ id: String(file.uid), name: file.name, mime: file.type, size: file.size })
     return
   }
   if (!file.url) return
-  const images = shownAttachments(message.attachments).filter(
-    (item) => item.url && isInlineImage(item.type),
+  const files = message ? shownAttachments(message.attachments) : attachments.files.value
+  const images =
+    noteIndex === undefined ? files.filter((item) => item.url && isInlineImage(item.type)) : [file]
+  const index = images.findIndex((item) => item.uid === file.uid)
+  if (index < 0) return
+  preview.value = { images, index, history: !!message, noteIndex }
+  previewOpen.value = true
+}
+let focusAfterPreview = false
+function closedPreview() {
+  preview.value = undefined
+  if (focusAfterPreview) void addedExcerpt(innerWidth > 640)
+  focusAfterPreview = false
+}
+function addImageNote(note: ImageNote, editing: boolean) {
+  const gallery = preview.value
+  if (!gallery || resolved.value) return
+  const file = gallery.images[gallery.index]
+  if (!file || file.browserNote) return
+  const drafts = attachments.files.value
+  let target = drafts.find((d) =>
+    gallery.history ? d.fileId === file.fileId && !d.browserNote : d.uid === file.uid,
   )
-  preview.value = {
-    open: true,
-    images: images.map((item) => item.url!),
-    index: Math.max(
-      0,
-      images.findIndex((item) => item.uid === file.uid),
-    ),
+  if (!target) {
+    if (!gallery.history) return
+    target = { ...file, imageNotes: [] }
+    drafts.push(target)
   }
+  const notes = (target.imageNotes ??= [])
+  if (editing && gallery.noteIndex !== undefined) notes[gallery.noteIndex] = note
+  else notes.push(note)
+  // Wait for the dialog focus trap to release the thumbnail.
+  focusAfterPreview = true
 }
 
 // A thread opening shows nothing until its conversation is in.
@@ -805,12 +849,12 @@ function memoryNotice(notice: Extract<NoticeView, { kind: 'memory' | 'memory-eve
 /** The files sent with it, the text, then tables, charts and steps, then what it asks. */
 function partsOfMessage(message: ShownMessage): ChatMessageProps['parts'] {
   // The user's files lead, as they were sent before the words; an agent's follow its text.
-  const files = message.attachments.length ? [{ type: 'attachments' }] : []
+  const files =
+    message.attachments.length || message.excerpts?.length ? [{ type: 'attachments' }] : []
   const own = message.author === 'user'
   return [
     ...(message.replyTo ? [{ type: 'quote' }] : []),
     ...(own ? files : []),
-    ...(message.excerpts?.length ? [{ type: 'excerpts' }] : []),
     ...(message.content
       ? [{ type: 'text' as const, text: message.content, streaming: false }]
       : []),
@@ -1577,19 +1621,21 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
                   :quote="message.replyTo"
                   :conversation-id="message.conversationId"
                 />
-                <ExcerptAttachments
-                  v-else-if="part.type === 'excerpts' && message.excerpts"
-                  readonly
-                  :model-value="message.excerpts"
-                  :sources="committedMessages"
-                  @open="(excerpt, button) => excerptEditor?.preview(excerpt, button)"
-                />
-                <BrowserAttachments
-                  v-else-if="part.type === 'attachments'"
-                  :model-value="shownAttachments(message.attachments)"
-                  readonly
-                  @open="(file) => openAttachment(message, file)"
-                />
+                <div v-else-if="part.type === 'attachments'" class="attachment-bar">
+                  <BrowserAttachments
+                    v-if="message.attachments.length"
+                    :model-value="shownAttachments(message.attachments)"
+                    readonly
+                    @open="(file, index) => openAttachment(file, index, message)"
+                  />
+                  <ExcerptAttachments
+                    v-if="message.excerpts?.length"
+                    readonly
+                    :model-value="message.excerpts"
+                    :sources="committedMessages"
+                    @open="(excerpt, button) => excerptEditor?.preview(excerpt, button)"
+                  />
+                </div>
                 <AskBlock
                   v-else-if="part.type === 'ask' && message.ask"
                   class="reading-width"
@@ -1692,10 +1738,16 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
       <DouEmpty v-else :title="t('coordinator.title')" :description="t('coordinator.empty')" />
     </div>
 
-    <DouImagePreview
-      v-model:open="preview.open"
+    <ImageLightbox
+      v-if="preview"
+      v-model:open="previewOpen"
       v-model:index="preview.index"
       :images="preview.images"
+      :history="preview.history"
+      :note-index="preview.noteIndex"
+      :disabled="previewDisabled"
+      @add="addImageNote"
+      @closed="closedPreview"
     />
     <ExcerptEditor
       v-if="active && composer && state.detail"
@@ -1812,24 +1864,28 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
           @attach="attachments.add"
         >
           <template v-if="attachments.files.value.length || excerpts.length" #header>
-            <div
-              v-if="excerpts.length || attachments.files.value.some((file) => file.browserNote)"
-              ref="attachmentBar"
-              class="attachment-bar"
-              aria-live="polite"
-            >
-              <BrowserAttachments v-model="attachments.files.value" @remove="attachments.release" />
+            <div ref="attachmentBar" class="attachment-bar" aria-live="polite">
+              <BrowserAttachments
+                v-model="attachments.files.value"
+                @open="openAttachment"
+                @remove="attachments.release"
+              />
+              <DouButton
+                v-for="file in attachments.files.value.filter((f) => f.failedUpload)"
+                :key="file.uid"
+                :loading="file.status === 'running'"
+                size="sm"
+                variant="outline"
+                :title="file.name"
+                @click="attachments.retry(file)"
+                >{{ t('conversation.retry') }}</DouButton
+              >
               <ExcerptAttachments
                 v-model="excerpts"
                 :sources="committedMessages"
                 @open="(excerpt, button) => excerptEditor?.edit(excerpt, button)"
               />
             </div>
-            <DouChatAttachments
-              v-else
-              v-model="attachments.files.value"
-              @remove="attachments.release"
-            />
           </template>
           <template #actions>
             <input ref="picker" type="file" multiple hidden @change="pick" />

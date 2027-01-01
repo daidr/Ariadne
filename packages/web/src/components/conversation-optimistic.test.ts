@@ -390,6 +390,47 @@ describe('ConversationPanel optimistic user messages', () => {
     wrapper.unmount()
   })
 
+  test('keeps image notes attached to the original across removal, send and retry', async () => {
+    const request = Promise.withResolvers<{ message: MessageView }>()
+    const post = vi.spyOn(api, 'postMessage').mockReturnValueOnce(request.promise)
+    const composer = coordinatorComposerFor('prj_1')
+    const point = { x: 0.3, y: 0.6, w: 0, h: 0, note: '' }
+    const rect = { x: 0.1, y: 0.2, w: 0.25, h: 0.5, note: 'align' }
+    const input = { fileId: 'image', name: 'panel.png' }
+    composer.files.value = [
+      {
+        ...input,
+        uid: 'draft',
+        type: 'image/png',
+        size: 100,
+        url: 'blob:local',
+        imageNotes: [point, rect],
+      },
+    ]
+    const wrapper = mount(ConversationPanel, { attachTo: document.body })
+    try {
+      expect(wrapper.findAll('.web-pick')).toHaveLength(2)
+      await wrapper.get('.web-pick button + button').trigger('click')
+      expect(composer.files.value[0]?.imageNotes).toEqual([rect])
+      await wrapper.get('textarea').trigger('keydown', { key: 'Enter' })
+      await nextTick()
+      expect(post).toHaveBeenCalledWith(
+        'prj_1',
+        'crd_1',
+        '',
+        expect.objectContaining({ attachments: [{ ...input, imageNotes: [rect] }] }),
+      )
+      expect(wrapper.get('[data-pending] .web-pick strong').text()).toBe('align')
+      expect(wrapper.findAll('[data-pending] .web-pick button')).toHaveLength(1)
+      request.reject(new Error('offline'))
+      await flushPromises()
+      expect(composer.files.value[0]?.imageNotes).toEqual([rect])
+      expect(wrapper.get('.web-pick small').text()).toBe('panel.png')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   test.each(['', '这里需要调整'])(
     'keeps browser notes as cards when sending %j',
     async (content) => {

@@ -615,6 +615,9 @@ function fromProtoAttachments(list: readonly ProtoMessageAttachment[]): Attachme
       name: a.name,
       mime: a.mime,
       size: Number(a.size),
+      ...(a.imageNotes?.length && {
+        imageNotes: a.imageNotes.map(({ x, y, w, h, note }) => ({ x, y, w, h, note })),
+      }),
       ...(n &&
         r && {
           browserNote: {

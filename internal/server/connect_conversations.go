@@ -120,6 +120,21 @@ func (h *conversationServiceHandler) PostMessage(
 					"rect": object{"x": r.GetX(), "y": r.GetY(), "w": r.GetW(), "h": r.GetH(), "tag": r.GetTag()},
 				}
 			}
+			if len(a.GetImageNotes()) > 0 {
+				if len(req.Msg.Attachments) > 10 || a.GetBrowserNote() != nil {
+					return nil, badInput("attachments.imageNotes")
+				}
+				notes := make([]any, 0, len(a.ImageNotes))
+				for _, n := range a.ImageNotes {
+					notes = append(notes, object{"x": n.GetX(), "y": n.GetY(), "w": n.GetW(), "h": n.GetH(), "note": n.GetNote()})
+				}
+				marked, err := h.markedImage(ctx, req.Msg.GetProjectId(), a.GetFileId(), core.ReadImageNotes(notes))
+				if err != nil {
+					return nil, err
+				}
+				file["imageNotes"] = notes
+				file["markedFileId"] = marked
+			}
 			attachments = append(attachments, file)
 		}
 	}

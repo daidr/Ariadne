@@ -124,6 +124,16 @@ export interface Attachment {
   mime: FileType
   size: number
   browserNote?: BrowserNote
+  imageNotes?: ImageNote[]
+}
+
+/** Fractions of the oriented source image. Both extents are zero for a point. */
+export interface ImageNote {
+  x: number
+  y: number
+  w: number
+  h: number
+  note: string
 }
 
 export interface BrowserNote {

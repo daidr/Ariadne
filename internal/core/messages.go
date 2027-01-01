@@ -61,6 +61,32 @@ func ReadBrowserNote(raw any) *BrowserNote {
 		Width: int(width), Height: int(height), X: x, Y: y, W: w, H: h}
 }
 
+type ImageNote struct {
+	X, Y, W, H float64
+	Note       string
+}
+
+// ReadImageNotes rejects partial rectangles and invalid or unbounded collections.
+func ReadImageNotes(raw any) []ImageNote {
+	items, _ := raw.([]any)
+	if len(items) == 0 || len(items) > 32 {
+		return nil
+	}
+	notes := make([]ImageNote, 0, len(items))
+	for _, item := range items {
+		n := asObject(item)
+		x, xok := number(n["x"])
+		y, yok := number(n["y"])
+		w, wok := number(n["w"])
+		h, hok := number(n["h"])
+		if !xok || !yok || !wok || !hok || !(x >= 0 && y >= 0 && w >= 0 && h >= 0 && x+w <= 1+1e-9 && y+h <= 1+1e-9) || (w == 0) != (h == 0) || utf16Length(n.str("note")) > 4000 {
+			return nil
+		}
+		notes = append(notes, ImageNote{X: x, Y: y, W: w, H: h, Note: n.str("note")})
+	}
+	return notes
+}
+
 func messageAttachments(w *projectionWriter, projectID string, given []any) ([]object, error) {
 	if len(given) > 10 {
 		return nil, domainerr.New("error.tooManyAttachments", map[string]any{"max": 10})
@@ -94,6 +120,21 @@ func messageAttachments(w *projectionWriter, projectID string, given []any) ([]o
 				return nil, badInput("attachments.browserNote")
 			}
 			file["browserNote"] = note
+		}
+		if notes := item["imageNotes"]; notes != nil {
+			if item["browserNote"] != nil || !strings.HasPrefix(info.text("mime"), "image/") || ReadImageNotes(notes) == nil {
+				return nil, badInput("attachments.imageNotes")
+			}
+			id := item.str("markedFileId")
+			marked := w.one("SELECT mime, size FROM files WHERE project_id = ? AND id = ?", projectID, id)
+			if w.err != nil {
+				return nil, w.err
+			}
+			if marked == nil || !strings.HasPrefix(marked.text("mime"), "image/") {
+				return nil, badInput("attachments.imageNotes")
+			}
+			file["imageNotes"] = notes
+			file["markedImage"] = object{"fileId": id, "mime": marked["mime"], "size": marked["size"]}
 		}
 		attachments = append(attachments, file)
 	}

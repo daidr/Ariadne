@@ -78,10 +78,6 @@ function remove(uid: string) {
   flex-shrink: 0;
   --quote-width: 204px;
 }
-.excerpt-attachments.sent-excerpts {
-  flex-wrap: wrap;
-  max-width: 100%;
-}
 .changed {
   flex: none;
 }

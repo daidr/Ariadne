@@ -58,8 +58,24 @@ func formatByteSize(size int64) string {
 func attachedFiles(raw any, options ChatOptions) (string, []Attachment) {
 	files := attachments(raw)
 	parts := []string{}
-	for _, item := range arr(raw) {
+	for i, item := range arr(raw) {
 		file := obj(item)
+		if notes := core.ReadImageNotes(file["imageNotes"]); len(notes) > 0 {
+			// Keep the original in history. Substitute just one numbered copy on the model wire.
+			if marked := obj(file["markedImage"]); text(marked["fileId"]) != "" {
+				files[i].FileID = text(marked["fileId"])
+				files[i].MIME = text(marked["mime"])
+				files[i].Size = int64(num(marked["size"]))
+			}
+			parts = append(parts, fmt.Sprintf("Attachment %d (%s), annotations relative to top left (0-1):", i+1, Defang(files[i].Name)))
+			for j, n := range notes {
+				pos := fmt.Sprintf("x=%.5f y=%.5f", n.X, n.Y)
+				if n.W != 0 {
+					pos += fmt.Sprintf(" width=%.5f height=%.5f", n.W, n.H)
+				}
+				parts = append(parts, fmt.Sprintf("#%d %s %s", j+1, pos, Defang(n.Note)))
+			}
+		}
 		if n := core.ReadBrowserNote(file["browserNote"]); n != nil {
 			tag := ""
 			if n.Tag != "" {

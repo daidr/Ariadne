@@ -556,3 +556,85 @@ func TestDomain3ConnectServices(t *testing.T) {
 		t.Fatalf("expected idle stage and report after reopen, got stage=%s report=%s", reopened.Msg.GetThread().GetStage(), reopened.Msg.GetThread().GetLastReport())
 	}
 }
+
+func TestImageNotes(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo, err := core.Open(ctx, core.Options{Path: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	project, err := repo.CreateProject(ctx, new("Annotations"), core.ProjectStart{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, err := repo.CreateThread(ctx, project.ID, core.NewThread{Title: "Review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := New(Options{Repository: repo, Token: "test-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.Close()
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, 240, 160)), nil); err != nil {
+		t.Fatal(err)
+	}
+	store := files.Store{Events: repo.Store}
+	file, err := store.Save(ctx, project.ID, "image/jpeg", buf.Bytes(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := conversationServiceHandler{api: api}
+	notes := []*ariadnev1.ImageNote{{X: .5, Y: .5, Note: "point"}, {X: .1, Y: .1, W: .25, H: .2}}
+	a := &ariadnev1.AttachmentInput{FileId: file.ID, Name: "panel.jpg", ImageNotes: notes}
+	req := connect.NewRequest(&ariadnev1.PostMessageRequest{ProjectId: project.ID, ConversationId: thread.ID, Attachments: []*ariadnev1.AttachmentInput{a}})
+	resp, err := h.PostMessage(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := repo.GetMessage(ctx, resp.Msg.Message.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []*ariadnev1.MessageView{resp.Msg.Message, toProtoMessageView(saved)} {
+		if len(m.Attachments) != 1 || m.Attachments[0].FileId != file.ID || len(m.Attachments[0].ImageNotes) != 2 || !proto.Equal(m.Attachments[0].ImageNotes[0], notes[0]) || !proto.Equal(m.Attachments[0].ImageNotes[1], notes[1]) {
+			t.Fatalf("lost original or notes: %v", m)
+		}
+	}
+	rows, err := repo.ListTranscript(ctx, thread.ID, core.TranscriptOptions{ModelContext: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []transcript.Entry
+	for _, row := range rows {
+		entries = append(entries, row)
+	}
+	messages := transcript.ToMessages(entries, func(string) string { return "" }, transcript.ChatOptions{Images: true})
+	m := messages[len(messages)-1]
+	if !strings.Contains(m.Content, "#1 x=0.50000 y=0.50000 point") || !strings.Contains(m.Content, "#2 x=0.10000 y=0.10000 width=0.25000 height=0.20000") || len(m.Images) != 1 || m.Images[0].FileID == file.ID {
+		t.Fatalf("model projection: %+v", m)
+	}
+	marked, err := store.Read(ctx, m.Images[0].FileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, _, err := image.Decode(bytes.NewReader(marked.Data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []image.Point{{125, 80}, {24, 32}} {
+		r, g, _, _ := decoded.At(p.X, p.Y).RGBA()
+		if r <= g {
+			t.Errorf("missing marker at %v", p)
+		}
+	}
+	for _, invalid := range []*ariadnev1.ImageNote{{X: -1}, {X: .5, W: .6, H: .1}, {H: .1}, {Note: strings.Repeat("a", 4001)}} {
+		a.ImageNotes = []*ariadnev1.ImageNote{invalid}
+		if _, err := h.PostMessage(ctx, req); err == nil {
+			t.Errorf("accepted %v", invalid)
+		}
+	}
+}
