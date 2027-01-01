@@ -12,6 +12,7 @@ import (
 	"strconv"
 
 	"github.com/daidr/Ariadne/internal/core"
+	"github.com/daidr/Ariadne/internal/files"
 	"github.com/disintegration/imaging"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/basicfont"
@@ -21,31 +22,31 @@ import (
 
 // Render once before the message transaction. The derived file has its own
 // immutable identity for image budgets, cache keys and native session replay.
-func (h *conversationServiceHandler) markedImage(ctx context.Context, project, id string, notes []core.ImageNote) (string, error) {
+func (h *conversationServiceHandler) prepareMarkedImage(ctx context.Context, project, id string, notes []core.ImageNote) (files.Prepared, error) {
 	if len(notes) == 0 {
-		return "", badInput("attachments.imageNotes")
+		return files.Prepared{}, badInput("attachments.imageNotes")
 	}
 	store := h.api.files
 	info, err := store.AttachmentMetadata(ctx, project, []string{id})
 	if err != nil {
-		return "", err
+		return files.Prepared{}, err
 	}
 	switch info[id].MIME {
 	case "image/jpeg", "image/png", "image/webp":
 	default:
-		return "", badInput("attachments.imageNotes")
+		return files.Prepared{}, badInput("attachments.imageNotes")
 	}
 	file, err := store.Read(ctx, id)
 	if err != nil {
-		return "", err
+		return files.Prepared{}, err
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(file.Data))
 	if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 32_000_000/cfg.Height {
-		return "", badInput("attachments.imageNotes")
+		return files.Prepared{}, badInput("attachments.imageNotes")
 	}
 	src, err := imaging.Decode(bytes.NewReader(file.Data), imaging.AutoOrientation(true))
 	if err != nil {
-		return "", badInput("attachments.imageNotes")
+		return files.Prepared{}, badInput("attachments.imageNotes")
 	}
 	bounds := src.Bounds()
 	ratio := math.Min(1, 2560/float64(max(bounds.Dx(), bounds.Dy())))
@@ -61,20 +62,19 @@ func (h *conversationServiceHandler) markedImage(ctx context.Context, project, i
 	var buf bytes.Buffer
 	mime := "image/png"
 	if err := png.Encode(&buf, dst); err != nil {
-		return "", err
+		return files.Prepared{}, err
 	}
 	if buf.Len() > 5<<20 {
 		mime = "image/jpeg"
 		buf.Reset()
 		if err := jpeg.Encode(&buf, dst, &jpeg.Options{Quality: 80}); err != nil {
-			return "", err
+			return files.Prepared{}, err
 		}
 	}
 	if buf.Len() > 5<<20 {
-		return "", badInput("attachments.imageNotes")
+		return files.Prepared{}, badInput("attachments.imageNotes")
 	}
-	saved, err := store.Save(ctx, project, mime, buf.Bytes(), true)
-	return saved.ID, err
+	return files.Prepare(mime, buf.Bytes(), true)
 }
 
 func drawImageNote(dst *image.RGBA, n core.ImageNote, number int) {

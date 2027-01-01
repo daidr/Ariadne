@@ -3,12 +3,15 @@ package core
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/daidr/Ariadne/internal/domainerr"
 	"github.com/daidr/Ariadne/internal/eventstore"
+	"github.com/daidr/Ariadne/internal/files"
 	"github.com/daidr/Ariadne/internal/projectsettings"
 	"github.com/daidr/Ariadne/internal/textutil"
 )
@@ -18,18 +21,19 @@ var leadingDotPath = regexp.MustCompile(`^\./+`)
 var skillReference = regexp.MustCompile(`^[\p{L}\p{N}](?:[\p{L}\p{N}._-]{0,62}[\p{L}\p{N}])?(?:@[a-z][a-z0-9-]{0,31})?$`)
 
 type MessageInput struct {
-	ConversationID string         `json:"conversationId"`
-	Author         string         `json:"author"`
-	Content        string         `json:"content"`
-	Kind           string         `json:"kind"`
-	Blocks         []any          `json:"blocks"`
-	Attachments    []any          `json:"attachments"`
-	ReplyTo        *string        `json:"replyTo"`
-	Mentions       []any          `json:"mentions"`
-	Comments       []any          `json:"comments"`
-	Excerpts       []ExcerptInput `json:"excerpts"`
-	Cites          []string       `json:"cites"`
-	MessageID      *string        `json:"messageId"`
+	ConversationID string                  `json:"conversationId"`
+	Author         string                  `json:"author"`
+	Content        string                  `json:"content"`
+	Kind           string                  `json:"kind"`
+	Blocks         []any                   `json:"blocks"`
+	Attachments    []any                   `json:"attachments"`
+	MarkedImages   map[int]*files.Prepared `json:"-"` // Indexed by source attachment; never include bytes in events.
+	ReplyTo        *string                 `json:"replyTo"`
+	Mentions       []any                   `json:"mentions"`
+	Comments       []any                   `json:"comments"`
+	Excerpts       []ExcerptInput          `json:"excerpts"`
+	Cites          []string                `json:"cites"`
+	MessageID      *string                 `json:"messageId"`
 }
 
 // BrowserNote describes the viewport at capture time, not the file's pixel dimensions.
@@ -521,7 +525,30 @@ func postMessage(ctx context.Context, tx *eventstore.Transaction, projectID stri
 	return *message, nil
 }
 func (repo *Repository) PostMessage(ctx context.Context, projectID string, input MessageInput) (result MessageView, err error) {
+	if len(input.MarkedImages) > 0 {
+		for i, p := range input.MarkedImages {
+			if i < 0 || i >= len(input.Attachments) || p == nil || asObject(input.Attachments[i])["imageNotes"] == nil {
+				return MessageView{}, badInput("attachments.imageNotes")
+			}
+		}
+		finish, stageErr := repo.stagePreparedFiles(ctx, slices.Collect(maps.Values(input.MarkedImages)))
+		if stageErr != nil {
+			return MessageView{}, stageErr
+		}
+		defer func() { finish(err == nil) }()
+		input.Attachments = slices.Clone(input.Attachments)
+	}
 	err = repo.Store.Within(ctx, func(tx *eventstore.Transaction) error {
+		store := files.Store{Events: repo.Store}
+		for i, p := range input.MarkedImages {
+			saved, saveErr := store.SavePreparedTx(ctx, tx, projectID, *p)
+			if saveErr != nil {
+				return saveErr
+			}
+			file := maps.Clone(asObject(input.Attachments[i]))
+			file["markedFileId"] = saved.ID
+			input.Attachments[i] = file
+		}
 		result, err = postMessage(ctx, tx, projectID, input)
 		return err
 	})

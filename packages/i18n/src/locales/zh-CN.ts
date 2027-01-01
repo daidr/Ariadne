@@ -531,6 +531,8 @@ export const zhCN = {
   'excerpt.invalidWebUrl': '此页面的网址无法用于引用',
   'message.quote.coordinator': '协调器',
   'message.quote.thread': '讨论串',
+  'lightbox.tooLarge': '图片超过 3200 万像素，请缩小后再批注',
+  'lightbox.tooMany': '每张图片最多添加 {max} 条批注',
   'lightbox.out': '缩小',
   'lightbox.in': '放大',
   'lightbox.annotate': '添加批注',

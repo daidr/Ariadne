@@ -5,6 +5,7 @@ import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { api } from '../api'
 import { coordinatorComposerFor, emptyConversation, merge, state } from '../store'
+import ImageLightbox from './ImageLightbox.vue'
 import ConversationPanel from './ConversationPanel.vue'
 
 function makeMessage(
@@ -388,6 +389,63 @@ describe('ConversationPanel optimistic user messages', () => {
     expect(composer.skills.has('review')).toBe(true)
 
     wrapper.unmount()
+  })
+
+  test('merges notes on the same historical file after a failed send, including an open edit', async () => {
+    const request = Promise.withResolvers<{ message: MessageView }>()
+    const post = vi
+      .spyOn(api, 'postMessage')
+      .mockReturnValueOnce(request.promise)
+      .mockResolvedValueOnce({ message: makeMessage('retry', '') })
+    const composer = coordinatorComposerFor('prj_1')
+    const input = { fileId: 'image', name: 'a.png' }
+    const a = { x: 0, y: 0.1, w: 0, h: 0, note: 'A' },
+      b = { ...a, x: 0.3, note: 'B' }
+    state.coordinator.messages = [
+      makeMessage('history', '', {
+        attachments: [{ ...input, size: 100, mime: 'image/png', imageNotes: [a] }],
+      }),
+    ]
+    const wrapper = mount(ConversationPanel, { attachTo: document.body })
+    const add = async (note: typeof a, count: number) => {
+      await wrapper.get('[data-message-id="history"] .attachment-bar img').trigger('click')
+      const box = wrapper.getComponent(ImageLightbox)
+      expect(box.props('noteCount')).toBe(count)
+      box.vm.$emit('add', note, false)
+      box.vm.$emit('closed')
+      await nextTick()
+    }
+    try {
+      await add(a, 0)
+      const uid = composer.files.value[0]!.uid
+      expect(uid).not.toBe('image')
+      await wrapper.get('textarea').trigger('keydown', { key: 'Enter' })
+      await nextTick()
+      await add(b, 1)
+      expect(composer.files.value[0]!.uid).not.toBe(uid)
+      await wrapper.get('.dou-chat-input .web-pick button').trigger('click')
+      const box = wrapper.getComponent(ImageLightbox)
+      expect(box.props('noteIndex')).toBe(0)
+      request.reject(new Error('offline'))
+      await flushPromises()
+      expect(composer.files.value).toHaveLength(1)
+      expect(composer.files.value[0]?.imageNotes).toEqual([a, b])
+      expect(box.props('noteIndex')).toBe(1)
+      const edited = { ...b, note: 'edited B' }
+      box.vm.$emit('add', edited, true)
+      box.vm.$emit('closed')
+      await nextTick()
+      await wrapper.get('textarea').trigger('keydown', { key: 'Enter' })
+      await flushPromises()
+      expect(post).toHaveBeenLastCalledWith(
+        'prj_1',
+        'crd_1',
+        '',
+        expect.objectContaining({ attachments: [{ ...input, imageNotes: [a, edited] }] }),
+      )
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   test('keeps image notes attached to the original across removal, send and retry', async () => {

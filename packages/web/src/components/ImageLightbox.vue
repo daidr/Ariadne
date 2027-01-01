@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, watch, onBeforeUnmount } from 'vue'
-import { DouDialog, DouButton, DouTooltip, DouPopover, DouText } from 'dou-ui'
+import { DouDialog, DouButton, DouTooltip, DouPopover, DouText, toast } from 'dou-ui'
 import {
   MessagePlusIcon,
   ChevronLeftIcon,
@@ -17,12 +17,13 @@ import {
 import { useImageViewport } from './use-image-viewport'
 import ExcerptForm from './ExcerptForm.vue'
 import { t } from '../i18n'
-import type { Draft } from './attachments'
+import { type Draft, MAX_IMAGE_NOTES, MAX_IMAGE_NOTE_PIXELS } from './attachments'
 import type { ImageNote } from '@ariadne/core'
 import { projectSelection, type Box } from './image-selection'
 const props = defineProps<{
   images: Draft[]
   noteIndex?: number
+  noteCount?: number
   history: boolean
   disabled: boolean
 }>()
@@ -101,8 +102,22 @@ function clear() {
   text.value = ''
   first = latest = undefined
 }
+function canAdd() {
+  const img = image.value
+  if (!img?.naturalWidth) return false
+  if (img.naturalWidth * img.naturalHeight > MAX_IMAGE_NOTE_PIXELS) {
+    toast.danger(t('lightbox.tooLarge'))
+    return false
+  }
+  if ((props.noteCount ?? 0) >= MAX_IMAGE_NOTES) {
+    toast.danger(t('lightbox.tooMany', { max: MAX_IMAGE_NOTES }))
+    return false
+  }
+  return true
+}
 function submit() {
   if (!selected.value || readonly.value || props.disabled) return
+  if (!existing.value && !canAdd()) return
   emit('add', { ...selected.value, note: text.value.trim() }, existing.value)
   clear()
   open.value = false
@@ -110,6 +125,8 @@ function submit() {
 function toggle() {
   if (props.disabled || failed.value) return
   const next = !marking.value
+  if (next && !canAdd()) return
+  if (next && (moving.value || settling.value)) cancelSwipe()
   clear()
   marking.value = next
 }
@@ -138,13 +155,18 @@ let timer = 0,
   mask = false
 const fingers = new Set<number>()
 onBeforeUnmount(() => clearTimeout(timer))
-function clearAll() {
-  failed.value = false
+const pagingLocked = computed(() => marking.value || visible.value)
+function cancelSwipe() {
   clearTimeout(timer)
   shift.value = 0
   settling.value = moving.value = false
   pan = multi = far = mask = false
   fingers.clear()
+  viewport.cancelGestures()
+}
+function clearAll() {
+  failed.value = false
+  cancelSwipe()
   clear()
   reset()
 }
@@ -155,7 +177,7 @@ watch([open, index], () => {
   })
 })
 function jump(delta: number) {
-  if (props.images[index.value + delta]) index.value += delta
+  if (!pagingLocked.value && props.images[index.value + delta]) index.value += delta
 }
 function down(e: PointerEvent) {
   if (e.button !== 0 || settling.value) return
@@ -378,7 +400,7 @@ function keys(e: KeyboardEvent) {
             :key="d"
             variant="ghost"
             :class="d < 0 ? 'prev' : 'after'"
-            :disabled="!images[index + d]"
+            :disabled="pagingLocked || !images[index + d]"
             :aria-label="d < 0 ? t('lightbox.prev') : t('lightbox.next')"
             @click="jump(d)"
             ><component :is="d < 0 ? ChevronLeftIcon : ChevronRightIcon" /></DouButton

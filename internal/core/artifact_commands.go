@@ -94,13 +94,21 @@ func (repo *Repository) stageArtifactImages(ctx context.Context, pre *preparedAr
 	if pre == nil || len(pre.images) == 0 || repo.Store.BlobsDir() == "" {
 		return func(bool) {}, nil
 	}
-	for _, img := range pre.images {
-		if img.err != nil {
+	prepared := make([]*files.Prepared, 0, len(pre.images))
+	for i := range pre.images {
+		if pre.images[i].err != nil {
 			return func(bool) {}, nil
 		}
+		prepared = append(prepared, &pre.images[i].prepared)
 	}
+	return repo.stagePreparedFiles(ctx, prepared)
+}
+
+// Stage outside SQLite, pin through commit, and on failure only prune blobs
+// created by this attempt which still have no references or other pins.
+func (repo *Repository) stagePreparedFiles(ctx context.Context, prepared []*files.Prepared) (func(bool), error) {
 	store := files.Store{Events: repo.Store}
-	unpins := make([]func(), 0, len(pre.images))
+	unpins := make([]func(), 0, len(prepared))
 	var createdDigests []string
 	finish := func(committed bool) {
 		for _, fn := range unpins {
@@ -112,15 +120,15 @@ func (repo *Repository) stageArtifactImages(ctx context.Context, pre *preparedAr
 			cancel()
 		}
 	}
-	for i := range pre.images {
-		unpin, err := store.Stage(&pre.images[i].prepared)
+	for _, p := range prepared {
+		unpin, err := store.Stage(p)
 		if err != nil {
 			finish(false)
 			return nil, err
 		}
 		unpins = append(unpins, unpin)
-		if pre.images[i].prepared.StagedCreated() {
-			createdDigests = append(createdDigests, pre.images[i].prepared.Digest)
+		if p.StagedCreated() {
+			createdDigests = append(createdDigests, p.Digest)
 		}
 	}
 	return finish, nil

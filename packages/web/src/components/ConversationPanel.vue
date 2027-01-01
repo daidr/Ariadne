@@ -228,11 +228,27 @@ const mentions = useMentions(
 )
 
 // Images in the same message can be browsed together.
-const preview = ref<{ images: Draft[]; index: number; history: boolean; noteIndex?: number }>()
+const preview = ref<{ images: Draft[]; index: number; history: boolean; note?: ImageNote }>()
 const previewOpen = ref(false)
+const previewFile = computed(() => preview.value?.images[preview.value.index])
+const previewNoteIndex = computed(() =>
+  preview.value?.note ? previewFile.value?.imageNotes?.indexOf(preview.value.note) : undefined,
+)
+const previewTarget = computed(() => {
+  const file = previewFile.value
+  if (!file) return undefined
+  return attachments.files.value.find((d) =>
+    preview.value?.history ? d.fileId === file.fileId && !d.browserNote : d.uid === file.uid,
+  )
+})
+const previewNoteCount = computed(() => {
+  const target = previewTarget.value
+  if (target) return attachments.noteCount(target)
+  // A historical image's own notes are not part of the new draft.
+  return previewFile.value ? attachments.noteCount({ ...previewFile.value, imageNotes: [] }) : 0
+})
 const previewDisabled = computed(() => {
-  const gallery = preview.value
-  const file = gallery?.images[gallery.index]
+  const file = previewFile.value
   return (
     resolved.value ||
     !!file?.browserNote ||
@@ -268,7 +284,12 @@ function openAttachment(file: Draft, noteIndex?: number, message?: MessageView) 
     noteIndex === undefined ? files.filter((item) => item.url && isInlineImage(item.type)) : [file]
   const index = images.findIndex((item) => item.uid === file.uid)
   if (index < 0) return
-  preview.value = { images, index, history: !!message, noteIndex }
+  preview.value = {
+    images,
+    index,
+    history: !!message,
+    note: noteIndex === undefined ? undefined : file.imageNotes?.[noteIndex],
+  }
   previewOpen.value = true
 }
 let focusAfterPreview = false
@@ -282,18 +303,14 @@ function addImageNote(note: ImageNote, editing: boolean) {
   if (!gallery || resolved.value) return
   const file = gallery.images[gallery.index]
   if (!file || file.browserNote) return
-  const drafts = attachments.files.value
-  let target = drafts.find((d) =>
-    gallery.history ? d.fileId === file.fileId && !d.browserNote : d.uid === file.uid,
-  )
-  if (!target) {
-    if (!gallery.history) return
-    target = { ...file, imageNotes: [] }
-    drafts.push(target)
-  }
+  const target =
+    previewTarget.value ?? (gallery.history ? attachments.historyDraft(file) : undefined)
+  if (!target) return
   const notes = (target.imageNotes ??= [])
-  if (editing && gallery.noteIndex !== undefined) notes[gallery.noteIndex] = note
-  else notes.push(note)
+  const index = previewNoteIndex.value
+  if (editing) {
+    if (index !== undefined && index >= 0) notes[index] = note
+  } else notes.push(note)
   // Wait for the dialog focus trap to release the thumbnail.
   focusAfterPreview = true
 }
@@ -1744,7 +1761,8 @@ watch([() => view.value.messages.at(-1)?.id, active], ([last, visible]) => {
       v-model:index="preview.index"
       :images="preview.images"
       :history="preview.history"
-      :note-index="preview.noteIndex"
+      :note-index="previewNoteIndex"
+      :note-count="previewNoteCount"
       :disabled="previewDisabled"
       @add="addImageNote"
       @closed="closedPreview"

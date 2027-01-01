@@ -10,6 +10,7 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/daidr/Ariadne/internal/core"
+	"github.com/daidr/Ariadne/internal/files"
 	ariadnev1 "github.com/daidr/Ariadne/internal/gen/proto/ariadne/v1"
 	"github.com/daidr/Ariadne/internal/gen/proto/ariadne/v1/ariadnev1connect"
 	"github.com/daidr/Ariadne/internal/links"
@@ -109,9 +110,10 @@ func (h *conversationServiceHandler) PostMessage(
 		return nil, badInput("conversationId")
 	}
 	var attachments []any
+	var markedImages map[int]*files.Prepared
 	if len(req.Msg.Attachments) > 0 {
 		attachments = make([]any, 0, len(req.Msg.Attachments))
-		for _, a := range req.Msg.Attachments {
+		for i, a := range req.Msg.Attachments {
 			file := object{"fileId": a.GetFileId(), "name": a.GetName()}
 			if note := a.GetBrowserNote(); note != nil {
 				r := note.GetRect()
@@ -128,12 +130,15 @@ func (h *conversationServiceHandler) PostMessage(
 				for _, n := range a.ImageNotes {
 					notes = append(notes, object{"x": n.GetX(), "y": n.GetY(), "w": n.GetW(), "h": n.GetH(), "note": n.GetNote()})
 				}
-				marked, err := h.markedImage(ctx, req.Msg.GetProjectId(), a.GetFileId(), core.ReadImageNotes(notes))
+				marked, err := h.prepareMarkedImage(ctx, req.Msg.GetProjectId(), a.GetFileId(), core.ReadImageNotes(notes))
 				if err != nil {
 					return nil, err
 				}
 				file["imageNotes"] = notes
-				file["markedFileId"] = marked
+				if markedImages == nil {
+					markedImages = make(map[int]*files.Prepared)
+				}
+				markedImages[i] = &marked
 			}
 			attachments = append(attachments, file)
 		}
@@ -195,6 +200,7 @@ func (h *conversationServiceHandler) PostMessage(
 		Author:         "user",
 		Content:        req.Msg.GetContent(),
 		Attachments:    attachments,
+		MarkedImages:   markedImages,
 		Mentions:       mentions,
 		Comments:       comments,
 		Excerpts:       excerpts,

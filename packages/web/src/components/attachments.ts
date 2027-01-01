@@ -7,9 +7,17 @@ import {
   type ImageNote,
 } from '@ariadne/core'
 import type { ChatAttachment } from 'dou-ui'
-import { onBeforeUnmount, ref, type Ref } from 'vue'
+import { onBeforeUnmount, reactive, ref, type Ref } from 'vue'
 import { api } from '../api'
 import { report } from '../store'
+
+// Keep the limits in sync with core.ReadImageNotes and the Go renderer.
+export const MAX_IMAGE_NOTES = 32
+export const MAX_IMAGE_NOTE_PIXELS = 32_000_000
+let next = 0
+const draftId = () => 'a' + Date.now().toString(36) + '-' + next++
+// Several mounted panels can share a single composer's file list.
+const reservations = new WeakMap<Ref<Draft[]>, Map<string, number>>()
 
 /** A file in the input, while it uploads and once it is stored. */
 export interface Draft extends ChatAttachment {
@@ -83,7 +91,17 @@ export function useAttachments(
   kept?: Ref<Draft[]>,
 ) {
   const files = kept ?? ref<Draft[]>([])
-  let next = 0
+  // Reserve room for pending notes until a failed send can be restored.
+  const pending = reservations.get(files) ?? reactive(new Map<string, number>())
+  reservations.set(files, pending)
+  function noteCount(draft: Draft) {
+    return (draft.imageNotes?.length ?? 0) + (draft.fileId ? (pending.get(draft.fileId) ?? 0) : 0)
+  }
+  function historyDraft(file: Draft) {
+    const draft: Draft = { ...file, uid: draftId(), imageNotes: [] }
+    files.value.push(draft)
+    return draft
+  }
 
   async function upload(draft: Draft, file: File) {
     const project = projectId()
@@ -120,7 +138,7 @@ export function useAttachments(
   function add(list: Iterable<File>, browserNote?: BrowserNote) {
     for (const file of list) {
       const draft: Draft = {
-        uid: `a${Date.now().toString(36)}${next++}`,
+        uid: draftId(),
         name: file.name || 'file',
         ...(browserNote && { browserNote }),
         size: file.size,
@@ -140,6 +158,9 @@ export function useAttachments(
   function take() {
     const taken = files.value
     files.value = []
+    for (const file of taken) {
+      if (file.fileId && file.imageNotes?.length) pending.set(file.fileId, noteCount(file))
+    }
     const previews = taken.flatMap((file): Attachment[] =>
       file.fileId
         ? [
@@ -164,14 +185,41 @@ export function useAttachments(
       previews,
       /** Sent: let go of their previews. Not sent: back in the list for another try. */
       settle(sent: boolean) {
-        if (sent) taken.forEach(release)
-        else files.value = [...taken, ...files.value]
+        const restored: Draft[] = []
+        for (const file of taken) {
+          const id = file.fileId
+          if (id && file.imageNotes?.length) {
+            const remaining = (pending.get(id) ?? 0) - file.imageNotes.length
+            if (remaining > 0) pending.set(id, remaining)
+            else pending.delete(id)
+          }
+          if (sent) {
+            release(file)
+            continue
+          }
+          // Keep the identity of the draft that may still be open for editing.
+          const current =
+            id &&
+            !file.browserNote &&
+            isInlineImage(file.type) &&
+            files.value.find(
+              (d) =>
+                d.fileId === id &&
+                !d.browserNote &&
+                (d.imageNotes?.length || file.imageNotes?.length),
+            )
+          if (current) {
+            current.imageNotes = [...(file.imageNotes ?? []), ...(current.imageNotes ?? [])]
+            release(file)
+          } else restored.push(file)
+        }
+        if (restored.length) files.value = [...restored, ...files.value]
       },
     }
   }
 
   if (!kept) onBeforeUnmount(() => files.value.forEach(release))
-  return { files, add, retry, ready, take, release }
+  return { files, add, retry, ready, take, release, historyDraft, noteCount }
 }
 
 /** A sent message's files, as the attachment list shows them. */

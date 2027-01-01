@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/jpeg"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -560,7 +561,7 @@ func TestDomain3ConnectServices(t *testing.T) {
 func TestImageNotes(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	repo, err := core.Open(ctx, core.Options{Path: ":memory:"})
+	repo, err := core.Open(ctx, core.Options{Path: ":memory:", BlobsDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -591,6 +592,28 @@ func TestImageNotes(t *testing.T) {
 	notes := []*ariadnev1.ImageNote{{X: .5, Y: .5, Note: "point"}, {X: .1, Y: .1, W: .25, H: .2}}
 	a := &ariadnev1.AttachmentInput{FileId: file.ID, Name: "panel.jpg", ImageNotes: notes}
 	req := connect.NewRequest(&ariadnev1.PostMessageRequest{ProjectId: project.ID, ConversationId: thread.ID, Attachments: []*ariadnev1.AttachmentInput{a}})
+	// Neither preparation failure nor a late transactional failure may leave a file.
+	candidate, err := h.prepareMarkedImage(ctx, project.ID, file.ID, []core.ImageNote{{X: .5, Y: .5, Note: "point"}, {X: .1, Y: .1, W: .25, H: .2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []*ariadnev1.AttachmentInput{
+		{FileId: file.ID, ImageNotes: []*ariadnev1.ImageNote{{X: -1}}},
+		{FileId: "missing"},
+	} {
+		req.Msg.Attachments = []*ariadnev1.AttachmentInput{a, invalid}
+		if _, err := h.PostMessage(ctx, req); err == nil {
+			t.Fatal("accepted invalid attachment")
+		}
+		var count int
+		if err := repo.Store.DB().QueryRowContext(ctx, "SELECT count(*) FROM files WHERE project_id=?", project.ID).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("file count after failed send = %d: %v", count, err)
+		}
+		if _, err := os.Stat(files.BlobPath(repo.Store.BlobsDir(), candidate.Digest)); !os.IsNotExist(err) {
+			t.Fatalf("marked image left on disk: %v", err)
+		}
+	}
+	req.Msg.Attachments = []*ariadnev1.AttachmentInput{a}
 	resp, err := h.PostMessage(ctx, req)
 	if err != nil {
 		t.Fatal(err)
@@ -617,6 +640,12 @@ func TestImageNotes(t *testing.T) {
 	if !strings.Contains(m.Content, "#1 x=0.50000 y=0.50000 point") || !strings.Contains(m.Content, "#2 x=0.10000 y=0.10000 width=0.25000 height=0.20000") || len(m.Images) != 1 || m.Images[0].FileID == file.ID {
 		t.Fatalf("model projection: %+v", m)
 	}
+	// A failed attempt reusing the committed blob must not remove it.
+	req.Msg.Attachments = append(req.Msg.Attachments, &ariadnev1.AttachmentInput{FileId: "missing"})
+	if _, err := h.PostMessage(ctx, req); err == nil {
+		t.Fatal("expected rollback")
+	}
+	req.Msg.Attachments = req.Msg.Attachments[:1]
 	marked, err := store.Read(ctx, m.Images[0].FileID)
 	if err != nil {
 		t.Fatal(err)

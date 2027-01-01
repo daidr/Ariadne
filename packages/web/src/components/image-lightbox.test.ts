@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
-import { describe, expect, test } from 'vitest'
+import { toast } from 'dou-ui'
+import { describe, expect, test, vi } from 'vitest'
 import { projectSelection } from './image-selection'
 import ImageLightbox from './ImageLightbox.vue'
 
@@ -21,6 +22,111 @@ describe('image selections', () => {
           }
         }
   })
+  test('blocks keyboard, controls and a queued swipe until annotation ends', async () => {
+    const wrapper = mount(ImageLightbox, {
+      attachTo: document.body,
+      props: {
+        open: true,
+        history: false,
+        disabled: false,
+        images: [
+          { uid: 'a', name: 'a.png', url: 'blob:a' },
+          { uid: 'b', name: 'b.png', url: 'blob:b' },
+        ],
+      },
+    })
+    try {
+      await nextTick()
+      const image = document.querySelector<HTMLImageElement>('.surface img')!
+      Object.defineProperty(image, 'naturalWidth', { value: 300 })
+      image.getBoundingClientRect = () => new DOMRect(0, 0, 300, 200)
+      const point = (type: string, x: number) =>
+        image.dispatchEvent(
+          new PointerEvent(type, {
+            clientX: x,
+            clientY: 100,
+            pointerId: 1,
+            pointerType: 'touch',
+            button: 0,
+            bubbles: true,
+          }),
+        )
+      const tool = document.querySelector<HTMLButtonElement>('.bar [aria-pressed]')!
+      const next = document.querySelector<HTMLButtonElement>('.chrome .after')!
+      const right = () =>
+        tool.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      vi.useFakeTimers()
+      point('pointerdown', 280)
+      point('pointermove', 20)
+      point('pointerup', 20)
+      tool.click()
+      await nextTick()
+      vi.advanceTimersByTime(300)
+      right()
+      expect(next.disabled).toBe(true)
+      point('pointerdown', 100)
+      point('pointerup', 100)
+      await nextTick()
+      await nextTick()
+      const field = document.querySelector<HTMLTextAreaElement>('.region-pop textarea')!
+      field.value = 'unsaved'
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      next.click()
+      right()
+      await nextTick()
+      expect(wrapper.emitted('update:index')).toBeUndefined()
+      expect(document.querySelector<HTMLTextAreaElement>('.region-pop textarea')?.value).toBe(
+        'unsaved',
+      )
+      document.querySelector<HTMLButtonElement>('.region-pop .actions button')!.click()
+      await nextTick()
+      expect(next.disabled).toBe(false)
+      right()
+      expect(wrapper.emitted('update:index')).toEqual([[1]])
+    } finally {
+      vi.useRealTimers()
+      wrapper.unmount()
+    }
+  })
+  test.each([true, false])(
+    'checks dimensions and note count before marking, history=%s',
+    async (history) => {
+      const notify = vi.spyOn(toast, 'danger')
+      const wrapper = mount(ImageLightbox, {
+        attachTo: document.body,
+        props: {
+          history,
+          open: true,
+          disabled: false,
+          images: [{ uid: 'a', name: 'a.png', url: 'blob:a' }],
+        },
+      })
+      try {
+        await nextTick()
+        const image = document.querySelector<HTMLImageElement>('.surface img')!
+        Object.defineProperty(image, 'naturalWidth', { value: 8000 })
+        Object.defineProperty(image, 'naturalHeight', { value: 4200, configurable: true })
+        const tool = document.querySelector<HTMLButtonElement>('.bar [aria-pressed]')!
+        tool.click()
+        await nextTick()
+        expect(tool.getAttribute('aria-pressed')).toBe('false')
+        expect(notify).toHaveBeenCalledTimes(1)
+        Object.defineProperty(image, 'naturalHeight', { value: 4000 })
+        await wrapper.setProps({ noteCount: 32 })
+        tool.click()
+        await nextTick()
+        expect(tool.getAttribute('aria-pressed')).toBe('false')
+        expect(notify).toHaveBeenCalledTimes(2)
+        await wrapper.setProps({ noteCount: 31 })
+        tool.click()
+        await nextTick()
+        expect(tool.getAttribute('aria-pressed')).toBe('true')
+      } finally {
+        wrapper.unmount()
+        notify.mockRestore()
+      }
+    },
+  )
   test.each([false, true])('adds a single normalized annotation, drag=%s', async (drag) => {
     const wrapper = mount(ImageLightbox, {
       attachTo: document.body,

@@ -540,6 +540,8 @@ export const en: Record<MessageKey, string> = {
   'excerpt.invalidWebUrl': 'This page URL cannot be used for a quote',
   'message.quote.coordinator': 'Coordinator',
   'message.quote.thread': 'Thread',
+  'lightbox.tooLarge': 'This image exceeds 32 megapixels. Resize it before annotating.',
+  'lightbox.tooMany': 'Each image supports up to {max} annotations',
   'lightbox.out': 'Zoom out',
   'lightbox.in': 'Zoom in',
   'lightbox.annotate': 'Annotate',
