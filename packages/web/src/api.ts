@@ -1973,7 +1973,7 @@ export const api = {
 /** What a message carries besides its text. */
 export interface MessageExtras {
   excerpts?: MessageExcerpt[]
-  attachments?: Pick<Attachment, 'fileId' | 'name' | 'browserNote'>[]
+  attachments?: Pick<Attachment, 'fileId' | 'name' | 'browserNote' | 'imageNotes'>[]
   mentions?: MentionInput[]
   comments?: LineComment[]
 }

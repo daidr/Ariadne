@@ -1034,6 +1034,9 @@ func toProtoAttachments(raw any) []*ariadnev1.MessageAttachment {
 			Mime:   protoStr(m["mime"]),
 			Size:   protoInt64(m["size"]),
 		}
+		for _, n := range core.ReadImageNotes(m["imageNotes"]) {
+			file.ImageNotes = append(file.ImageNotes, &ariadnev1.ImageNote{X: n.X, Y: n.Y, W: n.W, H: n.H, Note: n.Note})
+		}
 		if n := core.ReadBrowserNote(m["browserNote"]); n != nil {
 			file.BrowserNote = &ariadnev1.BrowserNote{
 				Url: n.URL, Width: uint32(n.Width), Height: uint32(n.Height), Note: n.Note,

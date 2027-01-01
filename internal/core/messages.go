@@ -3,12 +3,15 @@ package core
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/daidr/Ariadne/internal/domainerr"
 	"github.com/daidr/Ariadne/internal/eventstore"
+	"github.com/daidr/Ariadne/internal/files"
 	"github.com/daidr/Ariadne/internal/projectsettings"
 	"github.com/daidr/Ariadne/internal/textutil"
 )
@@ -18,18 +21,19 @@ var leadingDotPath = regexp.MustCompile(`^\./+`)
 var skillReference = regexp.MustCompile(`^[\p{L}\p{N}](?:[\p{L}\p{N}._-]{0,62}[\p{L}\p{N}])?(?:@[a-z][a-z0-9-]{0,31})?$`)
 
 type MessageInput struct {
-	ConversationID string         `json:"conversationId"`
-	Author         string         `json:"author"`
-	Content        string         `json:"content"`
-	Kind           string         `json:"kind"`
-	Blocks         []any          `json:"blocks"`
-	Attachments    []any          `json:"attachments"`
-	ReplyTo        *string        `json:"replyTo"`
-	Mentions       []any          `json:"mentions"`
-	Comments       []any          `json:"comments"`
-	Excerpts       []ExcerptInput `json:"excerpts"`
-	Cites          []string       `json:"cites"`
-	MessageID      *string        `json:"messageId"`
+	ConversationID string                  `json:"conversationId"`
+	Author         string                  `json:"author"`
+	Content        string                  `json:"content"`
+	Kind           string                  `json:"kind"`
+	Blocks         []any                   `json:"blocks"`
+	Attachments    []any                   `json:"attachments"`
+	MarkedImages   map[int]*files.Prepared `json:"-"` // Indexed by source attachment; never include bytes in events.
+	ReplyTo        *string                 `json:"replyTo"`
+	Mentions       []any                   `json:"mentions"`
+	Comments       []any                   `json:"comments"`
+	Excerpts       []ExcerptInput          `json:"excerpts"`
+	Cites          []string                `json:"cites"`
+	MessageID      *string                 `json:"messageId"`
 }
 
 // BrowserNote describes the viewport at capture time, not the file's pixel dimensions.
@@ -59,6 +63,32 @@ func ReadBrowserNote(raw any) *BrowserNote {
 	}
 	return &BrowserNote{URL: n.str("url"), Tag: r.str("tag"), Note: n.str("note"),
 		Width: int(width), Height: int(height), X: x, Y: y, W: w, H: h}
+}
+
+type ImageNote struct {
+	X, Y, W, H float64
+	Note       string
+}
+
+// ReadImageNotes rejects partial rectangles and invalid or unbounded collections.
+func ReadImageNotes(raw any) []ImageNote {
+	items, _ := raw.([]any)
+	if len(items) == 0 || len(items) > 32 {
+		return nil
+	}
+	notes := make([]ImageNote, 0, len(items))
+	for _, item := range items {
+		n := asObject(item)
+		x, xok := number(n["x"])
+		y, yok := number(n["y"])
+		w, wok := number(n["w"])
+		h, hok := number(n["h"])
+		if !xok || !yok || !wok || !hok || !(x >= 0 && y >= 0 && w >= 0 && h >= 0 && x+w <= 1+1e-9 && y+h <= 1+1e-9) || (w == 0) != (h == 0) || utf16Length(n.str("note")) > 4000 {
+			return nil
+		}
+		notes = append(notes, ImageNote{X: x, Y: y, W: w, H: h, Note: n.str("note")})
+	}
+	return notes
 }
 
 func messageAttachments(w *projectionWriter, projectID string, given []any) ([]object, error) {
@@ -94,6 +124,21 @@ func messageAttachments(w *projectionWriter, projectID string, given []any) ([]o
 				return nil, badInput("attachments.browserNote")
 			}
 			file["browserNote"] = note
+		}
+		if notes := item["imageNotes"]; notes != nil {
+			if item["browserNote"] != nil || !strings.HasPrefix(info.text("mime"), "image/") || ReadImageNotes(notes) == nil {
+				return nil, badInput("attachments.imageNotes")
+			}
+			id := item.str("markedFileId")
+			marked := w.one("SELECT mime, size FROM files WHERE project_id = ? AND id = ?", projectID, id)
+			if w.err != nil {
+				return nil, w.err
+			}
+			if marked == nil || !strings.HasPrefix(marked.text("mime"), "image/") {
+				return nil, badInput("attachments.imageNotes")
+			}
+			file["imageNotes"] = notes
+			file["markedImage"] = object{"fileId": id, "mime": marked["mime"], "size": marked["size"]}
 		}
 		attachments = append(attachments, file)
 	}
@@ -480,7 +525,30 @@ func postMessage(ctx context.Context, tx *eventstore.Transaction, projectID stri
 	return *message, nil
 }
 func (repo *Repository) PostMessage(ctx context.Context, projectID string, input MessageInput) (result MessageView, err error) {
+	if len(input.MarkedImages) > 0 {
+		for i, p := range input.MarkedImages {
+			if i < 0 || i >= len(input.Attachments) || p == nil || asObject(input.Attachments[i])["imageNotes"] == nil {
+				return MessageView{}, badInput("attachments.imageNotes")
+			}
+		}
+		finish, stageErr := repo.stagePreparedFiles(ctx, slices.Collect(maps.Values(input.MarkedImages)))
+		if stageErr != nil {
+			return MessageView{}, stageErr
+		}
+		defer func() { finish(err == nil) }()
+		input.Attachments = slices.Clone(input.Attachments)
+	}
 	err = repo.Store.Within(ctx, func(tx *eventstore.Transaction) error {
+		store := files.Store{Events: repo.Store}
+		for i, p := range input.MarkedImages {
+			saved, saveErr := store.SavePreparedTx(ctx, tx, projectID, *p)
+			if saveErr != nil {
+				return saveErr
+			}
+			file := maps.Clone(asObject(input.Attachments[i]))
+			file["markedFileId"] = saved.ID
+			input.Attachments[i] = file
+		}
 		result, err = postMessage(ctx, tx, projectID, input)
 		return err
 	})

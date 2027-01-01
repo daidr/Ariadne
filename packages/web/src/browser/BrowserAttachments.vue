@@ -4,17 +4,22 @@ import { DouButton, DouChatAttachments, DouDialog, DouTextarea, type ChatAttachm
 import { CloseIcon } from '@dou-ui/icons'
 import { t } from '../i18n'
 import type { Draft } from '../components/attachments'
+import ImageNoteThumbnail from '../components/ImageNoteThumbnail.vue'
 
 const files = defineModel<Draft[]>({ required: true })
 const props = defineProps<{ readonly?: boolean }>()
-const emit = defineEmits<{ remove: [file: ChatAttachment]; open: [file: ChatAttachment] }>()
+const emit = defineEmits<{ remove: [file: ChatAttachment]; open: [file: Draft, index?: number] }>()
 const ordinary = computed({
   get: () => files.value.filter((f) => !f.browserNote),
   set: (value: Draft[]) => {
     files.value = files.value.filter((f) => f.browserNote || value.some((v) => v.uid === f.uid))
   },
 })
-const picks = computed(() => files.value.filter((f) => f.browserNote))
+const picks = computed(() =>
+  files.value.flatMap((file): { file: Draft; index?: number }[] =>
+    file.browserNote ? [{ file }] : (file.imageNotes?.map((_, index) => ({ file, index })) ?? []),
+  ),
+)
 const editing = shallowRef<Draft>()
 const note = shallowRef('')
 function preview(f: Draft) {
@@ -25,7 +30,11 @@ function save() {
   if (editing.value?.browserNote) editing.value.browserNote.note = note.value
   editing.value = undefined
 }
-function remove(f: Draft) {
+function remove(f: Draft, index?: number) {
+  if (index !== undefined) {
+    f.imageNotes?.splice(index, 1)
+    return
+  }
   files.value = files.value.filter((item) => item !== f)
   emit('remove', f)
 }
@@ -38,16 +47,32 @@ function remove(f: Draft) {
     @open="emit('open', $event)"
     @remove="emit('remove', $event)"
   />
-  <div v-if="picks.length" class="web-picks" :class="{ sent: props.readonly }">
-    <div v-for="(file, index) in picks" :key="props.readonly ? index : file.uid" class="web-pick">
+  <div v-if="picks.length" class="web-picks">
+    <div
+      v-for="({ file, index }, i) in picks"
+      :key="props.readonly ? i : `${file.uid}:${index}`"
+      class="web-pick"
+    >
       <DouButton
         variant="outline"
-        :aria-label="t('browser.preview')"
-        :title="file.browserNote?.url"
-        @click="preview(file)"
+        :aria-label="file.browserNote ? t('browser.preview') : undefined"
+        :title="file.browserNote?.url ?? file.name"
+        @click="index === undefined ? preview(file) : emit('open', file, index)"
       >
-        <template #leading><img :src="file.url" alt="" /></template>
-        <span class="lines"
+        <template #leading
+          ><ImageNoteThumbnail
+            v-if="index !== undefined && file.url && file.imageNotes?.[index]"
+            :src="file.url"
+            :note="file.imageNotes[index]!" /><img v-else :src="file.url" alt=""
+        /></template>
+        <span v-if="index !== undefined" class="lines"
+          ><strong>{{
+            file.imageNotes?.[index]?.note ||
+            t(file.imageNotes?.[index]?.w ? 'lightbox.rect' : 'lightbox.point')
+          }}</strong
+          ><small>{{ file.name }}</small></span
+        >
+        <span v-else class="lines"
           ><strong>{{ file.browserNote?.note || t('browser.note') }}</strong
           ><small>{{ file.browserNote?.url }}</small></span
         >
@@ -57,7 +82,7 @@ function remove(f: Draft) {
         size="xs"
         variant="ghost"
         :aria-label="t('excerpt.remove')"
-        @click="remove(file)"
+        @click="remove(file, index)"
         ><CloseIcon
       /></DouButton>
     </div>
@@ -97,10 +122,6 @@ function remove(f: Draft) {
   gap: 8px;
   flex: none;
 }
-.web-picks.sent {
-  max-width: 100%;
-  flex-wrap: wrap;
-}
 .web-pick {
   position: relative;
   flex: none;
@@ -120,7 +141,8 @@ function remove(f: Draft) {
   top: 2px;
   right: 2px;
 }
-.web-pick img {
+.web-pick img,
+.web-pick canvas {
   width: 52px;
   height: 38px;
   object-fit: contain;
@@ -130,7 +152,7 @@ function remove(f: Draft) {
 .lines {
   display: grid;
   min-width: 0;
-  gap: 3px;
+  gap: 1px;
   text-align: start;
   max-width: 110px;
 }
@@ -148,11 +170,15 @@ function remove(f: Draft) {
   user-select: text;
 }
 .lines > * {
+  line-height: 20px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 13px;
   font-weight: 500;
+}
+.lines small {
+  line-height: 17px;
 }
 .lines small,
 .source {

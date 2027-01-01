@@ -405,7 +405,7 @@ describe('conversation draft preservation', () => {
       ]
       await flushPromises()
       const panel = wrapper.get('[data-panel="thr_1"]')
-      const draft = panel.findAll('.attachment-bar .excerpt-card')
+      const draft = panel.findAll('.dou-chat-input .attachment-bar .excerpt-card')
       const sent = panel.findAll('.sent-excerpts .excerpt-card')
       expect(sent).toHaveLength(2)
       expect(sent.map((card) => card.text())).toEqual(draft.map((card) => card.text()))
